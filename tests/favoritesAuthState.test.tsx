@@ -180,6 +180,29 @@ describe('AppDataProvider favorites auth ownership', () => {
     window.localStorage.clear()
   })
 
+  it('matches a favorite using the corrected method derived from private directions', async () => {
+    const content = 'INGREDIENTS\n1 cup beans\n\nINSTRUCTIONS\nPut the beans in the slow cooker. Cook for 6 hours on low.'
+    window.localStorage.setItem('mea_favorites_cookingMethods', '["slow_cooker"]')
+    mocks.authState.user = { uid: 'user-a' }
+    mocks.fetchAllRecipes.mockResolvedValue([
+      { id: 'beans', title: 'Beans', content, category: 'Sides', cuisine: 'american', labels: '', cookingMethods: ['grill'] },
+    ])
+    mocks.getDocs.mockResolvedValue({ docs: [{
+      id: 'beans', data: () => ({ overrides: { content: `${content}\nMix a garnish separately.` } }),
+    }] })
+    mocks.getFavoriteIDs.mockResolvedValue(new Set(['beans']))
+    render(<AppDataProvider><FavoritesPage /></AppDataProvider>)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Filters/ }))
+    fireEvent.click(screen.getByText('Cooking Method (1)'))
+    const slowCooker = screen.getByRole('checkbox', { name: 'Slow Cooker' })
+    await waitFor(() => {
+      expect(document.getElementById(slowCooker.getAttribute('aria-describedby')!)?.textContent).toBe('1 recipe')
+      expect(screen.getByRole('link', { name: 'Beans' })).toBeTruthy()
+    })
+    expect(mocks.getDocs).toHaveBeenCalled()
+  })
+
   it.each([
     [['a'], 'No recipes found', true],
     [[], 'No favorites yet', false],

@@ -87,6 +87,26 @@ describe('POST /api/ai-ingest', () => {
     expect(mocks.generateAIObject).toHaveBeenCalledOnce()
   })
 
+  it('uses the restored slow cooker evidence index from final source instructions', async () => {
+    const instructions = [
+      'Put the meat in a slow cooker.',
+      'Lay sliced onions around the meat.',
+      'Cover and cook for 6 hours on low.',
+    ]
+    mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, instructions: ['Air fry for 5 minutes.'] })
+    const response = await POST(jsonRequest({
+      html: recipeHtml({ '@type': 'Recipe', name: 'Braised meat', recipeIngredient: ['1 lb meat'], recipeInstructions: instructions }),
+      sourceURL: 'https://recipes.example/braised-meat',
+    }))
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      instructions, suggestedCookingMethods: [{ method: 'slow_cooker', stepIndex: 2 }],
+    })
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+    expect(mocks.safeFetchText).not.toHaveBeenCalled()
+  })
+
   it('suggests from grounded pasted instructions with no extra model call', async () => {
     const instructions = ['Transfer the beans to the slow cooker.', 'Cover and cook on low for 8 hours.']
     mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, instructions })
