@@ -1627,13 +1627,34 @@ retained as historical data and are not modified or deleted by this app.
   field have distinct meanings. Shared recipes without methods are left unclassified
   unless materially different private instructions provide reliable method evidence.
   The current catalog, owner metadata and queue paths cover the optional fields
-  without a new Firestore query, rule or index. A future dry-run manifest must
-  preserve the recipe IDs, legacy labels and explicit classifications. The owner
-  approved both Pressure Cooker and Slow Cooker for
-  `queso-chicken-chili-with-roasted-corn-and-jalape-o` and `suadero-tacos` if the
-  live instructions still support both. Their abbreviated alternatives require no
-  instruction rewrites or recipe-specific classifier rules. Production backfill
-  and selected NYT Cooking imports are separately authorized work.
+  without a new Firestore query, rule or index. Any future backfill must preserve
+  recipe IDs, legacy labels and explicit classifications.
+
+  The November 29, 2026 production backfill updated only `cookingMethods` on 51
+  shared recipes. All 269 shared recipe documents and all 218 excluded recipes
+  were preserved. Readback verified zero non-method field differences and the
+  idempotency check produced zero additional writes. The approved manifest
+  SHA-256 was `26a8b0f1ea0f1589acfd34a57b809133027b0e57928f830457eb00f56aa69dfa`.
+  The batch included both Pressure Cooker and Slow Cooker for the approved
+  `queso-chicken-chili-with-roasted-corn-and-jalape-o` and `suadero-tacos` after
+  verifying both alternatives in their shared instructions. Signed-out and signed-in browser
+  verification passed, including filter counts and both methods on each detail page.
+
+  | November 29 backfill verification | Shared | Owner effective |
+  |---|---:|---:|
+  | Pressure Cooker | 18 | 18 |
+  | Slow Cooker | 22 | 21 |
+  | Air Fryer | 2 | 2 |
+  | Grill | 11 | 11 |
+  | Unique classified | 51 | 50 |
+  | Multi-method | 2 | 2 |
+  | Unclassified | 218 | 219 |
+
+  Automatic classification remains open for follow-up. The reviewed catalog
+  showed nine Slow Cooker misses and one Grill miss. The shared backfill included
+  all ten after manual review. The owner-effective Slow Cooker count was one lower
+  because the classifier missed the authored slow-cooker directions in the
+  edited `slow-cooker-chipotle-honey-chicken-tacos` instructions.
 
 - **Grocery recipe sources are associations, not quantity allocations.** Empty or absent legacy
   source arrays cannot be reconstructed from ingredient names, and merged totals do not retain
@@ -2532,7 +2553,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Shared `prepareGroceryItem` pipeline | Medium | Done | Behavior-preserving consolidation shipped 2026-08-23; see §5.16 and `docs/audits/shared-grocery-preparation-pipeline-2026-08-23.md` (0 corpus differences across 3,071 occurrences). |
 | Grocery unit conversion | Low | Done | Compatible-unit quantity merge (volume↔volume, mass↔mass) shipped 2026-08-23 in `mergeQuantities`/`convertQuantity`; see §5.16 and `docs/audits/grocery-unit-conversion-2026-08-23.md`. No density/cross-dimension conversion; no data migration. |
 | Dietary tags/filtering | Low | Backlog | Separate product feature; not part of grocery taxonomy. |
-| Cooking method tags and filters | High | Done for web | Optional canonical methods, Recipes and Favorites facets, cards, detail, private editing and reviewed deterministic suggestions. Production backfill and selected NYT Cooking imports are deferred. Oven, Stovetop, Sheet Pan, No Cook, Smoker, Sous Vide, general tags and shared-catalog editing remain outside this release. |
+| Cooking method tags and filters | High | Done for web and shared backfill | Optional canonical methods, Recipes and Favorites facets, cards, detail, private editing and reviewed deterministic suggestions. The approved shared backfill completed November 29, 2026. Selected NYT Cooking imports, additional methods, general-purpose tags and shared-catalog method editing remain deferred. |
+| Cooking method classifier accuracy | High | Follow-up | Investigate and address confirmed Slow Cooker and Grill misses while preserving precision and explicit private selections. The 51 reviewed shared classifications are already applied. |
 | Recommendations trigger button (avoid charges) | Medium | Done | Recommendations/suggestions only fire on explicit button + are cached |
 | Distributed AI abuse/cost controls | High | Done | All authenticated AI routes use the Firestore-transactional per-uid guard in `lib/aiAbuseControl.ts`: class-based 10-minute and daily limits, a global 500/day ceiling, expiring concurrency leases, finite model deadlines/retries/output, bounded route fan-out, and sanitized 429 denial before model invocation. See `docs/architecture/ai-abuse-control.md`. |
 | Manual grocery category assignment | Medium | Done | `GroceryItem.manualSection` + the exact current 11-value `MANUAL_CATEGORIES`; retired values normalize on read and never appear as picker choices. |
