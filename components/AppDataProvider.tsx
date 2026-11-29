@@ -78,22 +78,28 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [recipesLoading, setRecipesLoading] = useState(true)
   const [recipesError, setRecipesError] = useState<string | null>(null)
+  const recipesRequestRef = useRef(0)
 
   const refetchRecipes = useCallback(async () => {
+    const request = ++recipesRequestRef.current
     try {
       setRecipesLoading(true)
       const data = await fetchAllRecipes()
+      if (request !== recipesRequestRef.current) return
       setRecipes(data)
       setRecipesError(null)
-    } catch (e: any) {
-      setRecipesError(e.message)
+    } catch (error) {
+      if (request === recipesRequestRef.current) {
+        setRecipesError(error instanceof Error ? error.message : 'Couldn’t load your recipes.')
+      }
     } finally {
-      setRecipesLoading(false)
+      if (request === recipesRequestRef.current) setRecipesLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    refetchRecipes()
+    void refetchRecipes()
+    return () => { recipesRequestRef.current += 1 }
   }, [refetchRecipes])
 
   // --- Metas (User-scoped) ---

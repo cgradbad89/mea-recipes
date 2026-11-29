@@ -17,6 +17,7 @@ import { normalizeRecipeCategory } from '@/lib/recipeCategories'
 import { Bookmark } from 'lucide-react'
 import Link from 'next/link'
 import { parsePlanDestination, destinationLabel } from '@/lib/planDestination'
+import { facetCookingMethods, readCookingMethods, type CookingMethod } from '@/lib/cookingMethods'
 
 type SortOption = 'default' | 'rating' | 'mine' | 'az' | 'recent'
 type TimeFilter = 0 | 30 | 45 | 60
@@ -102,6 +103,8 @@ function RecipesContent() {
   const [filter, setFilter] = useState<FilterOption>(() => readLS<FilterOption>('mea_recipes_filter', 'none', v => v === 'favorites' || v === 'wantToTry' ? v : 'none'))
   const [history, setHistory] = useState<HistoryFilter>(() => readLS<HistoryFilter>('mea_recipes_history', readLS<string>('mea_recipes_filter', 'none') === 'cookedRecently' ? 'cookedRecently' : 'none', v => v === 'cookedRecently' ? v : 'none'))
   const [timeFilter, setTimeFilter] = useState<TimeFilter>(() => readLS<TimeFilter>('mea_recipes_timeFilter', 0, v => (parseInt(v, 10) || 0) as TimeFilter))
+  const [cookingMethods, setCookingMethods] = useState<CookingMethod[]>(() =>
+    readLS<CookingMethod[]>('mea_recipes_cookingMethods', [], v => readCookingMethods(JSON.parse(v)) ?? []))
   const [showAdd, setShowAdd] = useState(false)
   const addButtonRef = useRef<HTMLButtonElement>(null)
   const [cookedHistoryCache, setCookedHistoryCache] = useState<{ uid: string; ids: Set<string> } | null>(null)
@@ -122,8 +125,9 @@ function RecipesContent() {
       localStorage.setItem('mea_recipes_filter', filter)
       localStorage.setItem('mea_recipes_history', history)
       localStorage.setItem('mea_recipes_timeFilter', String(timeFilter))
+      localStorage.setItem('mea_recipes_cookingMethods', JSON.stringify(cookingMethods))
     } catch {}
-  }, [search, cuisine, category, minRating, source, sort, filter, history, timeFilter])
+  }, [search, cuisine, category, minRating, source, sort, filter, history, timeFilter, cookingMethods])
 
   useEffect(() => {
     if (!search.trim()) {
@@ -175,7 +179,7 @@ function RecipesContent() {
     includeScore: true,
   }), [recipes])
 
-  const filtered = useMemo(() => {
+  const { recipes: filtered, counts: cookingMethodCounts } = useMemo(() => {
     const searchTerm = debouncedSearch.trim()
     const baseList = searchTerm.length >= 1
       ? fuse.search(searchTerm).map(r => r.item)
@@ -211,7 +215,7 @@ function RecipesContent() {
     })
 
     // Sort
-    const sorted = [...f]
+    const { recipes: sorted, counts } = facetCookingMethods(f, metas, cookingMethods)
     if (sort === 'rating') {
       sorted.sort((a, b) => (metas[b.id]?.rating || 0) - (metas[a.id]?.rating || 0))
     } else if (sort === 'mine') {
@@ -233,8 +237,8 @@ function RecipesContent() {
         return bDate - aDate
       })
     }
-    return sorted
-  }, [recipes, debouncedSearch, cuisine, category, minRating, source, metas, user, sort, filter, history, timeFilter, cookedRecentlyIDs, favorites, wantToTry, fuse])
+    return { recipes: sorted, counts }
+  }, [recipes, debouncedSearch, cuisine, category, minRating, source, metas, user, sort, filter, history, timeFilter, cookedRecentlyIDs, favorites, wantToTry, fuse, cookingMethods])
 
   return (
     <div className="recipes-listing">
@@ -252,6 +256,7 @@ function RecipesContent() {
           category={category} setCategory={setCategory} minRating={minRating} setMinRating={setMinRating}
           source={source} setSource={setSource} sort={sort} setSort={setSort}
           timeFilter={timeFilter} setTimeFilter={setTimeFilter} filter={filter} setFilter={setFilter} history={history} setHistory={setHistory}
+          cookingMethodFilter={{ value: cookingMethods, onChange: setCookingMethods, counts: cookingMethodCounts }}
           signedIn={!!user} count={filtered.length} total={recipes.length} loading={loading}
         />
       <LoadingErrorRetry
@@ -285,6 +290,7 @@ function RecipesContent() {
           <div className="listing-empty">
             <p className="font-display text-3xl mb-2">No recipes found</p>
             <p className="text-sm font-body">Try adjusting your filters</p>
+            {cookingMethods.length > 0 && <button type="button" className="listing-reset" onClick={() => setCookingMethods([])}>Clear cooking method filter</button>}
           </div>
         ) : (
           <div className="listing-grid">

@@ -6,7 +6,6 @@ import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import {
   createRecipe,
-  invalidateRecipeCache,
   getTotalTime,
   computeAndStoreNutrition,
   prepareCookingStepIngredientMap,
@@ -18,11 +17,19 @@ import RecipeCard from '@/components/RecipeCard'
 import RecipeImage from '@/components/RecipeImage'
 import { Sparkles, RefreshCw, Loader2, Star, ChefHat, Compass, Clock, Wand2, Search, Plus, Save, Check, CalendarPlus, ListChecks } from 'lucide-react'
 import type { Recipe } from '@/types/recipe'
+import type { AIIngestRecipeDraft } from '@/lib/aiIngestContract'
+import { suggestCookingMethods } from '@/lib/cookingMethods'
+import { CookingMethodPicker } from '@/components/CookingMethodPicker'
 import { AI_CACHE_ID, aiCacheKey } from '@/lib/aiConfig'
 import { isRecipeCategory, normalizeRecipeCategory } from '@/lib/recipeCategories'
 
 const CACHE_BASE = 'mea-recommendations-cache'
 const NEW_CACHE_BASE = 'mea-new-suggestions-cache'
+
+function draftCookingMethods(draft: AIIngestRecipeDraft) {
+  const suggestions = draft.suggestedCookingMethods ?? suggestCookingMethods(draft.instructions || [])
+  return { suggestions, value: draft.cookingMethods ?? suggestions.map(({ method }) => method) }
+}
 
 interface Recommendation {
   title: string
@@ -139,7 +146,7 @@ export default function DiscoverPage() {
   const [addingToQueue, setAddingToQueue] = useState<string | null>(null)
   const [generateQuery, setGenerateQuery] = useState('')
   const [generating, setGenerating] = useState(false)
-  const [generatedRecipe, setGeneratedRecipe] = useState<any | null>(null)
+  const [generatedRecipe, setGeneratedRecipe] = useState<AIIngestRecipeDraft | null>(null)
   const [generateError, setGenerateError] = useState('')
   const [savingGenerated, setSavingGenerated] = useState(false)
   const [genNutritionPhase, setGenNutritionPhase] = useState(false)
@@ -160,7 +167,7 @@ export default function DiscoverPage() {
   const [planAddingRecipeId, setPlanAddingRecipeId] = useState<string | null>(null)
   const [planAddedRecipeIds, setPlanAddedRecipeIds] = useState<Set<string>>(new Set())
   const [planGeneratingFor, setPlanGeneratingFor] = useState<string | null>(null)
-  const [planGeneratedRecipes, setPlanGeneratedRecipes] = useState<Record<string, any>>({})
+  const [planGeneratedRecipes, setPlanGeneratedRecipes] = useState<Record<string, AIIngestRecipeDraft>>({})
   const [planSavingFor, setPlanSavingFor] = useState<string | null>(null)
   const [planNutritionFor, setPlanNutritionFor] = useState<string | null>(null)
   const [planSavedFor, setPlanSavedFor] = useState<Set<string>>(new Set())
@@ -346,6 +353,7 @@ export default function DiscoverPage() {
         sourceURL: '',
         sourceFile: '',
         labels: 'Recipes',
+        cookingMethods: draftCookingMethods(gen).value,
         hasImage: gen.imageURL ? 'true' : 'false',
         created: new Date().toString(),
         modified: new Date().toString(),
@@ -353,13 +361,12 @@ export default function DiscoverPage() {
         cookTime: gen.cookTime || '',
         cookingStepIngredientMap,
       }, user.uid)
-      await refetchRecipes()
-      invalidateRecipeCache()
       // Auto-nutrition + Cooking Mode mapping generation — both timeout-guarded,
       // never-throwing, and run concurrently so neither blocks the save nor
       // waits on the other (Implementation 6, Phase 6/7).
       setPlanNutritionFor(suggestion.title)
       await Promise.allSettled([
+        refetchRecipes(),
         computeAndStoreNutrition(recipeId, token),
         triggerCookingModeMappingGeneration(recipeId, token),
       ])
@@ -530,6 +537,7 @@ export default function DiscoverPage() {
         ingredients: data.ingredients || [],
         instructions: data.instructions || [],
         sourceURL: '',
+        suggestedCookingMethods: draftCookingMethods(data).suggestions,
       })
       setNewSuggestions(prev => prev.filter(s => s.title !== suggestion.title))
     } catch (e: any) {
@@ -599,6 +607,7 @@ export default function DiscoverPage() {
         sourceURL: '',
         sourceFile: '',
         labels: 'Recipes',
+        cookingMethods: draftCookingMethods(generatedRecipe).value,
         hasImage: generatedRecipe.imageURL ? 'true' : 'false',
         created: new Date().toString(),
         modified: new Date().toString(),
@@ -606,14 +615,13 @@ export default function DiscoverPage() {
         cookTime: generatedRecipe.cookTime || '',
         cookingStepIngredientMap,
       }, user.uid)
-      await refetchRecipes()
-      invalidateRecipeCache()
       // Auto-nutrition + Cooking Mode mapping generation — both timeout-guarded,
       // never-throwing, and run concurrently so neither blocks the save nor
       // waits on the other (Implementation 6, Phase 6/7).
       setGenNutritionPhase(true)
       try {
         await Promise.allSettled([
+          refetchRecipes(),
           computeAndStoreNutrition(recipeId, token),
           triggerCookingModeMappingGeneration(recipeId, token),
         ])
@@ -901,6 +909,10 @@ export default function DiscoverPage() {
                             {gen.ingredients?.length || 0} ingredients · {gen.instructions?.length || 0} steps
                           </div>
                         )}
+                        {gen && !saved && <CookingMethodPicker {...draftCookingMethods(gen)} disabled={saving}
+                          onChange={cookingMethods => setPlanGeneratedRecipes(current => ({
+                            ...current, [s.title]: { ...current[s.title], cookingMethods },
+                          }))} />}
                         <div className="flex items-center gap-2 flex-wrap">
                           {!gen && (
                             <button
@@ -1039,6 +1051,8 @@ export default function DiscoverPage() {
 
             {generateError && <p className="text-red-400 text-sm font-body">{generateError}</p>}
 
+            {!savedGenerated && <CookingMethodPicker {...draftCookingMethods(generatedRecipe)} disabled={savingGenerated}
+              onChange={cookingMethods => setGeneratedRecipe(current => current && { ...current, cookingMethods })} />}
             {savedGenerated ? (
               <div className="flex items-center gap-3 pt-2 border-t border-border">
                 <Check size={16} className="text-green-400" />

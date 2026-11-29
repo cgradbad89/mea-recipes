@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAuth } from '@/lib/AuthContext'
 import { deleteFromQueue, updateQueueItem, buildRecipeContent, publishQueuedRecipe, QueuedRecipe } from '@/lib/queue'
 import { computeAndStoreNutrition, prepareCookingStepIngredientMap, triggerCookingModeMappingGeneration } from '@/lib/recipes'
@@ -8,12 +8,15 @@ import { slugify } from '@/lib/utils'
 import { Loader2, Trash2, Check, ExternalLink, Edit3, X, Save } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
 import { RECIPE_CATEGORIES, isRecipeCategory } from '@/lib/recipeCategories'
+import { readCookingMethods } from '@/lib/cookingMethods'
+import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
 
 export function QueueCard({
-  item, uid, onPublish, onDiscard
+  item, uid, onCommitted, onPublish, onDiscard
 }: {
   item: QueuedRecipe
   uid: string
+  onCommitted?: () => void
   onPublish: (id: string) => void
   onDiscard: (id: string) => void
 }) {
@@ -24,6 +27,8 @@ export function QueueCard({
   const [category, setCategory] = useState(item.category)
   const [ingredients, setIngredients] = useState((item.ingredients || []).join('\n'))
   const [instructions, setInstructions] = useState((item.instructions || []).join('\n\n'))
+  const instructionRows = useMemo(() => instructions.split('\n\n').map(line => line.trim()).filter(Boolean), [instructions])
+  const methods = useCookingMethodDraft(instructionRows, readCookingMethods(item.cookingMethods))
   const [imageURL, setImageURL] = useState(item.imageURL || '')
   // null = idle, 'saving' = writing recipe doc, 'nutrition' = computing nutrition
   const [publishStage, setPublishStage] = useState<null | 'saving' | 'nutrition'>(null)
@@ -33,6 +38,12 @@ export function QueueCard({
   const [publishError, setPublishError] = useState('')
   const [publishedRecipeId, setPublishedRecipeId] = useState(item.publishedRecipeId || null)
   const { user } = useAuth()
+  const methodPicker = <div className="my-3">
+    <CookingMethodPicker {...methods.picker} disabled={saving || publishing} />
+    {methods.needsReview && <p role="status" className="text-amber text-sm font-body">
+      Instructions changed. Review your selected cooking methods before publishing.
+    </p>}
+  </div>
 
   const handleSaveEdit = async () => {
     setSaving(true)
@@ -44,7 +55,9 @@ export function QueueCard({
         category,
         imageURL,
         ingredients: ingredients.split('\n').map(l => l.trim()).filter(Boolean),
-        instructions: instructions.split('\n\n').map(l => l.trim()).filter(Boolean),
+        instructions: instructionRows,
+        suggestedCookingMethods: methods.picker.suggestions,
+        ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
       setEditing(false)
     } catch (error) {
@@ -70,7 +83,7 @@ export function QueueCard({
         ...item,
         title, cuisine, category, imageURL,
         ingredients: ingredients.split('\n').map(l => l.trim()).filter(Boolean),
-        instructions: instructions.split('\n\n').map(l => l.trim()).filter(Boolean),
+        instructions: instructionRows,
       }
       const content = buildRecipeContent(updatedItem)
       const token = await user.getIdToken()
@@ -88,6 +101,7 @@ export function QueueCard({
         sourceURL: item.sourceURL || '',
         sourceFile: slugify(title) + '.json',
         labels: 'Recipes',
+        cookingMethods: methods.picker.value,
         hasImage: imageURL ? 'true' : 'false',
         created: new Date().toString(),
         modified: new Date().toString(),
@@ -108,6 +122,7 @@ export function QueueCard({
       // triggerCookingModeMappingGeneration each flag/log their own failure
       // instead of throwing, so this Promise.allSettled never rejects.
       if (publication.created) {
+        onCommitted?.()
         if (!updatedItem.sourceNutrition) setPublishStage('nutrition')
         await Promise.allSettled([
           ...(updatedItem.sourceNutrition ? [] : [computeAndStoreNutrition(recipeId, token)]),
@@ -184,6 +199,7 @@ export function QueueCard({
               <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Instructions (one step per paragraph)</label>
               <textarea value={instructions} onChange={e => setInstructions(e.target.value)} rows={6} className="input-field resize-none text-xs" />
             </div>
+            {methodPicker}
             <div className="flex gap-2 pt-1">
               <button onClick={() => setEditing(false)} className="btn-ghost flex items-center gap-1.5 text-xs"><X size={12} />Cancel</button>
               <button onClick={handleSaveEdit} disabled={saving} className="btn-primary flex items-center gap-1.5 text-xs">
@@ -239,6 +255,8 @@ export function QueueCard({
             )}
           </>
         )}
+
+        {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
 
         {/* Actions */}
         {!editing && (

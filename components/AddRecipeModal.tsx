@@ -6,6 +6,9 @@ import { addToQueue } from '@/lib/queue'
 import { useAuth } from '@/lib/AuthContext'
 import { useRouter } from 'next/navigation'
 import { RECIPE_CATEGORIES, isRecipeCategory } from '@/lib/recipeCategories'
+import type { RecipeNutrition } from '@/types/recipe'
+import type { AIIngestRecipeDraft } from '@/lib/aiIngestContract'
+import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
 
 type Tab = 'url' | 'paste'
 type Status = 'idle' | 'fetching' | 'preview' | 'done' | 'error'
@@ -53,8 +56,11 @@ export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
   const [cookTime, setCookTime] = useState('')
   const [ingredients, setIngredients] = useState<string[]>([])
   const [instructions, setInstructions] = useState<string[]>([])
+  const [sourceURL, setSourceURL] = useState('')
+  const [sourceNutrition, setSourceNutrition] = useState<RecipeNutrition>()
+  const methods = useCookingMethodDraft(instructions)
 
-  const callAI = async (body: object) => {
+  const callAI = async (body: { url: string } | { text: string }) => {
     setStatus('fetching')
     setError('')
     try {
@@ -64,7 +70,7 @@ export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(body),
       })
-      const data = await res.json()
+      const data: AIIngestRecipeDraft & { error?: string } = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to parse recipe')
       setTitle(data.title || '')
       setCuisine(data.cuisine || '')
@@ -76,6 +82,9 @@ export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
       setCookTime(data.cookTime || '')
       setIngredients(data.ingredients || [])
       setInstructions(data.instructions || [])
+      setSourceURL(data.sourceURL ?? ('url' in body ? body.url : ''))
+      setSourceNutrition(data.sourceNutrition)
+      methods.clearConfirmation()
       setStatus('preview')
     } catch (e: any) {
       setError(e.message || 'Could not parse recipe')
@@ -109,7 +118,10 @@ export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
         cookTime,
         ingredients,
         instructions,
-        sourceURL: url || '',
+        sourceURL,
+        ...(sourceNutrition ? { sourceNutrition } : {}),
+        suggestedCookingMethods: methods.picker.suggestions,
+        ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
       setStatus('done')
       setTimeout(() => {
@@ -263,6 +275,10 @@ export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
                 </div>
               </div>
 
+              <CookingMethodPicker {...methods.picker} disabled={saving} />
+              {methods.needsReview && <p role="status" className="text-amber text-sm font-body">
+                Instructions changed. Review your selected cooking methods.
+              </p>}
               {error && <p className="text-red-400 text-sm font-body">{error}</p>}
 
               <div className="flex gap-3 pt-2">

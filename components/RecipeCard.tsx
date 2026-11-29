@@ -12,6 +12,7 @@ import RecipeImage, { getCategoryIcon } from '@/components/RecipeImage'
 import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
+import { COMPACT_COOKING_METHOD_LABELS, COOKING_METHOD_LABELS, resolveCookingMethods } from '@/lib/cookingMethods'
 import { destinationLabel, parsePlanDestination, type PlanDestination } from '@/lib/planDestination'
 
 function getCuisineClass(cuisine: string): string {
@@ -86,6 +87,7 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
   const displayImageURL = meta?.overrides?.imageURL || recipe.imageURL
   const rawCategory = meta?.overrides?.category ?? recipe.category
   const displayCategory = normalizeRecipeCategory(rawCategory, recipe.id) ?? rawCategory
+  const cookingMethods = resolveCookingMethods(recipe, meta?.overrides)
   const [showPlanPicker, setShowPlanPicker] = useState(false)
   const [selectedWeek, setSelectedWeek] = useState('')
   const [adding, setAdding] = useState(false)
@@ -224,7 +226,16 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
         <div className="recipe-card-copy p-4">
           <h3 className={`font-display text-lg text-cream leading-tight mb-1 ${warm ? '' : 'line-clamp-2 group-hover:text-amber'}`}>{recipe.title}</h3>
           {warm && time && <p className="warm-recipe-time"><Clock size={16} aria-hidden="true" /> {time}</p>}
-          {!compact && displayCategory && <p className="recipe-card-category text-faint text-xs font-body">{!warm && <span>{getCategoryIcon(displayCategory, recipe.id)} </span>}{displayCategory}</p>}
+          {(!compact && displayCategory || Boolean(cookingMethods?.length)) && (
+            <div className="recipe-card-category flex flex-wrap items-center gap-x-2 gap-y-1 text-faint text-xs font-body">
+              {!compact && displayCategory && <span>{!warm && <span>{getCategoryIcon(displayCategory, recipe.id)} </span>}{displayCategory}</span>}
+              {cookingMethods && cookingMethods.length > 0 && <span className="flex max-w-full items-center gap-1">
+                <span className="tag cooking-method-badge" aria-hidden="true">{COMPACT_COOKING_METHOD_LABELS[cookingMethods[0]]}</span>
+                {cookingMethods.length > 1 && <span aria-hidden="true">+{cookingMethods.length - 1}</span>}
+                <span className="sr-only">Cooking methods: {cookingMethods.map(method => COOKING_METHOD_LABELS[method]).join(', ')}</span>
+              </span>}
+            </div>
+          )}
           {meta?.rating && meta.rating > 0 ? <div className="recipe-card-rating" aria-label={`Rating ${meta.rating} out of 5`}><HalfStarDisplay rating={meta.rating} /></div> : null}
         </div>
       </Link>

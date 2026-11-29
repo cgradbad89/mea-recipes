@@ -211,6 +211,41 @@ async function saveModal() {
 }
 
 describe('RecipeEditModal explicit private patch intent', () => {
+  it('adds private methods without replaying existing note, rating, or serving size', async () => {
+    renderModal('Sides', { note: 'note', rating: 4, overrides: { servings: 2 } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Slow Cooker' }))
+    expect(await saveModal()).toEqual({ overrides: { cookingMethods: ['slow_cooker', 'grill'] } })
+  })
+
+  it('stores an explicit empty set when removing all inherited methods', async () => {
+    render(<RecipeEditModal recipe={{ ...recipe('Sides'), cookingMethods: ['grill'] }}
+      meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
+    expect(await saveModal()).toEqual({ overrides: { cookingMethods: [] } })
+  })
+
+  it('deletes only the cooking method override when reset to inheritance', async () => {
+    const onSaved = vi.fn()
+    render(<RecipeEditModal recipe={{ ...recipe('Sides'), cookingMethods: ['grill'] }}
+      meta={{ overrides: { cookingMethods: [], servings: 2 } }} onClose={vi.fn()} onSaved={onSaved} />)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset cooking methods' }))
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(true)
+    expect(await saveModal()).toEqual({ overrides: { cookingMethods: undefined } })
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ overrides: { servings: 2 } }))
+  })
+
+  it('flags changed private instructions without changing a manual method selection', async () => {
+    renderModal('Sides', { overrides: { cookingMethods: ['slow_cooker'] } })
+    const content = 'INGREDIENTS\n1 potato\n\nINSTRUCTIONS\nAir fry for 10 minutes.'
+    fireEvent.change(contentControl(), { target: { value: content } })
+    expect(screen.getByRole('status').textContent).toContain('Instructions changed')
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Slow Cooker' }).checked).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Air Fryer' }).checked).toBe(false)
+    expect(await saveModal()).toEqual({ overrides: { content } })
+  })
+
   it('saves new personal content without replaying snapshot metadata or servings', async () => {
     const meta = { recipeID: 'stale-id', note: 'Snapshot note', rating: 3, updatedAt: 'old-time', overrides: { servings: 2 } }
     const { onSaved } = renderModal('Seafood', meta)

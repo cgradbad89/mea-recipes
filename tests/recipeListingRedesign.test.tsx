@@ -1,21 +1,132 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { hydrateRoot } from 'react-dom/client'
 import type { Recipe } from '@/types/recipe'
+import type { RecipeMeta } from '@/lib/userdata'
 
-const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), user: null as null | { uid: string }, getPlans: vi.fn(), recipes: [
+const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), user: null as null | { uid: string }, getPlans: vi.fn(), extraMetas: {} as Record<string, RecipeMeta>, recipes: [
   { id: 'soup', recipeID: 'soup', title: 'Black Bean Soup', content: 'black beans onion', category: 'Soups, Stews & Chili', cuisine: 'mexican', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '10 min', cookTime: '20 min' },
   { id: 'noodles', recipeID: 'noodles', title: 'Noodles', content: 'noodles garlic', category: 'Pasta, Noodles & Rice', cuisine: 'asian', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '15 min' },
 ] as Recipe[] }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
-vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 } }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant }) }))
+vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant }) }))
 vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: vi.fn(), resolveRecipeRole: vi.fn() }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 import RecipesPage from '@/app/recipes/page'
 
+const defaultRecipes = mocks.recipes
+
 afterEach(() => { cleanup(); localStorage.clear(); mocks.user = null; vi.clearAllMocks() })
+
+describe('Recipes cooking method facet', () => {
+  beforeEach(() => {
+    mocks.recipes = [
+      { ...defaultRecipes[0], cookingMethods: ['pressure_cooker', 'slow_cooker'] },
+      { ...defaultRecipes[1], cookTime: '35 min', cookingMethods: ['slow_cooker'] },
+      { ...defaultRecipes[0], id: 'salad', title: 'Unclassified Salad', cookingMethods: undefined },
+    ]
+  })
+  afterEach(() => { mocks.recipes = defaultRecipes; mocks.extraMetas = {} })
+
+  function openMethods() {
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    fireEvent.click(screen.getByText(/^Cooking Method(?: \(\d\))?$/, { selector: 'summary' }))
+  }
+  const input = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name })
+  const count = (name: string) => document.getElementById(input(name).getAttribute('aria-describedby')!)?.textContent
+
+  it('starts with an unclassified recipe visible', () => {
+    render(<RecipesPage />)
+    expect(screen.getByRole('link', { name: /Unclassified Salad/ })).toBeTruthy()
+  })
+
+  it('matches OR and renders a recipe with both tags only once', () => {
+    render(<RecipesPage />)
+    openMethods()
+    fireEvent.click(input('Instant Pot / Pressure Cooker'))
+    expect(screen.getByText('1 of 3 recipes')).toBeTruthy()
+    fireEvent.click(input('Slow Cooker'))
+    expect(screen.getAllByRole('link', { name: /Black Bean Soup/ })).toHaveLength(1)
+    expect(screen.getByText('2 of 3 recipes')).toBeTruthy()
+  })
+
+  it('counts the eligible base with cuisine but without the active method filter', () => {
+    render(<RecipesPage />)
+    openMethods()
+    fireEvent.click(input('Grill'))
+    expect(count('Slow Cooker')).toBe('2 recipes')
+    fireEvent.click(within(screen.getByRole('group', { name: 'Cuisine' })).getByRole('button', { name: 'mexican' }))
+    expect(count('Slow Cooker')).toBe('1 recipe')
+    expect(count('Instant Pot / Pressure Cooker')).toBe('1 recipe')
+    expect(count('Grill')).toBe('0 recipes')
+  })
+
+  it('composes the method with the existing collection and elapsed-time controls', () => {
+    render(<RecipesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Favorites' }))
+    openMethods()
+    fireEvent.click(input('Slow Cooker'))
+    expect(screen.getByRole('link', { name: /Noodles/ })).toBeTruthy()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Total time' }), { target: { value: '30' } })
+    expect(screen.getByText('No recipes found')).toBeTruthy()
+    expect(count('Slow Cooker')).toBe('0 recipes')
+  })
+
+  it('uses private selections consistently for counts and card labels', () => {
+    mocks.extraMetas = { soup: { overrides: { cookingMethods: ['air_fryer'] } } }
+    localStorage.setItem('mea_recipes_cookingMethods', '["air_fryer"]')
+    render(<RecipesPage />)
+    expect(screen.getByRole('link', { name: /Black Bean Soup.*Air Fryer/ })).toBeTruthy()
+    openMethods()
+    expect(count('Instant Pot / Pressure Cooker')).toBe('0 recipes')
+    expect(count('Air Fryer')).toBe('1 recipe')
+  })
+
+  it('renders one visual badge, an overflow count, and all methods for assistive technology', () => {
+    render(<RecipesPage />)
+    const card = within(screen.getByRole('link', { name: /Black Bean Soup/ }))
+    expect(card.getByText('Pressure Cooker').getAttribute('aria-hidden')).toBe('true')
+    expect(card.getByText('+1')).toBeTruthy()
+    expect(card.getByText('Cooking methods: Instant Pot / Pressure Cooker, Slow Cooker')).toBeTruthy()
+  })
+
+  it('keeps active chips visible after closing filters and lets a chip be removed', () => {
+    render(<RecipesPage />)
+    openMethods()
+    fireEvent.click(input('Slow Cooker'))
+    fireEvent.click(screen.getByRole('button', { name: 'Filters (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Slow Cooker filter' }))
+    expect(screen.getByText('3 recipes')).toBeTruthy()
+  })
+
+  it('offers method-only clearing in the zero-match state', () => {
+    localStorage.setItem('mea_recipes_cookingMethods', '["grill"]')
+    render(<RecipesPage />)
+    expect(screen.getByText('No recipes found')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear cooking method filter' }))
+    expect(screen.getByRole('link', { name: /Unclassified Salad/ })).toBeTruthy()
+  })
+
+  it('persists validated state independently of Favorites and includes it in reset', () => {
+    localStorage.setItem('mea_favorites_cookingMethods', '["grill"]')
+    localStorage.setItem('mea_recipes_cookingMethods', '["slow_cooker","slow_cooker"]')
+    render(<RecipesPage />)
+    expect(localStorage.getItem('mea_recipes_cookingMethods')).toBe('["slow_cooker"]')
+    openMethods()
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(localStorage.getItem('mea_recipes_cookingMethods')).toBe('[]')
+    expect(localStorage.getItem('mea_favorites_cookingMethods')).toBe('["grill"]')
+  })
+
+  it.each(['\"grill\"', '["grill","oven"]', 'unfinished'])('ignores a stale preference %s', stored => {
+    localStorage.setItem('mea_recipes_cookingMethods', stored)
+    render(<RecipesPage />)
+    expect(screen.getByText('3 recipes')).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Selected cooking methods' })).toBeNull()
+  })
+})
 
 describe('Recipes listing redesign', () => {
   it('hydrates persisted collection and sort selections without stale server attributes', async () => {

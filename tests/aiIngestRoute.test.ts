@@ -63,6 +63,41 @@ describe('POST /api/ai-ingest', () => {
     expect(SYSTEM_PROMPT).not.toContain('Breakfast Snacks & Sides')
   })
 
+  it('suggests methods from complete structured instructions rather than replaced AI rows', async () => {
+    const instructions = ['Prepare the beans.', 'Pressure cook the beans for 25 minutes.']
+    mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, instructions: ['Air fry for 5 minutes.'] })
+    const response = await POST(jsonRequest({
+      html: recipeHtml({ '@type': 'Recipe', name: 'Beans', recipeIngredient: ['1 cup beans'], recipeInstructions: instructions }),
+      sourceURL: 'https://recipes.example/beans',
+    }))
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      instructions, suggestedCookingMethods: [{ method: 'pressure_cooker', stepIndex: 1 }],
+    })
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+    expect(mocks.safeFetchText).not.toHaveBeenCalled()
+  })
+
+  it('suggests from generated instructions in the existing model call', async () => {
+    mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, instructions: ['Grill the vegetables until tender.'] })
+    const response = await POST(jsonRequest({ generate: 'Grilled vegetables' }))
+    const data = await response.json()
+    expect(data.suggestedCookingMethods).toEqual([{ method: 'grill', stepIndex: 0 }])
+    expect(data).not.toHaveProperty('cookingMethods')
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+  })
+
+  it('suggests from grounded pasted instructions with no extra model call', async () => {
+    const instructions = ['Transfer the beans to the slow cooker.', 'Cover and cook on low for 8 hours.']
+    mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, instructions })
+    const response = await POST(jsonRequest({ text: [...parsedRecipe.ingredients, ...instructions].join('\n') }))
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({
+      suggestedCookingMethods: [{ method: 'slow_cooker', stepIndex: 1 }],
+    })
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+  })
+
   it('accepts canonical punctuated/Sides output and rejects legacy AI categories', () => {
     expect(RECIPE_SCHEMA.safeParse({ ...parsedRecipe, category: 'Sides' }).success).toBe(true)
     expect(RECIPE_SCHEMA.safeParse({ ...parsedRecipe, category: 'Sauces & Condiments' }).success).toBe(true)
@@ -94,7 +129,7 @@ describe('POST /api/ai-ingest', () => {
     const data = await response.json()
 
     expect(response.status).toBe(200)
-    expect(data).toEqual({ ...parsedRecipe, title: 'Cacio e Pepe', sourceURL: '' })
+    expect(data).toEqual({ ...parsedRecipe, title: 'Cacio e Pepe', sourceURL: '', suggestedCookingMethods: [] })
     expect(mocks.getComplementaryIngredients).toHaveBeenCalled()
     expect(mocks.generateAIObject).toHaveBeenCalledWith(expect.objectContaining({
       feature: 'recipe-generation',
@@ -128,6 +163,7 @@ describe('POST /api/ai-ingest', () => {
     expect(data).toEqual({
       ...parsedRecipe,
       title: 'Fetched Recipe',
+      suggestedCookingMethods: [],
       sourceURL: body.url,
       imageURL: body.imageURL,
       prepTime: body.prepTime,
@@ -216,6 +252,7 @@ describe('POST /api/ai-ingest', () => {
     await expect(response.json()).resolves.toEqual({
       ...parsedRecipe,
       sourceURL: '',
+      suggestedCookingMethods: [],
     })
     expect(mocks.safeFetchText).not.toHaveBeenCalled()
   })

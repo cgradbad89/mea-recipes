@@ -10,6 +10,7 @@ import { aiAbuseControlResponse } from '@/lib/aiAbuseControl'
 import { extractSourceRecipeFacts, normalizeRecipeImageUrl, publisherNutritionFromStructuredData } from '@/lib/sourceRecipeFacts'
 import { load } from 'cheerio'
 import type { SourceRecipeFacts } from '@/lib/sourceRecipeFacts'
+import { suggestCookingMethods } from '@/lib/cookingMethods'
 
 const AI_INGEST_MAX_BODY_BYTES = 2_000_000
 const MAX_URL_LENGTH = 2_048
@@ -109,7 +110,10 @@ export async function POST(req: NextRequest) {
           prompt: `Generate a complete, authentic recipe for: ${generate}\n\nProvide realistic ingredients with measurements and detailed step-by-step instructions.${flavorGuidance}`,
           schema: RECIPE_SCHEMA,
         })
-        return NextResponse.json({ ...genParsed, title: genParsed.title || generate, sourceURL: '' })
+        return NextResponse.json({
+          ...genParsed, title: genParsed.title || generate, sourceURL: '',
+          suggestedCookingMethods: suggestCookingMethods(genParsed.instructions),
+        })
       } catch (err) {
         const limited = aiAbuseControlResponse(err)
         if (limited) return limited
@@ -190,6 +194,7 @@ export async function POST(req: NextRequest) {
         ...parsed,
         ingredients,
         instructions,
+        suggestedCookingMethods: suggestCookingMethods(instructions),
         title: parsed.title || fetchedTitle || 'Untitled Recipe',
         sourceURL: url,
         // Prefer client-provided values (from bookmarklet) over parsed ones

@@ -7,6 +7,7 @@ import type { RecipeMeta } from '@/lib/userdata'
 const mocks = vi.hoisted(() => ({
   auth: { user: { uid: 'owner-a' } as { uid: string } | null, loading: false },
   read: vi.fn(),
+  recipesRead: vi.fn(),
 }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => mocks.auth }))
 vi.mock('@/lib/firebase', () => ({ db: {} }))
@@ -15,7 +16,7 @@ vi.mock('firebase/firestore', () => ({
   getDocs: (path: string) => path.endsWith('/meta') ? mocks.read(path) : Promise.resolve({ docs: [] }),
   orderBy: vi.fn(), query: (path: string) => path,
 }))
-vi.mock('@/lib/recipes', () => ({ getAllRecipes: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/lib/recipes', () => ({ getAllRecipes: mocks.recipesRead }))
 vi.mock('@/lib/userdata', () => ({
   getFavoriteIDs: vi.fn().mockResolvedValue(new Set()),
   getWantToTryIDs: vi.fn().mockResolvedValue(new Set()),
@@ -49,8 +50,21 @@ beforeEach(() => {
   mocks.auth.user = { uid: 'owner-a' }
   mocks.auth.loading = false
   mocks.read.mockReset().mockResolvedValue(snapshot('initial'))
+  mocks.recipesRead.mockReset().mockResolvedValue([])
 })
 afterEach(cleanup)
+
+it('keeps the post-publication catalog when an older recipe load resolves later', async () => {
+  let finishInitial!: (value: Array<{ id: string }>) => void
+  const initial = new Promise<Array<{ id: string }>>(resolve => { finishInitial = resolve })
+  mocks.recipesRead.mockReturnValueOnce(initial).mockResolvedValueOnce([{ id: 'published' }])
+  render(provider())
+  await act(async () => { await current.refetchRecipes() })
+  expect(current.recipes.map(recipe => recipe.id)).toEqual(['published'])
+  await act(async () => { finishInitial([{ id: 'previous' }]); await initial })
+  expect(current.recipes.map(recipe => recipe.id)).toEqual(['published'])
+  expect(current.recipesLoading).toBe(false)
+})
 
 describe('RecipeMeta provider request and owner boundaries', () => {
   it.each(['new-first', 'old-first'])('latest request wins when completion is %s', async order => {

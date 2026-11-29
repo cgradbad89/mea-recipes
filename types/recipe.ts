@@ -1,4 +1,5 @@
 import type { RecipeCategory } from '@/lib/recipeCategories'
+import type { RecipeCookingMethods, RecipeCookingMethodOverride } from '@/lib/cookingMethods'
 
 // Per-recipe nutrition, written by the (in-progress) nutrition backfill onto the
 // shared recipes/{id} doc. See nutrition-tracker-spec.md (Surface 1) for the contract.
@@ -78,7 +79,7 @@ export interface CookingStepMapApiResponse {
   }
 }
 
-export interface Recipe {
+export interface Recipe extends RecipeCookingMethods {
   id: string
   recipeID: string
   title: string
@@ -110,7 +111,7 @@ export interface Recipe {
   defaultRole?: 'main' | 'side'
 }
 
-export interface RecipeOverrides {
+export interface RecipeOverrides extends RecipeCookingMethodOverride {
   title?: string
   cuisine?: string
   // Legacy personal overrides remain in Firestore until the later migration.

@@ -64,6 +64,30 @@ async function freshRead(uid: string, recipeID: string) {
 }
 
 describe('RecipeMeta real persistence', () => {
+  it('persists canonical cooking methods without altering sibling overrides', async () => {
+    const { uid, recipeID } = await seed()
+    await saveRecipeMeta(uid, recipeID, { overrides: { cookingMethods: ['grill', 'air_fryer', 'grill'] } })
+    await saveRecipeMeta(uid, recipeID, { rating: 2 })
+    expect(await freshRead(uid, recipeID)).toMatchObject({
+      rating: 2, note: 'Existing note', overrides: { ...overrides, cookingMethods: ['air_fryer', 'grill'] },
+    })
+  })
+
+  it('stores empty and then deletes only the explicit cooking methods field', async () => {
+    const { uid, recipeID } = await seed()
+    await saveRecipeMeta(uid, recipeID, { overrides: { cookingMethods: [] } })
+    expect((await freshRead(uid, recipeID)).overrides.cookingMethods).toEqual([])
+    await saveRecipeMeta(uid, recipeID, { overrides: { cookingMethods: undefined } })
+    expect((await freshRead(uid, recipeID)).overrides).toEqual(overrides)
+  })
+
+  it('rejects malformed private methods before saving the rest of a patch', async () => {
+    const { uid, recipeID } = await seed()
+    await expect(saveRecipeMeta(uid, recipeID, { overrides: { cookingMethods: ['oven'] }, note: 'new' } as never))
+      .rejects.toThrow('Choose valid cooking methods')
+    expect(await freshRead(uid, recipeID)).toMatchObject({ note: 'Existing note', overrides })
+  })
+
   // Exact forms captured from actual page handlers in recipeMetaCallers.test.tsx;
   // those tests also forward their captured arguments into this real writer.
   it.each([

@@ -19,6 +19,7 @@ import {
   runTransaction } from 'firebase/firestore'
 import { db } from './firebase'
 import type { Recipe } from '@/types/recipe'
+import { validateCookingMethods, type RecipeCookingMethodOverride } from './cookingMethods'
 import {
   normalizePersistedGroceryCategory,
   type GroceryCategory,
@@ -107,7 +108,7 @@ export interface RecipeMeta {
   note?: string
   rating?: number
   updatedAt?: unknown
-  overrides?: {
+  overrides?: RecipeCookingMethodOverride & {
     title?: string
     cuisine?: string
     category?: string
@@ -152,9 +153,10 @@ export async function saveRecipeMeta(uid: string, recipeID: string, meta: Partia
     } else {
       const entries = Object.entries(meta.overrides)
       if (entries.length > 0) {
-        data.overrides = Object.fromEntries(
-          entries.map(([key, value]) => [key, value === undefined ? deleteField() : value]),
-        )
+        data.overrides = Object.fromEntries(entries.map(([key, value]) => {
+          if (value === undefined) return [key, deleteField()]
+          return [key, key === 'cookingMethods' ? validateCookingMethods(value) : value]
+        }))
       }
     }
   }

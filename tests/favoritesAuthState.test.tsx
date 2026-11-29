@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Recipe } from '@/types/recipe'
 
 const mocks = vi.hoisted(() => ({
   authState: {
@@ -39,8 +40,10 @@ vi.mock('@/lib/userdata', () => ({
   addWantToTry: mocks.addWantToTry,
   removeWantToTry: mocks.removeWantToTry,
 }))
+vi.mock('@/components/RecipeCard', () => ({ default: ({ recipe }: { recipe: Recipe }) => <a href={`/recipes/${recipe.id}`}>{recipe.title}</a> }))
 
 import { AppDataProvider, useAppData } from '@/components/AppDataProvider'
+import FavoritesPage from '@/app/favorites/page'
 
 function FavoritesProbe() {
   const { favorites, favoritesLoading } = useAppData()
@@ -143,5 +146,48 @@ describe('AppDataProvider favorites auth ownership', () => {
     })
 
     expect(screen.getByTestId('favorites').textContent).toBe('ready:anonymous-recipe')
+  })
+
+  function favoritesPage(ids: string[]) {
+    const recipe = { content: '', category: 'Sides', cuisine: 'american', labels: '' }
+    mocks.authState.user = { uid: 'user-a' }
+    mocks.fetchAllRecipes.mockResolvedValue([
+      { ...recipe, id: 'a', title: 'Favorite Grill', cookingMethods: ['grill'] },
+      { ...recipe, id: 'b', title: 'Favorite Air Fry', cookingMethods: ['air_fryer'] },
+      { ...recipe, id: 'c', title: 'Unfavorited Grill', cookingMethods: ['grill'] },
+    ])
+    mocks.getFavoriteIDs.mockResolvedValue(new Set(ids))
+    return render(<AppDataProvider><FavoritesPage /></AppDataProvider>)
+  }
+
+  it('filters and counts only favorites and preserves the Recipes preference', async () => {
+    window.localStorage.setItem('mea_recipes_cookingMethods', '["slow_cooker"]')
+    window.localStorage.setItem('mea_favorites_cookingMethods', '["grill"]')
+    favoritesPage(['a', 'b'])
+    expect(await screen.findByRole('link', { name: 'Favorite Grill' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Favorite Air Fry' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.click(screen.getByText('Cooking Method (1)'))
+    const grill = screen.getByRole('checkbox', { name: 'Grill' })
+    expect(document.getElementById(grill.getAttribute('aria-describedby')!)?.textContent).toBe('1 recipe')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Air Fryer' }))
+    expect(screen.getByRole('link', { name: 'Favorite Air Fry' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Unfavorited Grill' })).toBeNull()
+    expect(window.localStorage.getItem('mea_favorites_cookingMethods')).toBe('["air_fryer","grill"]')
+    expect(window.localStorage.getItem('mea_recipes_cookingMethods')).toBe('["slow_cooker"]')
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(window.localStorage.getItem('mea_favorites_cookingMethods')).toBe('[]')
+    window.localStorage.clear()
+  })
+
+  it.each([
+    [['a'], 'No recipes found', true],
+    [[], 'No favorites yet', false],
+  ] as const)('distinguishes a zero-match Favorites filter from an empty collection (%j)', async (ids, message, clear) => {
+    window.localStorage.setItem('mea_favorites_cookingMethods', '["pressure_cooker"]')
+    favoritesPage([...ids])
+    expect(await screen.findByText(message)).toBeTruthy()
+    expect(Boolean(screen.queryByRole('button', { name: 'Clear cooking method filter' }))).toBe(clear)
+    window.localStorage.clear()
   })
 })

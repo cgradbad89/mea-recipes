@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { X, Save, RotateCcw, Loader2, Check } from 'lucide-react'
 import { saveRecipeMeta } from '@/lib/userdata'
 import { updateRecipeServings } from '@/lib/recipes'
@@ -8,6 +8,9 @@ import { NUTRIENTS, formatNutrient, perServingFromTotal, servingSizeLabel } from
 import { useAuth } from '@/lib/AuthContext'
 import type { Recipe, RecipeNutrition } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
+import { parseRecipeContent } from '@/lib/recipeContent'
+import { readCookingMethods, resolveCookingMethods, sameCookingMethodInstructions, type CookingMethod } from '@/lib/cookingMethods'
+import { CookingMethodPicker } from './CookingMethodPicker'
 import {
   RECIPE_CATEGORIES,
   isRecipeCategory,
@@ -47,6 +50,20 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const initialDisplayCategory = normalizeRecipeCategory(initialRawCategory, recipe.id) ?? initialRawCategory
   const [category, setCategory] = useState(initialDisplayCategory)
   const [content, setContent] = useState(overrides.content || recipe.content)
+  const [cookingMethods, setCookingMethods] = useState(() => readCookingMethods(overrides.cookingMethods))
+  const [savedCookingMethods, setSavedCookingMethods] = useState(cookingMethods)
+  const methodInstructions = useMemo(() => parseRecipeContent(content).instructions, [content])
+  const [reviewedMethodInstructions, setReviewedMethodInstructions] = useState(methodInstructions)
+  const effectiveMethods = useMemo(
+    () => resolveCookingMethods(recipe, { content, cookingMethods }) ?? [],
+    [recipe, content, cookingMethods],
+  )
+  const methodsNeedReview = cookingMethods !== undefined &&
+    !sameCookingMethodInstructions(methodInstructions, reviewedMethodInstructions)
+  const changeCookingMethods = (methods: CookingMethod[] | undefined) => {
+    setCookingMethods(methods)
+    setReviewedMethodInstructions(methodInstructions)
+  }
   const [imageURL, setImageURL] = useState(overrides.imageURL || recipe.imageURL || '')
   const [prepTime, setPrepTime] = useState(overrides.prepTime || (recipe as any).prepTime || '')
   const [cookTime, setCookTime] = useState(overrides.cookTime || (recipe as any).cookTime || '')
@@ -82,7 +99,8 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const initCookTime = savedFields.cookTime
 
   const categoryChanged = category !== savedFields.category
-  const isDirty = title !== initTitle || cuisine !== initCuisine || categoryChanged ||
+  const cookingMethodsChanged = JSON.stringify(cookingMethods) !== JSON.stringify(savedCookingMethods)
+  const isDirty = title !== initTitle || cuisine !== initCuisine || categoryChanged || cookingMethodsChanged ||
     content !== initContent || imageURL !== initImageURL || prepTime !== initPrepTime ||
     cookTime !== initCookTime || (servingsValid && parsedServings !== savedServings)
 
@@ -115,6 +133,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
       if (value === initialValue) continue
       overridePatch[key] = value !== sharedValue ? value : undefined
     }
+    if (cookingMethodsChanged) overridePatch.cookingMethods = cookingMethods
     let stage: 'private' | 'shared' | 'readback' = 'private'
     try {
       if (!privateSaved || Object.keys(overridePatch).length > 0) {
@@ -124,6 +143,8 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
         setPrivateSaved(true)
         savedIntentRef.current = { ...savedIntentRef.current, ...overridePatch }
         setSavedFields({ title, cuisine, category, content, imageURL, prepTime, cookTime })
+        setSavedCookingMethods(cookingMethods)
+        setReviewedMethodInstructions(methodInstructions)
       }
       stage = 'shared'
       if (hasNutrition && servingsValid && parsedServings !== savedServings) {
@@ -178,6 +199,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
         setCuisine(recipe.cuisine)
         setCategory(normalizeRecipeCategory(recipe.category, recipe.id) ?? recipe.category)
         setContent(recipe.content)
+        setCookingMethods(undefined)
         setImageURL(recipe.imageURL || '')
         setPrepTime(recipe.prepTime || '')
         setCookTime(recipe.cookTime || '')
@@ -337,6 +359,12 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
             </label>
             <textarea value={content} onChange={e => setContent(e.target.value)} rows={12} className="input-field resize-none text-xs leading-relaxed" />
           </div>
+
+          <CookingMethodPicker value={effectiveMethods} onChange={changeCookingMethods}
+            onReset={cookingMethods !== undefined ? () => changeCookingMethods(undefined) : undefined} />
+          {methodsNeedReview && <p role="status" className="text-sm text-amber font-body">
+            Instructions changed. Review your selected cooking methods before saving.
+          </p>}
 
           </fieldset>
 

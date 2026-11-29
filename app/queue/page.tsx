@@ -7,6 +7,7 @@ import { getQueue, deleteFromQueue, addToQueue, QueuedRecipe } from '@/lib/queue
 import { Loader2, ChefHat, Plus } from 'lucide-react'
 import { QueueCard } from '@/components/QueueCard'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
+import { useAppData } from '@/components/AppDataProvider'
 import { createBookmarklet, receiveBookmarkletCapture, bookmarkletIngestRequest, type BookmarkletCaptureV1 } from '@/lib/bookmarklet'
 
 function BookmarkletCopy() {
@@ -37,6 +38,7 @@ function BookmarkletCopy() {
 
 export default function QueuePage() {
   const { user } = useAuth()
+  const { refetchRecipes } = useAppData()
   const [items, setItems] = useState<QueuedRecipe[]>([])
   const [loading, setLoading] = useState(true)
   const [queueError, setQueueError] = useState('')
@@ -119,6 +121,7 @@ export default function QueuePage() {
           prepTime: data.prepTime || '',
           cookTime: data.cookTime || '',
           ...(data.sourceNutrition ? { sourceNutrition: data.sourceNutrition } : {}),
+          ...(data.suggestedCookingMethods ? { suggestedCookingMethods: data.suggestedCookingMethods } : {}),
           ingredients: data.ingredients || [],
           instructions: data.instructions || [],
           sourceURL: capture.sourceURL,
@@ -232,6 +235,7 @@ export default function QueuePage() {
                 key={item.id}
                 item={item}
                 uid={user.uid}
+                onCommitted={() => { void refetchRecipes().catch(() => {}) }}
                 onPublish={handlePublish}
                 onDiscard={handleDiscard}
               />

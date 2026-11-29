@@ -18,6 +18,7 @@ import { slugify } from './utils'
 import type { CookingStepIngredientMap, Recipe, RecipeNutrition } from '@/types/recipe'
 import { perServingFromTotal, servingSizeLabel } from './nutrition'
 import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
+import { readCookingMethods, validateCookingMethods, type CookingMethodSuggestion } from './cookingMethods'
 import {
   buildHashedDeterministicCookingStepMap,
   hasAiEligibleCookingSteps,
@@ -32,6 +33,7 @@ import {
 const COLLECTION = 'recipes'
 
 function docToRecipe(id: string, data: DocumentData): Recipe {
+  const cookingMethods = readCookingMethods(data.cookingMethods)
   return {
     id,
     recipeID: data.recipeID || id,
@@ -43,6 +45,7 @@ function docToRecipe(id: string, data: DocumentData): Recipe {
     sourceURL: data.sourceURL || '',
     sourceFile: data.sourceFile || '',
     labels: data.labels || '',
+    ...(cookingMethods !== undefined ? { cookingMethods } : {}),
     hasImage: data.hasImage || 'false',
     created: data.created || '',
     modified: data.modified || '',
@@ -64,19 +67,22 @@ function docToRecipe(id: string, data: DocumentData): Recipe {
 }
 
 let _recipesCache: Recipe[] | null = null
+let recipesCacheRevision = 0
 
 export async function getAllRecipes(): Promise<Recipe[]> {
   if (_recipesCache) return _recipesCache
+  const revision = recipesCacheRevision
   const snap = await getDocs(collection(db, COLLECTION))
   const results = snap.docs
     .map(d => docToRecipe(d.id, d.data()))
     .filter(r => r.title)
     .sort((a, b) => a.title.localeCompare(b.title))
-  _recipesCache = results
-  return _recipesCache
+  if (revision === recipesCacheRevision) _recipesCache = results
+  return results
 }
 
 export function invalidateRecipeCache(): void {
+  recipesCacheRevision += 1
   _recipesCache = null
 }
 
@@ -122,8 +128,12 @@ function sharedRecipeDocument(recipe: SharedRecipeWrite, id: string, addedByUid?
   if (!isRecipeCategory(recipe.category)) {
     throw new Error('Choose a valid recipe category before publishing.')
   }
+  const { cookingMethods, ...fields } = recipe
+  // Draft evidence belongs to the queue even if a caller supplies a wider object.
+  delete (fields as { suggestedCookingMethods?: CookingMethodSuggestion[] }).suggestedCookingMethods
   return {
-    ...recipe,
+    ...fields,
+    ...(cookingMethods !== undefined ? { cookingMethods: validateCookingMethods(cookingMethods) } : {}),
     id,
     recipeID: id,
     ...(addedByUid ? { addedBy: addedByUid } : {}),

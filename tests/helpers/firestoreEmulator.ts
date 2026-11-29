@@ -35,18 +35,22 @@ function signal(pid: number, value: NodeJS.Signals): void {
   }
 }
 
-export async function startFirestoreEmulator(projectID: string) {
+export async function startFirestoreEmulator(projectID: string, rules?: string) {
   if (!projectID.startsWith('demo-')) throw new Error('Tests require a synthetic demo Firebase project')
   const [port, hubPort, loggingPort, websocketPort] = await allocatePorts(4)
   const directory = mkdtempSync(join(tmpdir(), 'mea-test-firestore-'))
   const config = join(directory, 'firebase.json')
   const log = join(directory, 'emulator.log')
-  writeFileSync(config, JSON.stringify({ emulators: {
-    firestore: { host, port, websocketPort },
-    hub: { host, port: hubPort },
-    logging: { host, port: loggingPort },
-    ui: { enabled: false },
-  } }))
+  if (rules) writeFileSync(join(directory, 'fixture.rules'), rules)
+  writeFileSync(config, JSON.stringify({
+    ...(rules ? { firestore: { rules: 'fixture.rules' } } : {}),
+    emulators: {
+      firestore: { host, port, websocketPort },
+      hub: { host, port: hubPort },
+      logging: { host, port: loggingPort },
+      ui: { enabled: false },
+    },
+  }))
   const logFD = openSync(log, 'w')
   let emulator: ChildProcess
   try {

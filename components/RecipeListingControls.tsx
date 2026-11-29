@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Search, X, SlidersHorizontal, Heart } from 'lucide-react'
 import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
 import type { SourceFilter } from './RecipeFilters'
+import { ActiveCookingMethods, CookingMethodFilter, type CookingMethodFilterProps } from './CookingMethodPicker'
 
 const CUISINES = ['mexican', 'asian', 'american', 'mediterranean', 'italian', 'indian', 'middle eastern', 'greek', 'bbq', 'ethiopian', 'filipino', 'vietnamese', 'moroccan', 'french', 'japanese', 'korean', 'thai', 'spanish', 'turkish', 'lebanese', 'brazilian', 'taiwanese', 'west african']
 const SORTED_CUISINES = [...CUISINES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
@@ -22,14 +23,16 @@ interface Props {
   filter: Scope; setFilter: (value: Scope) => void
   history: History; setHistory: (value: History) => void
   signedIn: boolean; count: number; total: number; loading: boolean
+  cookingMethodFilter: CookingMethodFilterProps
 }
 
 export default function RecipeListingControls(p: Props) {
   const [open, setOpen] = useState(false)
-  const activeCount = Number(p.cuisine.length > 0) + Number(p.category !== 'All') + Number(p.minRating > 0) + Number(p.source !== 'all') + Number(p.timeFilter > 0) + Number(p.history === 'cookedRecently')
+  const activeCount = Number(p.cuisine.length > 0) + Number(p.category !== 'All') + Number(p.minRating > 0) + Number(p.source !== 'all') + Number(p.timeFilter > 0) + Number(p.history === 'cookedRecently') + Number(p.cookingMethodFilter.value.length > 0)
   const reset = () => {
     p.setCuisine([]); p.setCategory('All'); p.setMinRating(0); p.setSource('all'); p.setTimeFilter(0)
     p.setHistory('none')
+    p.cookingMethodFilter.onChange([])
   }
   return <div className="listing-controls">
     <div className="listing-search">
@@ -51,11 +54,13 @@ export default function RecipeListingControls(p: Props) {
         </select></label>
       </div>
     </div>
+    <ActiveCookingMethods {...p.cookingMethodFilter} />
     {open && <div id="recipe-filter-panel" className="listing-filter-panel">
       <div className="listing-filter-head"><h2>Filters</h2><button type="button" onClick={reset} disabled={!activeCount}>Reset filters</button></div>
-      <div className="listing-filter-selects">
+      <div className="listing-filter-selects items-start">
         <label>Category<select value={p.category} onChange={e => p.setCategory(e.target.value)}>{['All', ...RECIPE_CATEGORIES].map(c => <option key={c}>{c}</option>)}</select></label>
         <label>Total time<select value={p.timeFilter} onChange={e => p.setTimeFilter(Number(e.target.value) as Time)}><option value={0}>Any total time</option><option value={30}>Under 30 min</option><option value={45}>Under 45 min</option><option value={60}>Under 1 hour</option></select></label>
+        <CookingMethodFilter {...p.cookingMethodFilter} />
         {p.signedIn && <><label>Source<select value={p.source} onChange={e => p.setSource(e.target.value as SourceFilter)}><option value="all">All recipes</option><option value="mine">Added by me</option><option value="others">Others</option></select></label>
         <label>Minimum rating<select value={p.minRating} onChange={e => p.setMinRating(Number(e.target.value))}><option value={0}>Any rating</option>{[1, 2, 3, 4, 5].map(n => <option value={n} key={n}>{n}+ stars</option>)}</select></label>
         <label>Cooking history<select value={p.history} onChange={e => p.setHistory(e.target.value as History)}><option value="none">Any time</option><option value="cookedRecently">Cooked recently</option></select></label></>}

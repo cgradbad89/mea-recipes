@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react'
 import { JSDOM } from 'jsdom'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createBookmarklet, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
@@ -10,10 +10,16 @@ import { nachosHtml, nachosQueue } from './helpers/bookmarkletFixture'
 const mocks = vi.hoisted(() => ({
   user: null as null | { uid: string; getIdToken: () => Promise<string> },
   getQueue: vi.fn(), addToQueue: vi.fn(), safeFetchText: vi.fn(), generateAIObject: vi.fn(),
+  refetchRecipes: vi.fn(),
 }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
 vi.mock('@/lib/queue', () => ({ getQueue: mocks.getQueue, addToQueue: mocks.addToQueue }))
-vi.mock('@/components/QueueCard', () => ({ QueueCard: () => <div>Reviewed recipe</div> }))
+vi.mock('@/components/QueueCard', () => ({
+  QueueCard: ({ item, onPublish, onCommitted }: {
+    item: { id: string }; onPublish: (id: string) => void; onCommitted?: () => void
+  }) => <button onClick={() => { onCommitted?.(); onPublish(item.id) }}>Simulate committed publication</button>,
+}))
+vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ refetchRecipes: mocks.refetchRecipes }) }))
 vi.mock('@/lib/firebaseAdmin', () => ({ verifyAuthToken: async () => 'synthetic-user' }))
 vi.mock('@/lib/ai', () => ({ generateAIObject: mocks.generateAIObject }))
 vi.mock('@/lib/safeFetch', () => ({ safeFetchText: mocks.safeFetchText }))
@@ -26,6 +32,7 @@ beforeEach(() => {
   mocks.user = null
   mocks.getQueue.mockResolvedValue([])
   mocks.addToQueue.mockResolvedValue('synthetic-queue')
+  mocks.refetchRecipes.mockReset().mockResolvedValue(undefined)
   window.history.replaceState({}, '', '/queue')
   Object.defineProperty(window, 'opener', { configurable: true, value: null })
 })
@@ -83,4 +90,23 @@ it('uses the existing Queue error for missing opener and refuses outdated URL-on
   expect((await screen.findByRole('alert')).textContent).toContain('outdated')
   expect(fetch).not.toHaveBeenCalled()
   expect(mocks.addToQueue).not.toHaveBeenCalled()
+})
+
+it('refreshes the mounted catalog after queue publication', async () => {
+  mocks.user = { uid: 'synthetic-user', getIdToken: async () => 'token' }
+  mocks.getQueue.mockResolvedValue([{ ...nachosQueue, id: 'synthetic-queue' }])
+  render(<QueuePage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Simulate committed publication' }))
+  expect(mocks.refetchRecipes).toHaveBeenCalledOnce()
+  expect(screen.getByText('Published to your recipes!')).toBeTruthy()
+})
+
+it('still shows committed publication if the catalog refresh rejects', async () => {
+  mocks.user = { uid: 'synthetic-user', getIdToken: async () => 'token' }
+  mocks.getQueue.mockResolvedValue([{ ...nachosQueue, id: 'synthetic-queue' }])
+  mocks.refetchRecipes.mockRejectedValueOnce(new Error('Readback unavailable'))
+  render(<QueuePage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Simulate committed publication' }))
+  expect(screen.getByText('Published to your recipes!')).toBeTruthy()
+  expect(mocks.refetchRecipes).toHaveBeenCalledOnce()
 })

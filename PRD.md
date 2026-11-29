@@ -61,15 +61,15 @@ wrapped in a per-route `layout.tsx`.
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
-| Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable/filterable grid; live count; filter persistence; mutually exclusive All/Favorites/Want to Try scopes combined with other filters; per-user **Want to Try** bookmark toggle |
-| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe, parsed ingredients/instructions, notes + rating, edit, icon-only **Favorites** and **Want to Try** actions, **meal-plan default main/side control**, **bulk "Add all to grocery"** (reuses `addRecipeIngredientsToGrocery`, same path as plan rebuild), full-screen Cooking Mode (`components/CookingMode.tsx`, with **tap-to-start step timers** and validated persisted `cookingStepIngredientMap` → safe deterministic fallback) |
+| Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
+| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
 | Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for AI-parsed recipes before publishing; bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads via `loadMappingReviewQueue` (`lib/cookingModeMappingReviewQueue.ts`, a bounded unfiltered Firestore collection-group scan over `mappingProposals` — no composite index) behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation.tsx`'s "More" sheet/sidebar, filtered to `user?.email === ADMIN_EMAIL`. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
-| Favorites | `/favorites` (`app/favorites/page.tsx`) | Done | Grid of favorited recipes; sign-in gated; same search/filter/sort controls as `/recipes`, scoped to favorites |
+| Favorites | `/favorites` (`app/favorites/page.tsx`) | Done | Signed-in favorites grid with its own search, filters and sort. Shares Cooking Method matching, counts and picker with Recipes, with independent browser preferences |
 | History | `/history` (`app/history/page.tsx`) | Done | Cooking history: 52-week heatmap, streaks, recent cooked weeks |
 | Insights | `/insights` (`app/insights/page.tsx`) | Done | Analytics: cooked totals, avg rating, cuisine breakdown, CSV export |
 | Nutrition | `/nutrition` (`app/nutrition/page.tsx`) | Done | Two tabs: **Today** (six countdown goal rings w/ floor/ceiling colour logic, meal-grouped log w/ inline edit-servings + delete, **day navigation** — back/forward arrows + "Today" jump on a `viewedDate`; back unbounded, forward past today allowed; logging while viewing another day writes to THAT day (noon-anchored via `LogFoodSheet` `logDate`); pace markers apply only to the actual current day (past=fully elapsed, future=not started); unknown/missing `meal` renders in a distinct **Uncategorized** section, never filed under Dinner) and **Insights** (`components/InsightsTab.tsx` — range selector week/month/YTD/custom, compounding goal attainment pro-rated to elapsed days via reused `GoalRing`, recharts macro-composition donut + persistent six-nutrient list, **two independent multi-select filters** (`selectedMacros: Set<'protein_g'|'carbs_g'|'fat_g'|'fiber_g'|'sugar_g'>` via donut slice / nutrient row, `selectedMeals: Set<Meal>` via Breakfast/Lunch/Dinner/Snack chips; both reset on period change, cleared together by "Clear filters") — meal selection RECOMPUTES the donut, centre calories, grams and %-of-calories from matching entries only; macro selection is highlight-only there. **Sortable all-entries table** below the chart (Name/Meal/Date + six macros) HARD-FILTERS on both: meals OR'd within the set, macros AND'd across selections (row must carry every selected macro > 0g); default sort date-desc, or sum-of-selected-macros desc while any macro is selected; all selected macro columns highlight; distinct "no entries match the selected filters" state; inline row expand w/ recipe link, 50-row pages via Show more — derived from the already-fetched `entries`, no new query. Top-level goal rings stay on the FULL period regardless of filters. **Nutrient-trend stacked bar chart** between the composition tile and the table (recharts `BarChart`): sums from the meal-filtered entries — `selectedMacros` picks the SERIES, never the entries, so the macro AND-filter does NOT apply here (deliberately unlike the table); Mode A (no macro selected) stacks protein/carbs/fat as kcal, Mode B stacks only the selected macros as grams in canonical order; bucket size from the range's actual span (≤14d daily, 15–90d weekly Mon-start, >90d monthly), every bucket in range rendered including empty ones; separate `CHART_COLORS` map (fiber lime, sugar violet) kept out of `MACRO_COLORS` because that map doubles as the energy-macro test in the nutrient list. Empty/sparse states). Dismissible **MFP-sync-stale banner** when no `source:'mfp'` entry in the last 2 days. Header hosts persistent "＋ Log food" (`LogFoodSheet`) + "Goals" (`GoalsModal`). Hand-built SVG rings (`components/GoalRing.tsx`); recharts powers the Insights donut |
@@ -119,7 +119,7 @@ shared this Firestore project, but MEA Recipes web now owns the supported data b
 ### `recipes/{id}` — shared recipe catalog (`lib/recipes.ts`)
 Doc ID = slugified title. Fields (see `types/recipe.ts` → `Recipe`):
 `recipeID, title, content, category, cuisine, imageURL, sourceURL, sourceFile, labels,
-hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingStepIngredientMap?, servings?, nutrition?, nutritionStatus?, defaultRole?`.
+hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingMethods?, cookingStepIngredientMap?, servings?, nutrition?, nutritionStatus?, defaultRole?`.
 - Existing document IDs and `/recipes/[id]` URLs remain title slugs for backward compatibility.
   New-recipe creation uses `createRecipe` and a Firestore transaction that requires the slug ID to
   be absent; a normalized-title collision returns an explicit conflict and cannot replace the
@@ -133,6 +133,13 @@ hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingStepIngredie
   `docs/audits/recipe-time-audit-2026-08-24.md`.
 - `content` is a single freeform string; ingredients/instructions are **parsed at runtime**
   (`parseRecipeContent`), not stored as arrays.
+- `cookingMethods?` is an optional, ordered, deduplicated array of `pressure_cooker`
+  (Instant Pot / Pressure Cooker), `slow_cooker` (Slow Cooker), `air_fryer` (Air Fryer),
+  and `grill` (Grill). Missing means unclassified and an empty array means a confirmed
+  empty selection. Read boundaries tolerate malformed arrays as unresolved. Write
+  boundaries validate canonical IDs. The legacy `labels` string retains its existing
+  values and meaning. Unclassified shared recipes receive methods through reviewed
+  publication or a separately approved backfill.
 - `cookingStepIngredientMap?` is the embedded schema-v1 publish-time map for newly created recipes
   and, where eligible, the approved existing production corpus.
   It stores parser/engine versions, the SHA-256 `sourceHash`, one result per instruction, high-confidence
@@ -264,7 +271,7 @@ state syncs through Firestore; signed-out use is retained only in browser localS
 ### `users/{uid}/recipes/root/meta/{recipeID}` — notes, ratings, overrides (`RecipeMeta`)
 Fields: `recipeID, note?, rating?, updatedAt?, overrides?`. `overrides` may contain
 `title, cuisine, category, content, imageURL, prepTime, cookTime` (strings) and
-`servings` (number) — per-user edits that shadow the shared catalog recipe without
+`servings` (number), and `cookingMethods` (optional canonical array) — per-user edits that shadow the shared catalog recipe without
 mutating it. Doc ID is sanitized (`/`→`_`, spaces→`-`). **`overrides.servings`** is the
 per-user servings override (Batch 3): when set, this user's per-serving macros derive from
 the shared `nutrition.total ÷ servings`; written/cleared by `setServingsOverride` via a
@@ -297,6 +304,13 @@ readback remains saved and can retry the read without repeating the write.
 Private metadata and shared-default servings are separate completion boundaries:
 if shared servings fails after private edits persist, show partial completion and
 retry the unfinished boundary, sending only any newly intended private deltas.
+The private Cooking Method editor writes the changed nested field. An explicit
+empty array suppresses inheritance. Its field-level reset removes only that field.
+Explicit selections survive instruction edits, with a prompt to review them when
+the effective instructions change. The resolver prefers the explicit owner selection,
+then shared methods when parsed instructions are equivalent, then deterministic
+evidence from materially different private instructions. Inconclusive evidence leaves
+the recipe unclassified. Shared method correction has no editor control.
 Historical `overrides.category` strings remain tolerated and are canonicalized at read time
 after override precedence is applied. The approved 2026-08-25 migration removed only the nested
 category field from 24 redundant/legacy overrides, preserving all sibling metadata. The sole
@@ -399,7 +413,13 @@ source('usda'|'ai_estimate'|'manual'), created_at`.
 ### `users/{uid}/recipeQueue/{id}` — AI parse queue (`QueuedRecipe`, `lib/queue.ts`)
 Staging area for AI-parsed/generated recipes before publishing into `recipes`. Fields:
 `title, cuisine, category, ingredients[], instructions[], imageURL, sourceURL, description,
-servings, prepTime, cookTime, status('pending'|'published'), publishedRecipeId?, publishedAt?, createdAt?`.
+servings, prepTime, cookTime, sourceNutrition?, cookingMethods?, suggestedCookingMethods?,
+status('pending'|'published'), publishedRecipeId?, publishedAt?, createdAt?`.
+`suggestedCookingMethods` holds `{method, stepIndex}` evidence, with zero-based
+indices in the final instruction array. Queue writes recompute evidence when the
+instructions change. `cookingMethods` records an explicit selection, including an
+empty array. Publish captures the visible reviewed selection and persists only the
+canonical method array on the shared recipe.
 `buildRecipeContent()` serializes the structured fields back into the flat `content` format.
 Queue category strings intentionally remain tolerant (`blank`/legacy/invalid) because this is
 the review boundary, but publishing to `recipes/{id}` requires an explicit canonical category.
@@ -537,6 +557,17 @@ retained as historical data and are not modified or deleted by this app.
    the two pages persist independently. The `mea_recipes_filter` value also covers the per-user
    Want to Try filter. Favorites does **not** apply the default "Added by me"
    source filter.
+   **Cooking Method:** Recipes and Favorites run the same in-memory predicate after
+   their other filters. Selected methods match any selected value and combine with
+   every other active filter. Method option counts use the active scope and all other
+   filters, with one count per recipe per method. Selections stay visible with
+   individual and group clearing, join the existing reset, and can be cleared from
+   the no-matches state. The two pages persist validated selections independently
+   under `mea_recipes_cookingMethods` and `mea_favorites_cookingMethods`. Invalid
+   stored preferences resolve to an empty selection. Cards show the first canonical
+   badge (shortened to Pressure Cooker where applicable) and `+N` for overflow, with
+   all names available to assistive technology. Detail displays every effective
+   method. Existing elapsed-time filters keep their current behavior.
 3. **Default recipe source filter** — defaults to `all`; the user's explicit source selection
    persists in `mea_recipes_source`. Sign-in does not auto-switch the list to "Added by me".
 4. **AI recipe generation flow** — Discover page: free-text dish name → `POST /api/ai-ingest`
@@ -550,6 +581,11 @@ retained as historical data and are not modified or deleted by this app.
    A title collision keeps the generated draft visible for correction, reports that the title
    already exists, and does not start nutrition or mapping-proposal enrichment against the existing
    catalog document.
+   Both Discover direct-save surfaces show deterministic suggestions and allow review
+   before saving. Discover's new-suggestion queue path stages evidence for review.
+   Successful direct creation and committed queue publication each refresh the
+   mounted catalog provider once. A readback failure remains independently retryable
+   and does not reclassify a committed publish as a failed write.
 5. **AI recipe import flow** — Add modal / Queue: public URL or pasted text → authenticated
    `POST /api/ai-ingest` → structured recipe → `recipeQueue` (`status: 'pending'`) → existing
    `/queue` review/edit → publication into `recipes`. Exactly one content mode (`url`, `html`,
@@ -598,6 +634,15 @@ retained as historical data and are not modified or deleted by this app.
    incomplete/ambiguous nutrition retains the unchanged engine fallback. No Firestore schema,
    parser, renderer, rules, or collections change is required. Historical imports predating
    this repair are not automatically classified as correct or incorrect.
+   The Add Recipe staging handler forwards validated publisher nutrition from the
+   route, consistent with Bookmarklet Queue staging. `suggestCookingMethods` runs
+   on the final validated instructions after source precedence and grounding, with
+   zero extra AI calls. A cooking instruction for the dish or a defining component
+   supports a suggestion. Actionable authored alternatives may qualify. Appliance
+   mentions, optional reheating, already-cooked ingredients, BBQ sauce, grill pans
+   alone, broiling, and pressure-cooker sauté alone supply no method evidence.
+   Editable previews recompute suggestions after instruction changes, preserve
+   explicit sets, and flag those sets for review when the instructions change.
 6. **Ingredient/instruction parsing** — `parseRecipeContent` (`lib/recipeContent.ts`, re-exported by
    `lib/recipes.ts`) splits the flat `content` string into ingredients/instructions by exact,
    case-insensitive header keywords (`INGREDIENTS`, `INSTRUCTIONS`, etc.) and strips `Step N`
@@ -1578,6 +1623,18 @@ retained as historical data and are not modified or deleted by this app.
 
 ## Section 6 — Known Sharp Edges
 
+- **Cooking method fields are additive.** An explicit empty array and a missing
+  field have distinct meanings. Shared recipes without methods are left unclassified
+  unless materially different private instructions provide reliable method evidence.
+  The current catalog, owner metadata and queue paths cover the optional fields
+  without a new Firestore query, rule or index. A future dry-run manifest must
+  preserve the recipe IDs, legacy labels and explicit classifications. The owner
+  approved both Pressure Cooker and Slow Cooker for
+  `queso-chicken-chili-with-roasted-corn-and-jalape-o` and `suadero-tacos` if the
+  live instructions still support both. Their abbreviated alternatives require no
+  instruction rewrites or recipe-specific classifier rules. Production backfill
+  and selected NYT Cooking imports are separately authorized work.
+
 - **Grocery recipe sources are associations, not quantity allocations.** Empty or absent legacy
   source arrays cannot be reconstructed from ingredient names, and merged totals do not retain
   exact per-recipe contributions. “Recipe unavailable” means missing from the successfully loaded
@@ -2475,6 +2532,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Shared `prepareGroceryItem` pipeline | Medium | Done | Behavior-preserving consolidation shipped 2026-08-23; see §5.16 and `docs/audits/shared-grocery-preparation-pipeline-2026-08-23.md` (0 corpus differences across 3,071 occurrences). |
 | Grocery unit conversion | Low | Done | Compatible-unit quantity merge (volume↔volume, mass↔mass) shipped 2026-08-23 in `mergeQuantities`/`convertQuantity`; see §5.16 and `docs/audits/grocery-unit-conversion-2026-08-23.md`. No density/cross-dimension conversion; no data migration. |
 | Dietary tags/filtering | Low | Backlog | Separate product feature; not part of grocery taxonomy. |
+| Cooking method tags and filters | High | Done for web | Optional canonical methods, Recipes and Favorites facets, cards, detail, private editing and reviewed deterministic suggestions. Production backfill and selected NYT Cooking imports are deferred. Oven, Stovetop, Sheet Pan, No Cook, Smoker, Sous Vide, general tags and shared-catalog editing remain outside this release. |
 | Recommendations trigger button (avoid charges) | Medium | Done | Recommendations/suggestions only fire on explicit button + are cached |
 | Distributed AI abuse/cost controls | High | Done | All authenticated AI routes use the Firestore-transactional per-uid guard in `lib/aiAbuseControl.ts`: class-based 10-minute and daily limits, a global 500/day ceiling, expiring concurrency leases, finite model deadlines/retries/output, bounded route fan-out, and sanitized 429 denial before model invocation. See `docs/architecture/ai-abuse-control.md`. |
 | Manual grocery category assignment | Medium | Done | `GroceryItem.manualSection` + the exact current 11-value `MANUAL_CATEGORIES`; retired values normalize on read and never appear as picker choices. |

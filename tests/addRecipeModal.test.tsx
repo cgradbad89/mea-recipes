@@ -34,8 +34,8 @@ function aiResult(category: unknown) {
   }
 }
 
-async function openPreview(category: unknown) {
-  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(aiResult(category))))
+async function openPreview(category: unknown, fields: Record<string, unknown> = {}) {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ...aiResult(category), ...fields })))
   render(<AddRecipeModal onClose={vi.fn()} />)
   fireEvent.change(screen.getByPlaceholderText('https://www.seriouseats.com/recipes/...'), {
     target: { value: 'https://recipes.example/test' },
@@ -91,5 +91,38 @@ describe('AddRecipeModal category review', () => {
 
     await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledTimes(1))
     expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({ category: 'Sides' })
+  })
+
+  it('stages the publisher nutrition returned by URL ingestion', async () => {
+    const macros = { calories: 120, protein_g: 8, carbs_g: 18, fat_g: 4, fiber_g: 2, sugar_g: 3 }
+    const sourceNutrition = {
+      ...macros, servings: 4, source: 'source_site', confidence: 'high',
+      total: { calories: 480, protein_g: 32, carbs_g: 72, fat_g: 16, fiber_g: 8, sugar_g: 12 },
+    }
+    await openPreview('Sides', { sourceNutrition })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to review queue' }))
+    await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledWith('user-1', expect.objectContaining({ sourceNutrition })))
+  })
+
+  it('stages new suggestions after editing instructions without confirming them', async () => {
+    await openPreview('Sides', { instructions: ['Air fry for 10 minutes.'] })
+    fireEvent.change(screen.getByPlaceholderText('Step 1'), { target: { value: 'Grill the vegetables until tender.' } })
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Add to review queue' }))
+    await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledOnce())
+    const staged = mocks.addToQueue.mock.calls[0][1]
+    expect(staged.suggestedCookingMethods).toEqual([{ method: 'grill', stepIndex: 0 }])
+    expect(staged).not.toHaveProperty('cookingMethods')
+  })
+
+  it('preserves a manual empty set through an instruction edit', async () => {
+    await openPreview('Sides', { instructions: ['Air fry for 10 minutes.'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Air Fryer' }))
+    fireEvent.change(screen.getByPlaceholderText('Step 1'), { target: { value: 'Grill the vegetables until tender.' } })
+    expect(screen.getByRole('status').textContent).toContain('Instructions changed')
+    fireEvent.click(screen.getByRole('button', { name: 'Add to review queue' }))
+    await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledWith('user-1', expect.objectContaining({
+      cookingMethods: [], suggestedCookingMethods: [{ method: 'grill', stepIndex: 0 }],
+    })))
   })
 })

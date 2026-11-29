@@ -13,6 +13,7 @@ import { perServingForViewer } from '@/lib/nutrition'
 import { useAppData } from '@/components/AppDataProvider'
 import { useAuth } from '@/lib/AuthContext'
 import RecipeEditModal from '@/components/RecipeEditModal'
+import { COOKING_METHOD_LABELS, resolveCookingMethods } from '@/lib/cookingMethods'
 import CookingMode from '@/components/CookingMode'
 import StarRating from '@/components/StarRating'
 import NutritionSection from '@/components/NutritionSection'
@@ -180,6 +181,7 @@ export default function RecipeDetailPage() {
     router.back()
   }
 
+  const cookingMethods = recipe ? resolveCookingMethods(recipe, meta?.overrides) : undefined
   const displayRecipe = recipe ? {
     ...recipe,
     title: meta?.overrides?.title || recipe.title,
@@ -550,6 +552,7 @@ export default function RecipeDetailPage() {
       <div className="flex flex-wrap gap-2 mb-3">
         {displayRecipe.category && <span className="tag">{displayRecipe.category}</span>}
         {displayRecipe.cuisine && <span className="tag-amber capitalize">{displayRecipe.cuisine}</span>}
+        {cookingMethods?.map(method => <span className="tag" key={method}>{COOKING_METHOD_LABELS[method]}</span>)}
         {displayRecipe.prepTime && (
           <span className="tag flex items-center gap-1"><Clock size={10} /> Prep {displayRecipe.prepTime}</span>
         )}

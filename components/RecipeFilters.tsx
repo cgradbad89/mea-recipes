@@ -3,6 +3,7 @@
 import { Search, X, SlidersHorizontal, Star } from 'lucide-react'
 import { useState } from 'react'
 import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
+import { ActiveCookingMethods, CookingMethodFilter, type CookingMethodFilterProps } from './CookingMethodPicker'
 
 const CUISINES = [
   'All', 'mexican', 'asian', 'american', 'mediterranean',
@@ -28,16 +29,18 @@ interface FiltersProps {
   totalCount: number
   filteredCount: number
   isSignedIn: boolean
+  cookingMethodFilter?: CookingMethodFilterProps
 }
 
 export default function RecipeFilters({
   search, cuisine, category, minRating, source,
   onSearchChange, onCuisineChange, onCategoryChange,
   onMinRatingChange, onSourceChange,
-  totalCount, filteredCount, isSignedIn,
+  totalCount, filteredCount, isSignedIn, cookingMethodFilter,
 }: FiltersProps) {
   const [showFilters, setShowFilters] = useState(false)
-  const hasFilters = cuisine.length > 0 || category !== 'All' || minRating > 0 || source !== 'all'
+  const hasFilters = cuisine.length > 0 || category !== 'All' || minRating > 0 || source !== 'all' ||
+    Boolean(cookingMethodFilter?.value.length)
 
   const clearAll = () => {
     onCuisineChange([])
@@ -45,6 +48,7 @@ export default function RecipeFilters({
     onMinRatingChange(0)
     onSourceChange('all')
     onSearchChange('')
+    cookingMethodFilter?.onChange([])
   }
 
   return (
@@ -87,9 +91,12 @@ export default function RecipeFilters({
         )}
       </div>
 
+      {cookingMethodFilter && <ActiveCookingMethods {...cookingMethodFilter} />}
+
       {/* Filter panels */}
       {showFilters && (
         <div className="space-y-5 bg-surface border border-border rounded-2xl p-4 animate-fade-in">
+          {cookingMethodFilter && <CookingMethodFilter {...cookingMethodFilter} />}
 
           {/* Source filter — only when signed in */}
           {isSignedIn && (
@@ -196,7 +203,7 @@ export default function RecipeFilters({
       )}
 
       {/* Result count */}
-      <p className="text-faint text-xs font-body">
+      <p className="text-faint text-xs font-body" aria-live="polite">
         {filteredCount === totalCount
           ? `${totalCount} recipes`
           : `${filteredCount} of ${totalCount} recipes`}

@@ -10,8 +10,9 @@ import {
   type SharedRecipeWrite,
 } from './recipes'
 import type { RecipeNutrition } from '@/types/recipe'
+import { readCookingMethods, suggestCookingMethods, validateCookingMethods, type RecipeDraftCookingMethods } from './cookingMethods'
 
-export interface QueuedRecipe {
+export interface QueuedRecipe extends RecipeDraftCookingMethods {
   id?: string
   title: string
   cuisine: string
@@ -38,9 +39,21 @@ function queuePath(uid: string) {
   return collection(db, 'users', uid, 'recipeQueue')
 }
 
+function queueWriteFields(patch: Partial<QueuedRecipe>) {
+  const { cookingMethods, ...fields } = patch
+  delete fields.suggestedCookingMethods
+  // Evidence is derived from the instruction rows that actually reach storage.
+  // A metadata-only patch leaves the existing evidence alone.
+  return {
+    ...fields,
+    ...(cookingMethods !== undefined ? { cookingMethods: validateCookingMethods(cookingMethods) } : {}),
+    ...(fields.instructions !== undefined ? { suggestedCookingMethods: suggestCookingMethods(fields.instructions) } : {}),
+  }
+}
+
 export async function addToQueue(uid: string, recipe: Omit<QueuedRecipe, 'id' | 'status' | 'createdAt'>): Promise<string> {
   const ref = await addDoc(queuePath(uid), {
-    ...recipe,
+    ...queueWriteFields(recipe),
     status: 'pending',
     createdAt: serverTimestamp(),
   })
@@ -49,11 +62,15 @@ export async function addToQueue(uid: string, recipe: Omit<QueuedRecipe, 'id' | 
 
 export async function getQueue(uid: string): Promise<QueuedRecipe[]> {
   const snap = await getDocs(query(queuePath(uid), orderBy('createdAt', 'desc')))
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as QueuedRecipe))
+  return snap.docs.map(d => {
+    const { cookingMethods, ...data } = d.data()
+    const methods = readCookingMethods(cookingMethods)
+    return { id: d.id, ...data, ...(methods !== undefined ? { cookingMethods: methods } : {}) } as QueuedRecipe
+  })
 }
 
 export async function updateQueueItem(uid: string, id: string, data: Partial<QueuedRecipe>): Promise<void> {
-  await updateDoc(doc(queuePath(uid), id), data as any)
+  await updateDoc(doc(queuePath(uid), id), queueWriteFields(data))
 }
 
 export async function deleteFromQueue(uid: string, id: string): Promise<void> {

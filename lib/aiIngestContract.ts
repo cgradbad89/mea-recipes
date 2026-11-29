@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
+import type { RecipeDraftCookingMethods } from '@/lib/cookingMethods'
+import type { RecipeNutrition } from '@/types/recipe'
 
 export const RECIPE_SCHEMA = z.object({
   title: z.string().max(300),
@@ -13,6 +15,11 @@ export const RECIPE_SCHEMA = z.object({
   prepTime: z.string().max(100),
   cookTime: z.string().max(100),
 })
+
+export type AIIngestRecipeDraft = z.infer<typeof RECIPE_SCHEMA> & RecipeDraftCookingMethods & {
+  sourceURL: string
+  sourceNutrition?: RecipeNutrition
+}
 
 const CATEGORY_VOCABULARY = JSON.stringify(RECIPE_CATEGORIES)
 

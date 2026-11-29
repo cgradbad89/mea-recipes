@@ -54,6 +54,33 @@ describe('shared recipe category write boundary', () => {
     expect(firestore.set).toHaveBeenCalledTimes(RECIPE_CATEGORIES.length)
   })
 
+  it('writes canonical cooking methods and preserves the legacy labels string', async () => {
+    await createRecipe({ ...baseRecipe, category: 'Sides', labels: 'Crockpot,Favs,Recipes',
+      cookingMethods: ['grill', 'pressure_cooker', 'grill'] })
+    expect(firestore.set.mock.calls[0][1]).toMatchObject({
+      labels: 'Crockpot,Favs,Recipes', cookingMethods: ['pressure_cooker', 'grill'],
+    })
+  })
+
+  it('keeps absent and explicitly empty shared methods distinguishable', async () => {
+    await createRecipe({ ...baseRecipe, category: 'Sides', cookingMethods: undefined })
+    await createRecipe({ ...baseRecipe, category: 'Sides', cookingMethods: [] })
+    expect(firestore.set.mock.calls[0][1]).not.toHaveProperty('cookingMethods')
+    expect(firestore.set.mock.calls[1][1].cookingMethods).toEqual([])
+  })
+
+  it('strips draft evidence even when given a structurally wider object', async () => {
+    const draft = { ...baseRecipe, category: 'Sides' as const, suggestedCookingMethods: [{ method: 'grill', stepIndex: 0 }] }
+    await createRecipe(draft)
+    expect(firestore.set.mock.calls[0][1]).not.toHaveProperty('suggestedCookingMethods')
+  })
+
+  it.each([null, ['oven'], 'grill'])('rejects invalid shared methods (%j)', async cookingMethods => {
+    await expect(createRecipe({ ...baseRecipe, category: 'Sides', cookingMethods } as never))
+      .rejects.toThrow('Choose valid cooking methods')
+    expect(firestore.set).not.toHaveBeenCalled()
+  })
+
   it.each([
     '',
     'Chicken',

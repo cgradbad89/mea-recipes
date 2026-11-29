@@ -86,6 +86,35 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('queue category review boundary', () => {
+  it('recomputes draft evidence and publishes only the reviewed methods', async () => {
+    const item = { ...queued('Sides'), instructions: ['Air fry for 9 minutes.'] }
+    const onCommitted = vi.fn()
+    render(<QueueCard item={item} uid="user-1" onCommitted={onCommitted} onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+    const instructions = screen.getByDisplayValue('Air fry for 9 minutes.')
+    fireEvent.change(instructions, { target: { value: 'Pressure cook for 8 minutes.' } })
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Instant Pot / Pressure Cooker' }).checked).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({
+      suggestedCookingMethods: [{ method: 'pressure_cooker', stepIndex: 0 }],
+    }))
+    expect(mocks.updateQueueItem.mock.calls[0][2]).not.toHaveProperty('cookingMethods')
+    await screen.findByRole('button', { name: 'Publish to collection' })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(onCommitted).toHaveBeenCalledOnce())
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2].cookingMethods).toEqual(['pressure_cooker', 'grill'])
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2]).not.toHaveProperty('suggestedCookingMethods')
+  })
+
+  it('publishes an explicit empty set over pressure-cooker suggestions', async () => {
+    const item = { ...queued('Sides'), instructions: ['Pressure cook for 9 minutes.'], cookingMethods: [] }
+    render(<QueueCard item={item} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Instant Pot / Pressure Cooker' }).checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(mocks.publishQueuedRecipe.mock.calls[0][2].cookingMethods).toEqual([]))
+  })
+
   it('keeps blank state blank and blocks publish before the shared write', async () => {
     renderCard('')
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))

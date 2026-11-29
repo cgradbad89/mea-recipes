@@ -1,17 +1,18 @@
 // Real browser-SDK persistence in a synthetic, localhost-only project. Allow-all
 // emulator results prove merge behavior, not production security-rule access.
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { startFirestoreEmulator } from './helpers/firestoreEmulator'
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app'
 import {
   connectFirestoreEmulator, doc, getDocFromServer, getFirestore,
-  terminate, Timestamp, type Firestore,
+  setDoc, terminate, Timestamp, type Firestore,
 } from 'firebase/firestore'
 const sdk = vi.hoisted(() => ({ db: undefined as Firestore | undefined }))
 vi.mock('@/lib/firebase', () => ({ get db() { return sdk.db } }))
 import { addToQueue, getQueue, updateQueueItem, publishQueuedRecipe, buildRecipeContent } from '@/lib/queue'
 import { getRecipeById } from '@/lib/recipes'
+import { saveRecipeMeta } from '@/lib/userdata'
 import { parseRecipeContent } from '@/lib/recipeContent'
 import { nachosQueue } from './helpers/bookmarkletFixture'
 
@@ -66,3 +67,110 @@ it('persists and reads all 13/7 rows using real isolated Firestore SDK queue/edi
   expect(parsed.instructions.at(-1)).toContain('Garnish with avocado, queso fresco and scallions')
   expect((await getQueue(uid))[0].status).toBe('published')
 }, 15_000)
+
+it('round-trips confirmed methods and current evidence through queue, publication, and recipe reader', async () => {
+  const uid = `synthetic-${randomUUID()}`
+  const { status: draftStatus, ...capture } = nachosQueue
+  const instructions = ['Pressure cook the black beans for 20 minutes.']
+  const id = await addToQueue(uid, { ...capture, title: 'Synthetic Spiced Beans', instructions, cookingMethods: [] })
+  expect((await getQueue(uid))[0]).toMatchObject({
+    status: draftStatus, cookingMethods: [], suggestedCookingMethods: [{ method: 'pressure_cooker', stepIndex: 0 }],
+  })
+  await updateQueueItem(uid, id, { instructions: ['Grill the peppers until charred.'], cookingMethods: ['grill'] })
+  await updateQueueItem(uid, id, { description: 'Metadata-only patch' })
+  const reviewed = (await getQueue(uid))[0]
+  expect(reviewed).toMatchObject({ cookingMethods: ['grill'], suggestedCookingMethods: [{ method: 'grill', stepIndex: 0 }] })
+  const payload = {
+    title: reviewed.title, recipeID: '', content: buildRecipeContent(reviewed), category: 'Sides' as const,
+    cuisine: reviewed.cuisine, imageURL: reviewed.imageURL, sourceURL: reviewed.sourceURL,
+    sourceFile: '', labels: 'Crockpot,Recipes', hasImage: 'true', created: '', modified: '',
+    cookingMethods: reviewed.cookingMethods, suggestedCookingMethods: reviewed.suggestedCookingMethods,
+  }
+  const { recipeId } = await publishQueuedRecipe(uid, id, payload, uid)
+  const stored = (await getDocFromServer(doc(sdk.db!, 'recipes', recipeId))).data()
+  expect(stored).toMatchObject({ cookingMethods: ['grill'], labels: 'Crockpot,Recipes' })
+  expect(stored).not.toHaveProperty('suggestedCookingMethods')
+  expect(await getRecipeById(recipeId)).toMatchObject({ cookingMethods: ['grill'], labels: 'Crockpot,Recipes' })
+  expect((await getQueue(uid))[0]).toMatchObject({ status: 'published', publishedRecipeId: recipeId })
+}, 15_000)
+
+it('does not expose malformed stored methods as an explicit empty set', async () => {
+  const id = 'old-method-recipe'
+  await setDoc(doc(sdk.db!, 'recipes', id), { title: 'Old Recipe', cookingMethods: ['grill', 'stove'], labels: 'Insta,Recipes' })
+  expect(await getRecipeById(id)).toMatchObject({ labels: 'Insta,Recipes' })
+  expect(await getRecipeById(id)).not.toHaveProperty('cookingMethods')
+}, 15_000)
+
+describe('cooking method authorization using isolated representative rules', () => {
+  const ruleProject = 'demo-mea-cooking-method-rules'
+  const owner = 'synthetic-owner'
+  const adminEmail = 'verified-admin@example.test'
+  const clients: Array<{ app: FirebaseApp; db: Firestore }> = []
+  let rulesEmulator: Awaited<ReturnType<typeof startFirestoreEmulator>> | undefined
+  let originalDb: Firestore | undefined
+
+  function actor(uid: string, email?: string, emailVerified = false) {
+    const client = initializeApp({ projectId: ruleProject }, `rule-${randomUUID()}`)
+    const firestore = getFirestore(client)
+    connectFirestoreEmulator(firestore, '127.0.0.1', rulesEmulator!.port, {
+      mockUserToken: { sub: uid, email: email ?? 'regular@example.test', email_verified: emailVerified },
+    })
+    clients.push({ app: client, db: firestore })
+    return firestore
+  }
+
+  beforeAll(async () => {
+    originalDb = sdk.db
+    rulesEmulator = await startFirestoreEmulator(ruleProject, `
+      rules_version = '2';
+      service cloud.firestore {
+        match /databases/{database}/documents {
+          function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+          match /users/{uid}/recipeQueue/{id} { allow read, write: if owner(uid); }
+          match /users/{uid}/recipes/root/meta/{id} { allow read, write: if owner(uid); }
+          match /recipes/{id} {
+            allow read: if true;
+            allow write: if request.auth != null && request.auth.token.email == "${adminEmail}"
+              && request.auth.token.email_verified == true;
+          }
+        }
+      }
+    `)
+  }, 45_000)
+
+  afterAll(async () => {
+    sdk.db = originalDb
+    try {
+      await Promise.all(clients.map(async ({ app: client, db }) => { await terminate(db); await deleteApp(client) }))
+    } finally { await rulesEmulator?.stop() }
+  }, 15_000)
+
+  it('allows owner method overrides and rejects a cross-UID patch', async () => {
+    sdk.db = actor(owner)
+    await saveRecipeMeta(owner, 'fixture', { overrides: { cookingMethods: [] } })
+    const snapshot = await getDocFromServer(doc(sdk.db, 'users', owner, 'recipes', 'root', 'meta', 'fixture'))
+    expect(snapshot.data()?.overrides.cookingMethods).toEqual([])
+    sdk.db = actor('different-user')
+    await expect(saveRecipeMeta(owner, 'fixture', { overrides: { cookingMethods: ['grill'] } }))
+      .rejects.toMatchObject({ code: 'permission-denied' })
+  })
+
+  it('permits owner queue staging but restricts atomic shared publication to the verified administrator', async () => {
+    sdk.db = actor(owner, adminEmail)
+    const { status, ...draft } = nachosQueue
+    const title = 'Synthetic Authorized Beans'
+    const id = await addToQueue(owner, { ...draft, title, cookingMethods: ['pressure_cooker'] })
+    expect((await getQueue(owner))[0]).toMatchObject({ status, cookingMethods: ['pressure_cooker'] })
+    const payload = {
+      recipeID: '', title, content: 'Synthetic instructions', category: 'Sides' as const, cuisine: '', imageURL: '',
+      sourceURL: '', sourceFile: '', labels: 'Recipes', hasImage: 'false', created: '', modified: '',
+      cookingMethods: ['pressure_cooker'] as ['pressure_cooker'],
+    }
+    await expect(publishQueuedRecipe(owner, id, payload, owner)).rejects.toMatchObject({ code: 'permission-denied' })
+    expect((await getQueue(owner))[0].status).toBe('pending')
+    sdk.db = actor(owner, adminEmail, true)
+    const publication = await publishQueuedRecipe(owner, id, payload, owner)
+    expect((await getQueue(owner))[0].status).toBe('published')
+    expect((await getRecipeById(publication.recipeId))?.cookingMethods).toEqual(['pressure_cooker'])
+  }, 15_000)
+})

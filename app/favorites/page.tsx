@@ -14,6 +14,7 @@ import SignInOptions from '@/components/SignInOptions'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { Recipe } from '@/types/recipe'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
+import { facetCookingMethods, readCookingMethods, type CookingMethod } from '@/lib/cookingMethods'
 
 type SortOption = 'default' | 'rating' | 'mine' | 'az' | 'recent'
 type TimeFilter = 0 | 30 | 45 | 60
@@ -57,6 +58,8 @@ export default function FavoritesPage() {
   const [sort, setSort] = useState<SortOption>(() => readLS<SortOption>('mea_favorites_sort', 'default', v => (v as SortOption)))
   const [filter, setFilter] = useState<FilterOption>(() => readLS<FilterOption>('mea_favorites_filter', 'none', v => (v as FilterOption)))
   const [timeFilter, setTimeFilter] = useState<TimeFilter>(() => readLS<TimeFilter>('mea_favorites_timeFilter', 0, v => (parseInt(v, 10) || 0) as TimeFilter))
+  const [cookingMethods, setCookingMethods] = useState<CookingMethod[]>(() =>
+    readLS<CookingMethod[]>('mea_favorites_cookingMethods', [], v => readCookingMethods(JSON.parse(v)) ?? []))
   const [timeDropdownOpen, setTimeDropdownOpen] = useState(false)
   const timeFilterRef = useRef<HTMLDivElement>(null)
   const timeFilterButtonRef = useRef<HTMLButtonElement>(null)
@@ -87,8 +90,9 @@ export default function FavoritesPage() {
       localStorage.setItem('mea_favorites_sort', sort)
       localStorage.setItem('mea_favorites_filter', filter)
       localStorage.setItem('mea_favorites_timeFilter', String(timeFilter))
+      localStorage.setItem('mea_favorites_cookingMethods', JSON.stringify(cookingMethods))
     } catch {}
-  }, [search, cuisine, category, minRating, source, sort, filter, timeFilter])
+  }, [search, cuisine, category, minRating, source, sort, filter, timeFilter, cookingMethods])
 
 
   // Lazy load cooked recently IDs when that filter is selected
@@ -125,7 +129,7 @@ export default function FavoritesPage() {
     includeScore: true,
   }), [favoriteRecipes])
 
-  const filtered = useMemo(() => {
+  const { recipes: filtered, counts: cookingMethodCounts } = useMemo(() => {
     const baseList = search.length >= 2
       ? fuse.search(search).map(r => r.item)
       : favoriteRecipes
@@ -156,7 +160,7 @@ export default function FavoritesPage() {
     })
 
     // Sort
-    const sorted = [...f]
+    const { recipes: sorted, counts } = facetCookingMethods(f, metas, cookingMethods)
     if (sort === 'rating') {
       sorted.sort((a, b) => (metas[b.id]?.rating || 0) - (metas[a.id]?.rating || 0))
     } else if (sort === 'mine') {
@@ -178,8 +182,8 @@ export default function FavoritesPage() {
         return bDate - aDate
       })
     }
-    return sorted
-  }, [favoriteRecipes, search, cuisine, category, minRating, source, metas, user, sort, filter, timeFilter, cookedRecentlyIDs, fuse])
+    return { recipes: sorted, counts }
+  }, [favoriteRecipes, search, cuisine, category, minRating, source, metas, user, sort, filter, timeFilter, cookedRecentlyIDs, fuse, cookingMethods])
 
   const SORT_OPTIONS: { value: SortOption; label: string }[] = [
     { value: 'default', label: 'Default' },
@@ -241,6 +245,7 @@ export default function FavoritesPage() {
               onSearchChange={setSearch} onCuisineChange={setCuisine}
               onCategoryChange={setCategory} onMinRatingChange={setMinRating}
               onSourceChange={setSource}
+              cookingMethodFilter={{ value: cookingMethods, onChange: setCookingMethods, counts: cookingMethodCounts }}
               totalCount={favoriteRecipes.length} filteredCount={filtered.length}
               isSignedIn={!!user}
             />
@@ -337,6 +342,7 @@ export default function FavoritesPage() {
         <div className="text-center py-24">
           <p className="font-display text-3xl text-faint font-light mb-2">No recipes found</p>
           <p className="text-faint text-sm font-body">Try adjusting your filters</p>
+          {cookingMethods.length > 0 && <button type="button" className="min-h-11 text-sm font-body underline" onClick={() => setCookingMethods([])}>Clear cooking method filter</button>}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 animate-fade-in">

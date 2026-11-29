@@ -185,10 +185,20 @@
 .listing-filter-head button, .listing-reset { color: #285c45; text-decoration: underline; min-height: 44px; font-size: 13px; }
 .listing-filter-head button:disabled { color: #777; text-decoration: none; }
 .listing-filter-selects { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.listing-filter-selects label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.listing-filter-selects > label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
 .listing-filter-selects select { min-width: 0; min-height: 44px; background: white; color: var(--pantry-ink); border: 1px solid var(--pantry-border); border-radius: 8px; padding: 0 8px; }
 .listing-filter-panel fieldset { margin-top: 18px; }
 .listing-filter-panel legend { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.listing-filter-panel .cooking-method-picker { margin-top: 0; }
+.cooking-method-disclosure .cooking-method-picker legend { @apply sr-only; }
+@media (max-width: 639px) {
+  .listing-filter-selects > .cooking-method-disclosure { grid-column: 1 / -1; order: -1; }
+}
+.recipes-listing .cooking-method-picker input, .warm-page .cooking-method-picker input { accent-color: var(--pantry-green); }
+.recipes-listing .cooking-method-picker legend, .recipes-listing .cooking-method-picker [id] { color: var(--pantry-ink); }
+.recipes-listing .cooking-method-badge, .recipes-listing [aria-label="Selected cooking methods"] .tag {
+  border-color: var(--pantry-border); color: var(--pantry-green); background: var(--pantry-surface);
+}
 .listing-cuisines { display: flex; flex-wrap: wrap; gap: 6px; }
 .listing-cuisines button { min-height: 44px; border: 1px solid var(--pantry-border); border-radius: 8px; padding: 7px 10px; font-size: 13px; text-transform: capitalize; }
 .listing-cuisines [aria-pressed=true] { background: var(--pantry-green); color: white; border-color: var(--pantry-green); }
