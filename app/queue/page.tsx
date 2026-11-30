@@ -175,7 +175,7 @@ export default function QueuePage() {
       <div className="flex items-start justify-between mb-8">
         <div>
           <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">Recipe Queue</h1>
-          <p className="text-faint text-sm font-body">Review AI-parsed recipes before adding to your collection</p>
+          <p className="text-faint text-sm font-body">Review recipes before adding to your collection</p>
         </div>
       </div>
 

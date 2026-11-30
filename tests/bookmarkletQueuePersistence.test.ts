@@ -145,6 +145,16 @@ describe('cooking method authorization using isolated representative rules', () 
     } finally { await rulesEmulator?.stop() }
   }, 15_000)
 
+  it('denies another user queue reads and writes under representative ownership rules', async () => {
+    sdk.db = actor(owner)
+    const { status: _status, ...draft } = manualRecipeFixture
+    const id = await addToQueue(owner, { ...draft, title: 'Synthetic Private Manual Draft' })
+    sdk.db = actor('different-user')
+    await expect(getQueue(owner)).rejects.toMatchObject({ code: 'permission-denied' })
+    await expect(updateQueueItem(owner, id, { title: 'Unauthorized' })).rejects.toMatchObject({ code: 'permission-denied' })
+    await expect(addToQueue(owner, draft)).rejects.toMatchObject({ code: 'permission-denied' })
+  }, 15_000)
+
   it('allows owner method overrides and rejects a cross-UID patch', async () => {
     sdk.db = actor(owner)
     await saveRecipeMeta(owner, 'fixture', { overrides: { cookingMethods: [] } })
@@ -174,3 +184,33 @@ describe('cooking method authorization using isolated representative rules', () 
     expect((await getRecipeById(publication.recipeId))?.cookingMethods).toEqual(['pressure_cooker'])
   }, 15_000)
 })
+
+import { manualRecipeFixture } from './helpers/manualRecipeFixture'
+import { numericServings } from '@/lib/recipeDraftValidation'
+it('round-trips an original manual cookbook fixture through actual queue, atomic publication, reader and retry', async () => {
+  sdk.db = getFirestore(app!)
+  const uid = `manual-${randomUUID()}`
+  const { status: _status, ...draft } = manualRecipeFixture
+  const id = await addToQueue(uid, draft)
+  const reviewed = (await getQueue(uid))[0]
+  expect(reviewed.createdAt).toBeInstanceOf(Timestamp)
+  expect(reviewed.status).toBe('pending')
+  expect(reviewed).not.toHaveProperty('sourceNutrition')
+  const write = { recipeID: '', title: reviewed.title, content: buildRecipeContent(reviewed), category: 'Beef & Pork' as const, cuisine: reviewed.cuisine, imageURL: '', sourceURL: reviewed.sourceURL, sourceFile: '', labels: 'Recipes', hasImage: 'false', created: '', modified: '', servings: numericServings(reviewed.servings), cookingMethods: reviewed.cookingMethods }
+  const first = await publishQueuedRecipe(uid, id, write, uid)
+  expect(first.created).toBe(true)
+  const loaded = await getRecipeById(first.recipeId)
+  expect(loaded!.servings).toBe(4)
+  expect(loaded!.cookingMethods).toEqual(['pressure_cooker', 'slow_cooker'])
+  expect(loaded!.prepTime).toBeUndefined(); expect(loaded!.cookTime).toBeUndefined()
+  const parsed = parseRecipeContent(loaded!.content)
+  expect(parsed.ingredients).toEqual(manualRecipeFixture.ingredients)
+  expect(parsed.instructions).toEqual(manualRecipeFixture.instructions)
+  expect(parsed.description).toBe(manualRecipeFixture.description)
+  expect(loaded!.sourceURL).toBe(manualRecipeFixture.sourceURL)
+  expect(await publishQueuedRecipe(uid, id, write, uid)).toEqual({ recipeId: first.recipeId, created: false })
+  const collision = await addToQueue(uid, draft)
+  await expect(publishQueuedRecipe(uid, collision, write, uid)).rejects.toMatchObject({ code: 'recipe-already-exists' })
+  expect((await getRecipeById(first.recipeId))!.content).toBe(write.content)
+  expect((await getQueue(uid)).find(row => row.id === collision)!.status).toBe('pending')
+}, 15_000)

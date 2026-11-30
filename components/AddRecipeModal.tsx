@@ -1,366 +1,188 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { X, Link2, FileText, Loader2, Check, Plus, Minus } from 'lucide-react'
-import { addToQueue } from '@/lib/queue'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { X, Link2, FileText, Loader2, Check, PenLine } from 'lucide-react'
+import { addToQueue, buildRecipeContent } from '@/lib/queue'
 import { useAuth } from '@/lib/AuthContext'
 import { useRouter } from 'next/navigation'
-import { RECIPE_CATEGORIES, isRecipeCategory } from '@/lib/recipeCategories'
+import { isRecipeCategory } from '@/lib/recipeCategories'
 import type { RecipeNutrition } from '@/types/recipe'
 import type { AIIngestRecipeDraft } from '@/lib/aiIngestContract'
-import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
+import { useCookingMethodDraft } from './CookingMethodPicker'
+import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
+import { createBlankManualDraft, inspectRecipeRoundTrip, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
 
-type Tab = 'url' | 'paste'
-type Status = 'idle' | 'fetching' | 'preview' | 'done' | 'error'
+type Tab = 'url' | 'paste' | 'manual'
+const TABS = [{ mode: 'url', label: 'URL', Icon: Link2 }, { mode: 'paste', label: 'Paste Text', Icon: FileText }, { mode: 'manual', label: 'Manual', Icon: PenLine }] as const
 
-interface AddRecipeModalProps {
-  onClose: () => void
+function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: {
+  mode: Tab; active: boolean; onState: (mode: Tab, dirty: boolean, busy: boolean) => void; onClose: () => void; onReset: () => void; onReviewQueue: () => void
+}) {
+  const { user } = useAuth()
+  const [owner] = useState(user?.uid)
+  const currentUid = useRef(user?.uid)
+  useEffect(() => { currentUid.current = user?.uid }, [user?.uid])
+  const [draft, setDraft] = useState(createBlankManualDraft)
+  const [entry, setEntry] = useState('')
+  const [phase, setPhase] = useState<'idle' | 'fetching' | 'editing' | 'saved'>(mode === 'manual' ? 'editing' : 'idle')
+  const [saving, setSaving] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState('')
+  const [issues, setIssues] = useState<DraftIssue[]>([])
+  const [sourceNutrition, setSourceNutrition] = useState<RecipeNutrition>()
+  const methods = useCookingMethodDraft(draft.instructions)
+  const saveLock = useRef(false)
+  const requestId = useRef(0)
+  const alive = useRef(true)
+  const errorRef = useRef<HTMLDivElement>(null)
+  const successRef = useRef<HTMLHeadingElement>(null)
+  const busy = saving || phase === 'fetching'
+  const authValid = Boolean(user && owner === user.uid)
+  useEffect(() => { onState(mode, dirty && phase !== 'saved', busy) }, [onState, mode, dirty, phase, busy])
+  useEffect(() => { alive.current = true; return () => { alive.current = false; requestId.current += 1 } }, [])
+  useEffect(() => { if (phase === 'saved') successRef.current?.focus() }, [phase])
+  useEffect(() => { if (error || issues.length) errorRef.current?.focus() }, [error, issues])
+  const change = (next: DraftFields) => { setDraft(next); setDirty(true) }
+  const serialize = (value: DraftFields) => buildRecipeContent({ ...value, status: 'pending' })
+  const content = phase === 'editing' ? serialize(draft) : ''
+  const roundTrip = phase === 'editing' ? inspectRecipeRoundTrip(draft, serialize) : []
+  const validation = validateManualDraft(draft, 'queue')
+
+  const callAI = async () => {
+    if (!entry.trim() || busy || !authValid) return
+    const request = ++requestId.current
+    const uid = user!.uid
+    setPhase('fetching'); setError('')
+    try {
+      const token = await user!.getIdToken()
+      if (!alive.current || request !== requestId.current || currentUid.current !== uid) return
+      const body = mode === 'url' ? { url: entry.trim() } : { text: entry.trim() }
+      const res = await fetch('/api/ai-ingest', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
+      const data: AIIngestRecipeDraft & { error?: string } = await res.json()
+      if (!alive.current || request !== requestId.current || currentUid.current !== uid) return
+      if (!res.ok) throw new Error(data.error || 'Failed to parse recipe')
+      setDraft({ title: data.title || '', cuisine: data.cuisine || '', category: isRecipeCategory(data.category) ? data.category : '', imageURL: data.imageURL || '', description: data.description || '', servings: data.servings || '', prepTime: data.prepTime || '', cookTime: data.cookTime || '', ingredients: data.ingredients || [], instructions: data.instructions || [], sourceURL: data.sourceURL ?? (mode === 'url' ? entry.trim() : '') })
+      setSourceNutrition(data.sourceNutrition); methods.clearConfirmation(); setDirty(true); setPhase('editing')
+    } catch (failure) {
+      if (alive.current && request === requestId.current) { setError(failure instanceof Error ? failure.message : 'Could not parse recipe'); setPhase('idle') }
+    } finally {
+      if (alive.current && request === requestId.current && currentUid.current !== uid) { setError('Sign in again with the original account to continue this draft.'); setPhase('idle') }
+    }
+  }
+
+  const save = async () => {
+    if (saveLock.current || phase === 'saved') return
+    if (!authValid) { setError('Sign in again with the original account to save this draft. Entries remain only in this open dialog.'); return }
+    // Imports keep their existing staging contract. New manual validation is not
+    // retroactively imposed on AI-imported queue records.
+    const result = mode === 'manual' ? validation : { value: draft, errors: draft.title.trim() ? [] : [{ field: 'title' as const, message: 'Title is required' }] }
+    setIssues(result.errors)
+    if (result.errors.length) return
+    if (mode === 'manual' && content.length > 64_000) { setIssues([{ field: 'instructions', message: 'Serialized content exceeds 64,000 characters. Shorten the draft before saving.' }]); return }
+    saveLock.current = true; setSaving(true); setError('')
+    const uid = user!.uid
+    try {
+      await addToQueue(uid, { ...result.value, title: result.value.title.trim(), cuisine: result.value.cuisine.toLowerCase(), ...(sourceNutrition && mode !== 'manual' ? { sourceNutrition } : {}), suggestedCookingMethods: methods.picker.suggestions, ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}) })
+      if (alive.current) { setPhase('saved'); setDirty(false) }
+    } catch {
+      if (alive.current) setError('Couldn’t save your recipe. Your entries are still here. Check queue before retrying if the previous save may have completed.')
+      saveLock.current = false
+    } finally { if (alive.current) setSaving(false) }
+  }
+
+  return <div hidden={!active} role="tabpanel" id={`entry-${mode}`} aria-labelledby={`tab-${mode}`} aria-busy={busy}>
+    {!authValid && <p role="alert" className="text-amber text-sm font-body mb-4">Sign in again with the original account to continue. This draft remains only in this open dialog.</p>}
+    {phase === 'saved' ? <div className="text-center py-10 space-y-4">
+      <Check size={32} className="text-amber mx-auto" /><h3 ref={successRef} tabIndex={-1} className="font-display text-3xl">Added to review queue</h3>
+      <p className="draft-help">Your recipe is saved for review. Publish it from the queue when you’re ready.</p>
+      <div className="flex flex-wrap justify-center gap-3"><button type="button" className="btn-primary" onClick={onReviewQueue}>Review queue</button><button type="button" className="btn-ghost" onClick={onClose}>Close</button></div>
+    </div> : <>
+      {(error || issues.length > 0) && <div ref={errorRef} tabIndex={-1} role="alert" className="border border-red-400/40 rounded-xl p-4 mb-4 text-red-400 text-sm font-body">
+        {error}<ul>{issues.map((issue, i) => <li key={i}>{issue.field}: {issue.message}</li>)}</ul>
+        {error.includes('Check queue') && <a className="underline min-h-11 inline-flex items-center" href="/queue" target="_blank" rel="noopener noreferrer">Check queue</a>}
+      </div>}
+      {phase === 'editing' ? <form onSubmit={event => { event.preventDefault(); void save() }} noValidate>
+        <div className="flex items-center justify-between gap-3 mb-5"><h3 className="font-display text-3xl text-cream font-light">{mode === 'manual' ? 'Create a recipe' : 'Review & Edit'}</h3><button type="button" disabled={busy} className="btn-ghost" onClick={onReset}>Start over</button></div>
+        {mode === 'manual' && <p className="draft-help mb-6">Enter your recipe directly. No AI parsing is used. Your draft stays here until you add it to the review queue.</p>}
+        <RecipeDraftFields value={draft} onChange={change} errors={issues} disabled={busy} methods={{ ...methods.picker, onChange: value => { methods.picker.onChange(value); setDirty(true) } }} methodsNeedReview={methods.needsReview} />
+        <div className="mt-6 space-y-3"><RecipePublicationPreview content={content} issues={roundTrip} />
+          {mode === 'manual' && <p className="draft-help">Content: {content.length.toLocaleString()} / 64,000 characters. Limits: 200 ingredient rows × 2,000 characters; 150 steps × 4,000 characters; 900,000 queue bytes. Title 300, cuisine 100, notes 4,000, servings/times 100 and URLs 2,048 characters.</p>}
+          {validation.warnings.map((issue, i) => <p className="draft-help" key={i}>{issue.message}</p>)}
+          <p className="draft-help">This saves a pending draft, without publishing it. You’ll review it in the queue.</p>
+        </div>
+        <div className="draft-actions flex flex-wrap justify-end gap-3 mt-6 py-4 bg-surface"><button type="button" disabled={busy} className="btn-ghost" onClick={onClose}>Cancel</button><button type="submit" disabled={busy || !authValid} className="btn-primary inline-flex items-center justify-center gap-2">{saving && <Loader2 size={16} className="animate-spin" />}{saving ? 'Saving…' : 'Add to review queue'}</button></div>
+      </form> : <div className="space-y-4">
+        {mode === 'url' ? <><label className="draft-label block" htmlFor="recipe-url">Recipe URL</label><input id="recipe-url" value={entry} onChange={event => { setEntry(event.target.value); setDirty(Boolean(event.target.value)) }} className="input-field" placeholder="https://www.seriouseats.com/recipes/..." disabled={busy} /></>
+          : <><label className="draft-label block" htmlFor="recipe-paste">Recipe text</label><textarea id="recipe-paste" value={entry} onChange={event => { setEntry(event.target.value); setDirty(Boolean(event.target.value)) }} className="input-field resize-y" rows={8} placeholder="Paste the recipe text here..." disabled={busy} /></>}
+        <button type="button" onClick={() => void callAI()} disabled={busy || !entry.trim() || !authValid} className="btn-primary w-full inline-flex justify-center items-center gap-2">{busy && <Loader2 size={16} className="animate-spin" />}{busy ? 'Parsing recipe…' : mode === 'url' ? 'Fetch & Parse Recipe' : 'Parse Recipe Text'}</button>
+      </div>}
+    </>}
+  </div>
 }
 
-export default function AddRecipeModal({ onClose }: AddRecipeModalProps) {
-  const { user } = useAuth()
+export default function AddRecipeModal({ onClose }: { onClose: () => void }) {
   const router = useRouter()
+  const pendingClose = useRef<(() => void) | null>(null)
+  const previousConfirmation = useRef(false)
+  const [tab, setTab] = useState<Tab>('url')
+  const [visited, setVisited] = useState<Tab[]>(['url'])
+  const [versions, setVersions] = useState({ url: 0, paste: 0, manual: 0 })
+  const [states, setStates] = useState<Partial<Record<Tab, { dirty: boolean; busy: boolean }>>>({})
+  const [confirmation, setConfirmation] = useState<'close' | Tab | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
-  const onCloseRef = useRef(onClose)
-  useEffect(() => { onCloseRef.current = onClose }, [onClose])
+  const keepRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<() => void>(() => {})
+  const busy = Object.values(states).some(state => state?.busy)
+  const dirty = Object.values(states).some(state => state?.dirty)
+  const onState = useCallback((mode: Tab, isDirty: boolean, isBusy: boolean) => {
+    setStates(previous => previous[mode]?.dirty === isDirty && previous[mode]?.busy === isBusy ? previous : { ...previous, [mode]: { dirty: isDirty, busy: isBusy } })
+  }, [])
+  const requestClose = (action: () => void = onClose) => { if (!busy) { if (dirty) { pendingClose.current = action; setConfirmation('close') } else action() } }
+  useEffect(() => { closeRef.current = () => requestClose() })
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
-    const dialog = dialogRef.current
-    dialog?.querySelector<HTMLButtonElement>('button')?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onCloseRef.current(); return }
-      if (event.key !== 'Tab' || !dialog) return
-      const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]'))
+    dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return }
+      if (event.key !== 'Tab') return
+      const dialog = dialogRef.current
+      const scope = dialog?.querySelector('[role="alertdialog"]') ?? dialog
+      const controls = Array.from(scope?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], summary') ?? []).filter(element => !element.closest('[hidden]') && !element.closest('fieldset[disabled]'))
       if (!controls.length) return
-      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls[controls.length - 1].focus() }
-      else if (!event.shiftKey && document.activeElement === controls[controls.length - 1]) { event.preventDefault(); controls[0].focus() }
+      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus() }
+      else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus() }
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown); if (previous && previous !== document.body && previous.isConnected) previous.focus() }
+    document.addEventListener('keydown', keydown)
+    return () => { document.removeEventListener('keydown', keydown); if (previous?.isConnected && previous !== document.body) previous.focus() }
   }, [])
-  const [tab, setTab] = useState<Tab>('url')
-  const [url, setUrl] = useState('')
-  const [pasteText, setPasteText] = useState('')
-  const [status, setStatus] = useState<Status>('idle')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-
-  // Parsed fields
-  const [title, setTitle] = useState('')
-  const [cuisine, setCuisine] = useState('')
-  const [category, setCategory] = useState('')
-  const [imageURL, setImageURL] = useState('')
-  const [description, setDescription] = useState('')
-  const [servings, setServings] = useState('')
-  const [prepTime, setPrepTime] = useState('')
-  const [cookTime, setCookTime] = useState('')
-  const [ingredients, setIngredients] = useState<string[]>([])
-  const [instructions, setInstructions] = useState<string[]>([])
-  const [sourceURL, setSourceURL] = useState('')
-  const [sourceNutrition, setSourceNutrition] = useState<RecipeNutrition>()
-  const methods = useCookingMethodDraft(instructions)
-
-  const callAI = async (body: { url: string } | { text: string }) => {
-    setStatus('fetching')
-    setError('')
-    try {
-      const token = await user?.getIdToken()
-      const res = await fetch('/api/ai-ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify(body),
-      })
-      const data: AIIngestRecipeDraft & { error?: string } = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to parse recipe')
-      setTitle(data.title || '')
-      setCuisine(data.cuisine || '')
-      setCategory(isRecipeCategory(data.category) ? data.category : '')
-      setImageURL(data.imageURL || '')
-      setDescription(data.description || '')
-      setServings(data.servings || '')
-      setPrepTime(data.prepTime || '')
-      setCookTime(data.cookTime || '')
-      setIngredients(data.ingredients || [])
-      setInstructions(data.instructions || [])
-      setSourceURL(data.sourceURL ?? ('url' in body ? body.url : ''))
-      setSourceNutrition(data.sourceNutrition)
-      methods.clearConfirmation()
-      setStatus('preview')
-    } catch (e: any) {
-      setError(e.message || 'Could not parse recipe')
-      setStatus('error')
-    }
-  }
-
-  const handleFetchURL = () => {
-    if (!url.trim()) return
-    callAI({ url: url.trim() })
-  }
-
-  const handlePasteSubmit = () => {
-    if (!pasteText.trim()) return
-    callAI({ text: pasteText.trim() })
-  }
-
-  const handleSaveToQueue = async () => {
-    if (!user) { setError('Sign in to save recipes'); return }
-    if (!title.trim()) { setError('Title is required'); return }
-    setSaving(true)
-    try {
-      await addToQueue(user.uid, {
-        title: title.trim(),
-        cuisine: cuisine.toLowerCase(),
-        category,
-        imageURL,
-        description,
-        servings,
-        prepTime,
-        cookTime,
-        ingredients,
-        instructions,
-        sourceURL,
-        ...(sourceNutrition ? { sourceNutrition } : {}),
-        suggestedCookingMethods: methods.picker.suggestions,
-        ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
-      })
-      setStatus('done')
-      setTimeout(() => {
-        onClose()
-        router.push('/queue')
-      }, 1200)
-    } catch (e: any) {
-      setError(e.message || 'Failed to save')
-      setStatus('error')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const updateIngredient = (i: number, val: string) => {
-    setIngredients(prev => prev.map((ing, idx) => idx === i ? val : ing))
-  }
-
-  const updateInstruction = (i: number, val: string) => {
-    setInstructions(prev => prev.map((ins, idx) => idx === i ? val : ins))
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 bg-ink/80 backdrop-blur-sm animate-fade-in">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-recipe-title" className="add-recipe-dialog bg-surface border border-border rounded-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto animate-slide-up">
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-border sticky top-0 bg-surface z-10">
-          <h2 id="add-recipe-title" className="font-display text-2xl text-cream font-light">Add Recipe</h2>
-          <button onClick={onClose} aria-label="Close add recipe" className="min-w-11 min-h-11 flex items-center justify-center text-faint hover:text-cream transition-colors">
-            <X size={20} />
-          </button>
+  useEffect(() => {
+    if (confirmation) keepRef.current?.focus()
+    else if (previousConfirmation.current) document.getElementById(`tab-${tab}`)?.focus()
+    previousConfirmation.current = Boolean(confirmation)
+  }, [confirmation, tab])
+  useEffect(() => {
+    if (!dirty) return
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', unload)
+    return () => window.removeEventListener('beforeunload', unload)
+  }, [dirty])
+  const select = (mode: Tab) => { if (!busy) { setTab(mode); setVisited(previous => previous.includes(mode) ? previous : [...previous, mode]) } }
+  return <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 bg-ink/80 backdrop-blur-sm animate-fade-in">
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-recipe-title" className="add-recipe-dialog bg-surface border border-border rounded-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto animate-slide-up">
+      <div className="flex items-center justify-between p-4 sm:p-5 border-b border-border sticky top-0 bg-surface z-10"><h2 id="add-recipe-title" className="font-display text-2xl text-cream font-light">Add Recipe</h2><button onClick={() => requestClose()} disabled={busy} aria-label="Close add recipe" className="min-w-11 min-h-11 flex items-center justify-center text-muted hover:text-cream"><X size={20} /></button></div>
+      {confirmation && <div role="alertdialog" aria-modal="true" aria-labelledby="discard-title" className="sticky top-20 z-20 bg-card border border-border rounded-xl p-5 m-4 space-y-3"><h3 id="discard-title" className="font-display text-2xl">Discard unsaved recipe?</h3><p className="draft-help">Entries remain only in this open dialog. Discarding cannot be undone.</p><div className="flex flex-wrap gap-3"><button ref={keepRef} className="btn-primary" onClick={() => { setConfirmation(null); pendingClose.current = null }}>Keep editing</button><button className="btn-ghost" onClick={() => {
+        if (confirmation === 'close') (pendingClose.current ?? onClose)()
+        else { setVersions(previous => ({ ...previous, [confirmation]: previous[confirmation] + 1 })); setStates(previous => ({ ...previous, [confirmation]: { dirty: false, busy: false } })); setConfirmation(null) }
+      }}>Discard</button></div></div>}
+      <div className="p-4 sm:p-5" inert={confirmation ? true : undefined}>
+        <div role="tablist" aria-label="Recipe entry method" className="grid grid-cols-3 bg-card p-1 rounded-xl gap-1 mb-6">
+          {TABS.map(({ mode, label, Icon }, index) => <button key={mode} id={`tab-${mode}`} role="tab" aria-controls={`entry-${mode}`} aria-selected={tab === mode} tabIndex={tab === mode ? 0 : -1} disabled={busy} onClick={() => select(mode)} onKeyDown={event => {
+            const target = event.key === 'ArrowRight' ? (index + 1) % 3 : event.key === 'ArrowLeft' ? (index + 2) % 3 : event.key === 'Home' ? 0 : event.key === 'End' ? 2 : null
+            if (target !== null) { event.preventDefault(); select(TABS[target].mode); document.getElementById(`tab-${TABS[target].mode}`)?.focus() }
+          }} className={`min-h-11 rounded-lg flex items-center justify-center gap-2 font-body text-sm ${tab === mode ? 'bg-amber text-ink font-semibold' : 'text-muted hover:text-cream'}`}><Icon size={16} />{label}</button>)}
         </div>
-
-        <div className="p-5">
-          {status === 'done' ? (
-            <div className="flex flex-col items-center py-10 gap-3">
-              <div className="w-14 h-14 rounded-full bg-amber/10 flex items-center justify-center">
-                <Check size={28} className="text-amber" />
-              </div>
-              <p className="font-display text-2xl text-cream">Added to queue!</p>
-              <p className="text-faint text-sm font-body">Redirecting to review...</p>
-            </div>
-
-          ) : status === 'preview' ? (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-faint text-xs font-body uppercase tracking-widest">Review & Edit</p>
-                <button onClick={() => setStatus('idle')} className="text-faint text-xs font-body hover:text-cream flex items-center gap-1">
-                  <X size={11} /> Start over
-                </button>
-              </div>
-
-              {/* Title */}
-              <div>
-                <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Title *</label>
-                <input value={title} onChange={e => setTitle(e.target.value)} className="input-field" />
-              </div>
-
-              {/* Cuisine + Category */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cuisine</label>
-                  <input value={cuisine} onChange={e => setCuisine(e.target.value)} className="input-field" placeholder="e.g. italian" />
-                </div>
-                <div>
-                  <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Category</label>
-                  <select value={category} onChange={e => setCategory(e.target.value)} className="input-field">
-                    <option value="" disabled>Select category</option>
-                    {RECIPE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              {/* Meta */}
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Prep time</label>
-                  <input value={prepTime} onChange={e => setPrepTime(e.target.value)} className="input-field" placeholder="15 min" />
-                </div>
-                <div>
-                  <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cook time</label>
-                  <input value={cookTime} onChange={e => setCookTime(e.target.value)} className="input-field" placeholder="30 min" />
-                </div>
-                <div>
-                  <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Servings</label>
-                  <input value={servings} onChange={e => setServings(e.target.value)} className="input-field" placeholder="4" />
-                </div>
-              </div>
-
-              {/* Image URL */}
-              <div>
-                <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Image URL</label>
-                <input value={imageURL} onChange={e => setImageURL(e.target.value)} className="input-field" />
-              </div>
-              {imageURL && (
-                <img src={imageURL} alt="" className="w-full aspect-video object-cover rounded-xl"
-                  onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
-              )}
-
-              {/* Ingredients */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-faint text-xs font-body uppercase tracking-widest">Ingredients ({ingredients.length})</label>
-                  <button onClick={() => setIngredients(prev => [...prev, ''])} className="text-faint hover:text-amber text-xs flex items-center gap-1">
-                    <Plus size={11} /> Add
-                  </button>
-                </div>
-                <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                  {ingredients.map((ing, i) => (
-                    <div key={i} className="flex gap-2">
-                      <input
-                        value={ing}
-                        onChange={e => updateIngredient(i, e.target.value)}
-                        className="input-field text-xs flex-1"
-                        placeholder={`Ingredient ${i + 1}`}
-                      />
-                      <button onClick={() => setIngredients(prev => prev.filter((_, idx) => idx !== i))}
-                        className="text-faint hover:text-red-400 transition-colors">
-                        <Minus size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Instructions */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-faint text-xs font-body uppercase tracking-widest">Instructions ({instructions.length} steps)</label>
-                  <button onClick={() => setInstructions(prev => [...prev, ''])} className="text-faint hover:text-amber text-xs flex items-center gap-1">
-                    <Plus size={11} /> Add
-                  </button>
-                </div>
-                <div className="space-y-2 max-h-48 overflow-y-auto">
-                  {instructions.map((step, i) => (
-                    <div key={i} className="flex gap-2">
-                      <span className="text-amber/40 font-display text-sm w-5 shrink-0 mt-2">{i + 1}</span>
-                      <textarea
-                        value={step}
-                        onChange={e => updateInstruction(i, e.target.value)}
-                        className="input-field text-xs flex-1 resize-none"
-                        rows={2}
-                        placeholder={`Step ${i + 1}`}
-                      />
-                      <button onClick={() => setInstructions(prev => prev.filter((_, idx) => idx !== i))}
-                        className="text-faint hover:text-red-400 transition-colors mt-2">
-                        <Minus size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <CookingMethodPicker {...methods.picker} disabled={saving} />
-              {methods.needsReview && <p role="status" className="text-amber text-sm font-body">
-                Instructions changed. Review your selected cooking methods.
-              </p>}
-              {error && <p className="text-red-400 text-sm font-body">{error}</p>}
-
-              <div className="flex gap-3 pt-2">
-                <button onClick={onClose} className="btn-ghost">Cancel</button>
-                <button
-                  onClick={handleSaveToQueue}
-                  disabled={saving}
-                  className="btn-primary flex-1 flex items-center justify-center gap-2"
-                >
-                  {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                  Add to review queue
-                </button>
-              </div>
-            </div>
-
-          ) : (
-            <>
-              {/* Tab toggle */}
-              <div className="flex gap-1 p-1 bg-card rounded-xl mb-5">
-                {(['url', 'paste'] as Tab[]).map(t => (
-                  <button
-                    key={t}
-                    onClick={() => { setTab(t); setStatus('idle'); setError('') }}
-                    className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-body font-medium transition-all ${
-                      tab === t ? 'bg-surface text-cream border border-border' : 'text-faint hover:text-muted'
-                    }`}
-                  >
-                    {t === 'url' ? <><Link2 size={14} /> URL</> : <><FileText size={14} /> Paste Text</>}
-                  </button>
-                ))}
-              </div>
-
-              {tab === 'url' ? (
-                <div className="space-y-4">
-                  <input
-                    type="url"
-                    value={url}
-                    onChange={e => setUrl(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && handleFetchURL()}
-                    placeholder="https://www.seriouseats.com/recipes/..."
-                    className="input-field"
-                    autoFocus
-                  />
-                  <p className="text-faint text-xs font-body leading-relaxed">
-                    Works with most recipe sites. For NYT Cooking and other paywalled sites, use the{' '}
-                    <a href="/queue#bookmarklet" className="text-amber hover:underline">bookmarklet</a>.
-                  </p>
-                  {error && <p className="text-red-400 text-sm font-body">{error}</p>}
-                  <button
-                    onClick={handleFetchURL}
-                    disabled={status === 'fetching' || !url.trim()}
-                    className="btn-primary w-full flex items-center justify-center gap-2"
-                  >
-                    {status === 'fetching' ? <Loader2 size={14} className="animate-spin" /> : null}
-                    {status === 'fetching' ? 'Parsing with AI...' : 'Fetch & Parse Recipe'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <textarea
-                    value={pasteText}
-                    onChange={e => setPasteText(e.target.value)}
-                    placeholder="Paste recipe text here — ingredients, instructions, anything. AI will structure it."
-                    rows={9}
-                    className="input-field resize-none"
-                    autoFocus
-                  />
-                  {error && <p className="text-red-400 text-sm font-body">{error}</p>}
-                  <button
-                    onClick={handlePasteSubmit}
-                    disabled={status === 'fetching' || !pasteText.trim()}
-                    className="btn-primary w-full flex items-center justify-center gap-2"
-                  >
-                    {status === 'fetching' ? <Loader2 size={14} className="animate-spin" /> : null}
-                    {status === 'fetching' ? 'Parsing with AI...' : 'Parse with AI'}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        {visited.map(mode => <EntryPanel key={`${mode}-${versions[mode]}`} mode={mode} active={mode === tab} onState={onState} onClose={() => requestClose()} onReviewQueue={() => requestClose(() => { router.push('/queue'); onClose() })} onReset={() => { if (states[mode]?.dirty) setConfirmation(mode); else setVersions(previous => ({ ...previous, [mode]: previous[mode] + 1 })) }} />)}
       </div>
     </div>
-  )
+  </div>
 }

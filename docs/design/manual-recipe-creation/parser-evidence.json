@@ -1,0 +1,325 @@
+{
+  "commit": "86b44931b8040abaebbfb0ac3218a1bd0d7421e8",
+  "runtime": "v24.19.0",
+  "scope": "Synthetic local serializer/parser probes. No Firebase or AI imports executed.",
+  "cases": [
+    {
+      "name": "normal-groups",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ]
+      },
+      "content": "INGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nToss the carrots with the olive oil.\nStep 2\nGrill the carrots until tender, about 12 minutes.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": true
+    },
+    {
+      "name": "short-steps",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Mix.",
+          "Serve warm.",
+          "Rest."
+        ]
+      },
+      "content": "INGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nMix.\nStep 2\nServe warm.\nStep 3\nRest.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Serve warm."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": false
+    },
+    {
+      "name": "instruction-heading",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Slow cooker:",
+          "Add the carrots and cook on low until tender.",
+          "Air fryer:",
+          "Air fry the carrots until tender."
+        ]
+      },
+      "content": "INGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nSlow cooker:\nStep 2\nAdd the carrots and cook on low until tender.\nStep 3\nAir fryer:\nStep 4\nAir fry the carrots until tender.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Slow cooker:",
+          "Add the carrots and cook on low until tender.",
+          "Air fry the carrots until tender."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": false
+    },
+    {
+      "name": "multi-paragraph-row",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Mix the carrots with oil.\n\nCover and chill for 20 minutes.",
+          "Grill the carrots until tender."
+        ]
+      },
+      "content": "INGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nMix the carrots with oil.\n\nCover and chill for 20 minutes.\nStep 2\nGrill the carrots until tender.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Mix the carrots with oil.",
+          "Cover and chill for 20 minutes.",
+          "Grill the carrots until tender."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": false
+    },
+    {
+      "name": "footer-boundary",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with olive oil.",
+          "Storage: Keep refrigerated.",
+          "Grill the carrots until tender."
+        ]
+      },
+      "content": "INGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nToss the carrots with olive oil.\nStep 2\nStorage: Keep refrigerated.\nStep 3\nGrill the carrots until tender.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with olive oil."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": false
+    },
+    {
+      "name": "description-heading",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "A family recipe.\nINGREDIENTS\nA credit that must survive.",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ]
+      },
+      "content": "A family recipe.\nINGREDIENTS\nA credit that must survive.\n\nINGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nToss the carrots with the olive oil.\nStep 2\nGrill the carrots until tender, about 12 minutes.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ],
+        "description": "A credit that must survive."
+      },
+      "ingredientRowsEqual": false,
+      "instructionRowsEqual": true
+    },
+    {
+      "name": "short-attribution",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "By Jo",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ]
+      },
+      "content": "By Jo\n\nINGREDIENTS\nFor the glaze:\n1½ tbsp olive oil\n2 cups sliced carrots\n\nINSTRUCTIONS\nStep 1\nToss the carrots with the olive oil.\nStep 2\nGrill the carrots until tender, about 12 minutes.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "For the glaze:",
+          "1½ tbsp olive oil",
+          "2 cups sliced carrots"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ],
+        "description": "2 cups sliced carrots"
+      },
+      "ingredientRowsEqual": true,
+      "instructionRowsEqual": true
+    },
+    {
+      "name": "ingredient-truncation",
+      "input": {
+        "title": "Synthetic recipe",
+        "cuisine": "",
+        "category": "Sides",
+        "imageURL": "",
+        "sourceURL": "",
+        "description": "",
+        "servings": "",
+        "prepTime": "",
+        "cookTime": "",
+        "status": "pending",
+        "ingredients": [
+          "Salt",
+          "Notes:",
+          "1 tbsp olive oil"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ]
+      },
+      "content": "INGREDIENTS\nSalt\nNotes:\n1 tbsp olive oil\n\nINSTRUCTIONS\nStep 1\nToss the carrots with the olive oil.\nStep 2\nGrill the carrots until tender, about 12 minutes.",
+      "parsed": {
+        "sourceURL": "",
+        "ingredients": [
+          "Salt"
+        ],
+        "instructions": [
+          "Toss the carrots with the olive oil.",
+          "Grill the carrots until tender, about 12 minutes."
+        ],
+        "description": "Toss the carrots with the olive oil."
+      },
+      "ingredientRowsEqual": false,
+      "instructionRowsEqual": true
+    }
+  ]
+}

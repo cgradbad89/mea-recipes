@@ -66,7 +66,7 @@ wrapped in a per-route `layout.tsx`.
 | Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
-| Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for AI-parsed recipes before publishing; bookmarklet setup |
+| Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads via `loadMappingReviewQueue` (`lib/cookingModeMappingReviewQueue.ts`, a bounded unfiltered Firestore collection-group scan over `mappingProposals` — no composite index) behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation.tsx`'s "More" sheet/sidebar, filtered to `user?.email === ADMIN_EMAIL`. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
 | Favorites | `/favorites` (`app/favorites/page.tsx`) | Done | Signed-in favorites grid with its own search, filters and sort. Shares Cooking Method matching, counts and picker with Recipes, with independent browser preferences |
@@ -410,8 +410,8 @@ zero and does not write this collection.
 Doc ID = sanitized lowercased name. Fields: `id, name, nutrition{6 macros per serving},
 source('usda'|'ai_estimate'|'manual'), created_at`.
 
-### `users/{uid}/recipeQueue/{id}` — AI parse queue (`QueuedRecipe`, `lib/queue.ts`)
-Staging area for AI-parsed/generated recipes before publishing into `recipes`. Fields:
+### `users/{uid}/recipeQueue/{id}` — recipe review queue (`QueuedRecipe`, `lib/queue.ts`)
+Staging area for manual and AI-parsed/generated recipes before publishing into `recipes`. Fields:
 `title, cuisine, category, ingredients[], instructions[], imageURL, sourceURL, description,
 servings, prepTime, cookTime, sourceNutrition?, cookingMethods?, suggestedCookingMethods?,
 status('pending'|'published'), publishedRecipeId?, publishedAt?, createdAt?`.
@@ -420,7 +420,16 @@ indices in the final instruction array. Queue writes recompute evidence when the
 instructions change. `cookingMethods` records an explicit selection, including an
 empty array. Publish captures the visible reviewed selection and persists only the
 canonical method array on the shared recipe.
-`buildRecipeContent()` serializes the structured fields back into the flat `content` format.
+`buildRecipeContent()` serializes the structured fields back into the unchanged flat `content` format.
+Queue editing uses the same structured row editor as Add Recipe; it never joins/splits untouched
+instruction rows. Changed fields are validated before a queue edit is saved; unchanged legacy/import
+values are retained for review rather than subjected to new manual minima. Description/source notes, source URL, prep/cook and servings are editable.
+`QueuedRecipe.servings` remains a string. Before publication a supplied single finite positive decimal
+count is forwarded as existing numeric `Recipe.servings`, while the original `Serves:` representation
+remains in content. Blank is unknown; ranges/prose require explicit correction, never `parseFloat`
+or an invented default. The shared write boundary also rejects nonfinite/nonpositive numeric counts.
+Publisher-provided nutrition remains authoritative; otherwise the existing engine uses recipe-level
+servings before existing nutrition/default behavior. No historical servings backfill is performed.
 Queue category strings intentionally remain tolerant (`blank`/legacy/invalid) because this is
 the review boundary, but publishing to `recipes/{id}` requires an explicit canonical category.
 **`createdAt` must be a real Firestore Timestamp** (`serverTimestamp()`): `getQueue` reads with
@@ -643,6 +652,48 @@ retained as historical data and are not modified or deleted by this app.
    alone, broiling, and pressure-cooker sauté alone supply no method evidence.
    Editable previews recompute suggestions after instruction changes, preserve
    explicit sets, and flag those sets for review when the instructions change.
+   **Manual authoring (approved November 29, 2026; implemented November 30):** Recipes →
+   Add Recipe → **Manual** opens an empty editor alongside URL and Paste Text. All three entry
+   modes retain separate mounted drafts, method confirmations, import nutrition and errors. Manual
+   initializes with one blank ingredient/step, no category/time/servings defaults, no source nutrition,
+   and makes zero parsing, classification, mapping or nutrition calls while authoring/staging.
+   The shared `RecipeDraftFields` editor is reused in Queue. Ingredient lines may be previewed and
+   explicitly appended (CRLF normalized; blank lines omitted, duplicates/bullets preserved), with
+   Undo. Bulk instructions remain deferred; one complete step belongs in each row. Row removal
+   has Undo and stable local identities/focus; no row IDs enter storage.
+
+   Manual queue validation requires a usable title, one non-header ingredient and one preparation
+   action; a blank category may stage but a supplied value must be canonical. Publication requires
+   a canonical category. Optional servings accept one positive finite decimal; times accept strict
+   parser-compatible nonnegative durations, including `0 min`. Limits: title 300, cuisine 100,
+   description 4,000, servings/prep/cook 100, URLs 2,048 characters; ingredients 200 × 2,000 and
+   instructions 150 × 4,000; serialized content 64,000 characters and draft payload 900,000 UTF-8
+   bytes. Invalid fields retain the draft and show an associated error summary. URL/Paste ingestion
+   payloads and AI filtering remain unchanged; stricter manual queue minima are not imposed on
+   their staging. Queue publication validates final fields and content before optional preparation.
+
+   Description/source notes use the existing description/content representation for author,
+   cookbook/page attribution and source-reported total time. Original source URL is optional
+   attribution, never a fetch instruction. Source/image URL syntax is restricted to absolute public
+   HTTP(S), without credentials, control characters, localhost/private IP literals; this check
+   performs no DNS/fetch. Image loading requires explicit Preview image. When only reported total
+   is known, leave prep/cook blank and state, for example, `Reported total: 75 minutes; prep/cook
+   breakdown unavailable.` No independent total-time or author schema field is introduced.
+
+   Drafts live only in the open modal. Tab switching preserves them; Start over, Cancel, Close and
+   Escape protect dirty drafts with Keep editing/Discard. No persistent autosave is provided.
+   Saves use the initiating authenticated UID, a synchronous submission guard and disabled controls;
+   auth loss/different-UID sessions pause saving and same-UID reauth can resume. A failed save
+   retains fields/methods with an explicit Check queue option for uncertain acknowledgment. A
+   resolved save freezes the draft and shows **Added to review queue**, with explicit Review queue
+   and Close actions; it never auto-publishes or forces dismissal. Existing `addToQueue` still writes
+   `pending` plus `serverTimestamp()`. Publication/cleanup retries lock the committed identity,
+   disable editing, skip repeated preparation/enrichment and retain create-only atomic semantics.
+
+   Approved design: Figma `hl35gWdFX1eMN3b9nb0uKX`, page `0:1`, primary frame `2:149`;
+   all 12 frame references are in `docs/design/manual-recipe-creation/figma-manifest.json`.
+   The approved proposal's round-trip gate governs unsupported content; no generic parser rewrite
+   or historical content/hash change is part of this feature. See the implementation report there.
 6. **Ingredient/instruction parsing** — `parseRecipeContent` (`lib/recipeContent.ts`, re-exported by
    `lib/recipes.ts`) splits the flat `content` string into ingredients/instructions by exact,
    case-insensitive header keywords (`INGREDIENTS`, `INSTRUCTIONS`, etc.) and strips `Step N`
@@ -669,6 +720,14 @@ retained as historical data and are not modified or deleted by this app.
    may carry one nonempty, non-nested parenthetical qualifier of at most 80 characters, optionally
    followed by a colon. Multiple top-level ingredient sections are rejected as ambiguous under the
    single-recipe content model; arbitrary prose containing heading words is not accepted.
+   **Authoring publication guard:** `inspectRecipeRoundTrip` compares complete trimmed nonblank
+   authored arrays and a supplied description with the actual parser output. The editor displays
+   exact flagged rows and the actual published preview. Unsupported short steps, standalone method
+   headings, multiline step splitting, footer/metadata-like rows and short/multiline description
+   display mismatch may stage intact with a warning, but **cannot publish** until explicitly revised.
+   No text is silently truncated or rewritten. Existing supported ingredient headings remain structural
+   for groceries/nutrition; standalone instruction headings must be combined with their actionable
+   alternative. All eight original discovery probes retain byte-identical parser behavior.
 7. **Ingredient sub-header detection** — `isIngredientSubheader(line): boolean` in the pure,
    Firebase-free `lib/recipeContent.ts` module is authoritative for ingredient-group identity. It
    preserves colon-ending, markdown-bold, and known group-keyword semantics and adds only the 36
@@ -1170,7 +1229,14 @@ retained as historical data and are not modified or deleted by this app.
     material, or override quantity incompatibility. Prepared components require an exact canonical ingredient-group or earlier actionable
     antecedent. AI timeout, provider failure, invalid
     response, or source-hash mismatch falls back to the local deterministic map, so recipe publishing
-    proceeds. Prompt 2 changes new-recipe persistence only: it does not backfill existing recipes.
+    proceeds. Manual authoring hardening extends the optional helper boundary to local parse/hash/build
+    failures: `prepareCookingStepIngredientMap` returns `CookingStepIngredientMap | undefined`, with
+    unavailable maps omitted by existing Queue/Discover callers. Sanitized bounded diagnostic codes
+    distinguish local/request/HTTP/invalid-response failures; no raw source/provider bodies/tokens are
+    logged. Non-OK filtered/limited responses are not read or retried. An available deterministic map
+    remains the fallback. This catch does not cover the mandatory authenticated publication transaction,
+    validation, duplicate conflicts or data integrity failures. Postcommit nutrition and mapping proposal
+    generation retain their independent best-effort workflows. Prompt 2 changes new-recipe persistence only: it does not backfill existing recipes.
 
     **Local whole-recipe completeness v6 candidate (2026-08-27; not release-authorized):** A dedicated
     server-only completeness layer and independently versioned prompt `v1` were implemented in the
@@ -1640,6 +1706,16 @@ retained as historical data and are not modified or deleted by this app.
 ---
 
 ## Section 6 — Known Sharp Edges
+
+- **Manual drafts preserve the historical flat-content limits.** Queue arrays can retain text that
+  the runtime parser cannot faithfully display. Publication preview blocks that loss rather than
+  changing historical parsing/hashes: revise short steps into complete actions; keep alternative labels
+  with their actions; put storage/credit/total-time notes into a single preview-compatible description
+  paragraph. A source-reported total in notes has no derived time badge/filter support. No bulk
+  instruction parser, rich paragraphs/typed instruction sections, persistent draft resume or exactly-once
+  cross-reload queue staging was added. In-memory duplicate guards prevent concurrent clicks only;
+  an uncertain queue write must be checked before explicit retry. Approved design and visual-verification
+  limitations are recorded in `docs/design/manual-recipe-creation/implementation.md`.
 
 - **Structured AI output can fail after token usage is recorded.** In installed
   `ai@6.0.260`, `generateText` parses object/array JSON and validates the schema
@@ -2610,6 +2686,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
+| Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |
 | Existing recipe category data migration | High | Done | Applied the approved exact 2026-08-25 manifest in one transaction: 66 shared categories normalized; post-apply readback verified 236/236 shared documents canonical with the approved 12-category distribution. See `docs/audits/recipe-category-migration-apply-2026-08-25.md`. |
 | Legacy personal category override cleanup | Medium | Done | Removed only `overrides.category` from 24 exact redundant/legacy rows; post-apply readback found zero legacy/redundant category overrides and preserved the sole intentional Spicy Quinoa (`182`) → `Salads & Bowls` override. |

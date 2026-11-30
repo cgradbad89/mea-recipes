@@ -47,6 +47,17 @@ describe('shared recipe category write boundary', () => {
     }))
   })
 
+  it('persists positive decimal servings and preserves unknown servings absence', async () => {
+    await createRecipe({ ...baseRecipe, category: 'Sides', servings: 2.5 })
+    await createRecipe({ ...baseRecipe, category: 'Sides' })
+    expect(firestore.set.mock.calls[0][1].servings).toBe(2.5)
+    expect(firestore.set.mock.calls[1][1]).not.toHaveProperty('servings')
+  })
+  it.each([0, -1, NaN, Infinity])('rejects invalid numeric servings %s at the mandatory shared write boundary', async servings => {
+    await expect(createRecipe({ ...baseRecipe, category: 'Sides', servings })).rejects.toThrow('finite positive count')
+    expect(firestore.set).not.toHaveBeenCalled()
+  })
+
   it('accepts every canonical category', async () => {
     for (const category of RECIPE_CATEGORIES) {
       await expect(createRecipe({ ...baseRecipe, category })).resolves.toBe('test-recipe')

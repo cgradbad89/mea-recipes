@@ -71,8 +71,8 @@ describe('publish-time cooking-step map helper', () => {
 
   it('skips the API when deterministic mapping fully resolves the recipe', async () => {
     const mapping = await prepareCookingStepIngredientMap(deterministicContent, 'token')
-    expect(mapping.engineVersion).toBe('deterministic-v5')
-    expect(mapping.steps[0].ingredients[0].ingredientIndex).toBe(0)
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.steps[0].ingredients[0].ingredientIndex).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -91,8 +91,8 @@ describe('publish-time cooking-step map helper', () => {
     const remote = { ...await hybridApiMap(ambiguousContent), sourceHash: 'b'.repeat(64) }
     vi.mocked(fetch).mockResolvedValueOnce(apiResponse(remote))
     const mapping = await prepareCookingStepIngredientMap(ambiguousContent, 'token')
-    expect(mapping.engineVersion).toBe('deterministic-v5')
-    expect(mapping.sourceHash).not.toBe(remote.sourceHash)
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.sourceHash).not.toBe(remote.sourceHash)
   })
 
   it('rejects structurally invalid API references and falls back deterministically', async () => {
@@ -100,28 +100,28 @@ describe('publish-time cooking-step map helper', () => {
     remote.steps[0].ingredients[0].ingredientIndex = 0 // header index
     vi.mocked(fetch).mockResolvedValueOnce(apiResponse(remote))
     const mapping = await prepareCookingStepIngredientMap(ambiguousContent, 'token')
-    expect(mapping.engineVersion).toBe('deterministic-v5')
-    expect(mapping.steps[0].unresolvedReason).toBe('prepared-component')
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.steps[0].unresolvedReason).toBe('prepared-component')
   })
 
   it('falls back deterministically on network failure', async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
     const mapping = await prepareCookingStepIngredientMap(ambiguousContent, 'token')
-    expect(mapping.engineVersion).toBe('deterministic-v5')
-    expect(mapping.steps[0].ingredients).toEqual([])
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.steps[0].ingredients).toEqual([])
   })
 
   it('falls back deterministically when the optional request times out', async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new DOMException('Timed out', 'AbortError'))
     const mapping = await prepareCookingStepIngredientMap(ambiguousContent, 'token', 1)
-    expect(mapping.engineVersion).toBe('deterministic-v5')
-    expect(mapping.steps[0].unresolvedReason).toBe('prepared-component')
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.steps[0].unresolvedReason).toBe('prepared-component')
   })
 
   it('falls back deterministically when the API returns a failure response', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
     const mapping = await prepareCookingStepIngredientMap(ambiguousContent, 'token', 1)
-    expect(mapping.engineVersion).toBe('deterministic-v5')
+    expect(mapping!.engineVersion).toBe('deterministic-v5')
   })
 })
 
@@ -217,4 +217,31 @@ it('round-trips all 13/7 bookmarklet rows through publication serialization and 
   const read = await getRecipeById('synthetic-nachos')
   expect(parseRecipeContent(read!.content).ingredients).toEqual(nachosQueue.ingredients)
   expect(parseRecipeContent(read!.content).instructions).toEqual(nachosQueue.instructions)
+})
+
+import * as mappingEngine from '@/lib/cookingStepMapping'
+describe('optional preparation failure boundary', () => {
+  afterEach(() => vi.restoreAllMocks())
+  it('omits an unavailable local map and emits only sanitized diagnostics', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(mappingEngine, 'buildHashedDeterministicCookingStepMap').mockRejectedValueOnce(new Error('private source/token must not be logged'))
+    const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher)
+    await expect(prepareCookingStepIngredientMap(deterministicContent, 'private-token')).resolves.toBeUndefined()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(warning).toHaveBeenCalledWith('[cooking-step-map-preparation]', { code: 'local_preparation_unavailable' })
+    expect(JSON.stringify(warning.mock.calls)).not.toContain('private')
+    vi.unstubAllGlobals()
+  })
+  it.each([422, 429])('does not inspect or retry optional filtered/limited HTTP %i output', async status => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const json = vi.fn()
+    const fetcher = vi.fn().mockResolvedValue({ ok: false, status, json })
+    vi.stubGlobal('fetch', fetcher)
+    const map = await prepareCookingStepIngredientMap(ambiguousContent, 'token')
+    expect(map!.engineVersion).toBe('deterministic-v5')
+    expect(json).not.toHaveBeenCalled()
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(warning).toHaveBeenCalledWith('[cooking-step-map-preparation]', { code: 'http_failure', status })
+    vi.unstubAllGlobals()
+  })
 })

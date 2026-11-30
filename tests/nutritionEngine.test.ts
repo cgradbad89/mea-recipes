@@ -80,6 +80,18 @@ describe('nutrition migration behavior', () => {
     vi.restoreAllMocks()
   })
 
+  it('uses the forwarded recipe-level count for nutrition without assuming servings', async () => {
+    mocks.recipeData.servings = 4
+    try {
+      const result = await computeRecipeNutrition('synthetic-four-servings')
+      expect(result).not.toBeNull()
+      expect(result!.nutrition.servings).toBe(4)
+      expect(result!.nutrition.source).not.toContain('default_servings')
+      expect(result!.nutrition.calories).toBe(Math.round(result!.nutrition.total!.calories / 4))
+      expect(mocks.generateAIObject).not.toHaveBeenCalled()
+    } finally { mocks.recipeData.servings = 2 }
+  })
+
   it('keeps deterministic ingredient parsing independent of AI', () => {
     expect(parseIngredientLine('2 tablespoons olive oil')).toEqual(expect.objectContaining({
       name: 'olive oil',

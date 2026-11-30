@@ -573,3 +573,15 @@
 .cooking-mode button[aria-label$="timer"] { min-width:44px; }
 .cooking-mode [class~="bg-ink/85"] { background-color:rgb(32 42 36 / .72); }
 @media (max-width: 430px) { .cooking-mode header { padding-left:12px; padding-right:12px; } .cooking-mode header h1 { font-size:1.15rem; } }
+
+/* Shared manual/import/queue authoring controls use existing Warm Pantry tokens. */
+@layer components {
+  .draft-label { @apply text-muted text-xs font-body uppercase tracking-widest; }
+  .draft-help { @apply text-muted text-sm font-body leading-relaxed break-words; }
+  .recipe-draft-fields button, .draft-actions button { @apply min-h-11; }
+  .recipe-draft-fields { min-inline-size: 0; }
+  .recipe-draft-fields input, .recipe-draft-fields textarea, .recipe-draft-fields select { font-size: 16px; }
+  .draft-actions { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+  .add-recipe-dialog button { @apply min-h-11; }
+  .add-recipe-dialog button:disabled { @apply opacity-50 cursor-not-allowed; }
+}

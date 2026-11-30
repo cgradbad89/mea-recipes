@@ -1,15 +1,17 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/AuthContext'
 import { deleteFromQueue, updateQueueItem, buildRecipeContent, publishQueuedRecipe, QueuedRecipe } from '@/lib/queue'
 import { computeAndStoreNutrition, prepareCookingStepIngredientMap, triggerCookingModeMappingGeneration } from '@/lib/recipes'
 import { slugify } from '@/lib/utils'
 import { Loader2, Trash2, Check, ExternalLink, Edit3, X, Save } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
-import { RECIPE_CATEGORIES, isRecipeCategory } from '@/lib/recipeCategories'
+import { isRecipeCategory, type RecipeCategory } from '@/lib/recipeCategories'
 import { readCookingMethods } from '@/lib/cookingMethods'
 import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
+import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
+import { inspectRecipeRoundTrip, numericServings, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
 
 export function QueueCard({
   item, uid, onCommitted, onPublish, onDiscard
@@ -22,14 +24,22 @@ export function QueueCard({
 }) {
   const [editing, setEditing] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
-  const [title, setTitle] = useState(item.title)
-  const [cuisine, setCuisine] = useState(item.cuisine)
-  const [category, setCategory] = useState(item.category)
-  const [ingredients, setIngredients] = useState((item.ingredients || []).join('\n'))
-  const [instructions, setInstructions] = useState((item.instructions || []).join('\n\n'))
-  const instructionRows = useMemo(() => instructions.split('\n\n').map(line => line.trim()).filter(Boolean), [instructions])
-  const methods = useCookingMethodDraft(instructionRows, readCookingMethods(item.cookingMethods))
-  const [imageURL, setImageURL] = useState(item.imageURL || '')
+  const [draft, setDraft] = useState<DraftFields>({
+    title: item.title, cuisine: item.cuisine, category: item.category,
+    ingredients: item.ingredients || [], instructions: item.instructions || [],
+    imageURL: item.imageURL || '', sourceURL: item.sourceURL || '',
+    description: item.description || '', servings: item.servings || '',
+    prepTime: item.prepTime || '', cookTime: item.cookTime || '',
+  })
+  const editSnapshot = useRef(draft)
+  const { title, cuisine, category, imageURL } = draft
+  const methods = useCookingMethodDraft(draft.instructions, readCookingMethods(item.cookingMethods))
+  const [issues, setIssues] = useState<DraftIssue[]>([])
+  const actionLock = useRef(false)
+  const currentOwner = useRef<string | undefined>(uid)
+  const serialize = (value: DraftFields) => buildRecipeContent({ ...value, status: 'pending' })
+  const content = serialize(draft)
+  const roundTrip = inspectRecipeRoundTrip(draft, serialize)
   // null = idle, 'saving' = writing recipe doc, 'nutrition' = computing nutrition
   const [publishStage, setPublishStage] = useState<null | 'saving' | 'nutrition'>(null)
   const publishing = publishStage !== null
@@ -38,6 +48,7 @@ export function QueueCard({
   const [publishError, setPublishError] = useState('')
   const [publishedRecipeId, setPublishedRecipeId] = useState(item.publishedRecipeId || null)
   const { user } = useAuth()
+  useEffect(() => { currentOwner.current = user?.uid }, [user?.uid])
   const methodPicker = <div className="my-3">
     <CookingMethodPicker {...methods.picker} disabled={saving || publishing} />
     {methods.needsReview && <p role="status" className="text-amber text-sm font-body">
@@ -46,16 +57,20 @@ export function QueueCard({
   </div>
 
   const handleSaveEdit = async () => {
+    if (actionLock.current) return
+    if (!user || user.uid !== uid) { setEditError('Sign in again with the original account to save this draft.'); return }
+    // Validate changed fields without imposing new manual minima on untouched
+    // historical/imported drafts. Unsupported round trips may still be staged.
+    const editedIssues = validateManualDraft(draft, 'queue').errors.filter(issue =>
+      JSON.stringify(draft[issue.field]) !== JSON.stringify(editSnapshot.current[issue.field]))
+    setIssues(editedIssues)
+    if (editedIssues.length) { setEditError('Correct the highlighted fields before saving your changes.'); return }
+    actionLock.current = true
     setSaving(true)
     setEditError('')
     try {
       await updateQueueItem(uid, item.id!, {
-        title,
-        cuisine,
-        category,
-        imageURL,
-        ingredients: ingredients.split('\n').map(l => l.trim()).filter(Boolean),
-        instructions: instructionRows,
+        ...draft,
         suggestedCookingMethods: methods.picker.suggestions,
         ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
@@ -64,47 +79,51 @@ export function QueueCard({
       setEditError(error instanceof Error ? error.message : 'Couldn’t save your changes. Please try again.')
     } finally {
       setSaving(false)
+      actionLock.current = false
     }
   }
 
   const handlePublish = async () => {
+    if (actionLock.current) return
     setPublishError('')
-    if (!isRecipeCategory(category)) {
-      setPublishError('Choose a canonical category before publishing this recipe.')
-      return
-    }
-    if (!user) {
+    const alreadyPublished = item.status === 'published' || Boolean(publishedRecipeId)
+    if (!user || user.uid !== uid) {
       setPublishError('Sign in again before publishing this recipe.')
       return
     }
+    if (!alreadyPublished) {
+      const validation = validateManualDraft(draft, 'publish')
+      setIssues(validation.errors)
+      if (!isRecipeCategory(category)) { setPublishError('Choose a canonical category before publishing this recipe.'); return }
+      if (validation.errors.length) { setPublishError(validation.errors.map(issue => `${issue.field}: ${issue.message}`).join(' ')); return }
+      if (content.length > 64_000) { setPublishError('Serialized content exceeds 64,000 characters. Shorten the draft before publishing.'); return }
+      if (roundTrip.length) { setPublishError('Publication would change or discard recipe content. Edit the flagged rows and check the publication preview. Your draft remains in the queue.'); return }
+    }
+    actionLock.current = true
     setPublishStage('saving')
     try {
-      const updatedItem: QueuedRecipe = {
-        ...item,
-        title, cuisine, category, imageURL,
-        ingredients: ingredients.split('\n').map(l => l.trim()).filter(Boolean),
-        instructions: instructionRows,
-      }
-      const content = buildRecipeContent(updatedItem)
+      const updatedItem: QueuedRecipe = { ...item, ...draft }
       const token = await user.getIdToken()
-      const alreadyPublished = item.status === 'published' || Boolean(publishedRecipeId)
+      if (currentOwner.current !== uid) throw new Error('Sign in again with the original account.')
       const cookingStepIngredientMap = alreadyPublished
         ? undefined
         : await prepareCookingStepIngredientMap(content, token)
+      if (currentOwner.current !== uid) throw new Error('Sign in again with the original account.')
       const publication = await publishQueuedRecipe(uid, item.id!, {
         recipeID: slugify(title),
         title: title.trim(),
         content,
-        category,
+        category: category as RecipeCategory,
         cuisine: cuisine.toLowerCase(),
         imageURL,
-        sourceURL: item.sourceURL || '',
+        sourceURL: draft.sourceURL || '',
         sourceFile: slugify(title) + '.json',
         labels: 'Recipes',
         cookingMethods: methods.picker.value,
         hasImage: imageURL ? 'true' : 'false',
         created: new Date().toString(),
         modified: new Date().toString(),
+        ...(numericServings(updatedItem.servings) !== undefined ? { servings: numericServings(updatedItem.servings) } : {}),
         ...(updatedItem.prepTime ? { prepTime: updatedItem.prepTime } : {}),
         ...(updatedItem.cookTime ? { cookTime: updatedItem.cookTime } : {}),
         ...(cookingStepIngredientMap ? { cookingStepIngredientMap } : {}),
@@ -138,9 +157,10 @@ export function QueueCard({
       }
       onPublish(item.id!)
     } catch (err) {
-      console.error('Publish error:', err)
       setPublishError(err instanceof Error ? `Couldn’t publish this recipe: ${err.message}` : 'Couldn’t publish this recipe — try again.')
       setPublishStage(null)
+    } finally {
+      actionLock.current = false
     }
   }
 
@@ -162,46 +182,10 @@ export function QueueCard({
       <div className="p-5">
         {editing ? (
           <div className="space-y-3">
-            <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Title</label>
-              <input value={title} onChange={e => setTitle(e.target.value)} className="input-field" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Cuisine</label>
-                <input value={cuisine} onChange={e => setCuisine(e.target.value)} className="input-field" />
-              </div>
-              <div>
-                <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Category</label>
-                <select value={category} onChange={e => setCategory(e.target.value)} className="input-field">
-                  <option value="" disabled>Select category</option>
-                  {category && !isRecipeCategory(category) && (
-                    <option value={category}>Legacy / unresolved: {category}</option>
-                  )}
-                  {RECIPE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-                {!isRecipeCategory(category) && (
-                  <p className="text-amber/80 text-[11px] font-body mt-1">
-                    Select a canonical category before publishing.
-                  </p>
-                )}
-              </div>
-            </div>
-            <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Image URL</label>
-              <input value={imageURL} onChange={e => setImageURL(e.target.value)} className="input-field" />
-            </div>
-            <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Ingredients (one per line)</label>
-              <textarea value={ingredients} onChange={e => setIngredients(e.target.value)} rows={6} className="input-field resize-none text-xs" />
-            </div>
-            <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1 block">Instructions (one step per paragraph)</label>
-              <textarea value={instructions} onChange={e => setInstructions(e.target.value)} rows={6} className="input-field resize-none text-xs" />
-            </div>
-            {methodPicker}
+            <RecipeDraftFields value={draft} onChange={setDraft} errors={issues} disabled={saving || publishing} methods={methods.picker} methodsNeedReview={methods.needsReview} />
+            <RecipePublicationPreview content={content} issues={roundTrip} />
             <div className="flex gap-2 pt-1">
-              <button onClick={() => setEditing(false)} className="btn-ghost flex items-center gap-1.5 text-xs"><X size={12} />Cancel</button>
+              <button disabled={saving} onClick={() => { setDraft(editSnapshot.current); setEditing(false) }} className="btn-ghost flex items-center gap-1.5 text-xs"><X size={12} />Cancel</button>
               <button onClick={handleSaveEdit} disabled={saving} className="btn-primary flex items-center gap-1.5 text-xs">
                 {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}Save
               </button>
@@ -212,7 +196,7 @@ export function QueueCard({
           <>
             <div className="flex items-start justify-between gap-3 mb-3">
               <h3 className="font-display text-2xl text-cream font-light leading-tight">{title}</h3>
-              <button aria-label="Edit queued recipe" onClick={() => { setEditError(''); setEditing(true) }} className="text-faint hover:text-cream transition-colors shrink-0">
+              <button disabled={publishing || Boolean(publishedRecipeId) || item.status === 'published'} aria-label="Edit queued recipe" onClick={() => { editSnapshot.current = draft; setEditError(''); setEditing(true) }} className="text-faint hover:text-cream transition-colors shrink-0">
                 <Edit3 size={14} />
               </button>
             </div>
@@ -223,39 +207,40 @@ export function QueueCard({
                   {isRecipeCategory(category) ? category : `Unresolved: ${category}`}
                 </span>
               )}
-              {item.prepTime && <span className="tag">Prep {item.prepTime}</span>}
-              {item.cookTime && <span className="tag">Cook {item.cookTime}</span>}
+              {draft.prepTime && <span className="tag">Prep {draft.prepTime}</span>}
+              {draft.cookTime && <span className="tag">Cook {draft.cookTime}</span>}
             </div>
-            {item.description && (
-              <p className="text-muted text-sm font-body leading-relaxed mb-3 italic">{item.description}</p>
+            {draft.description && (
+              <p className="text-muted text-sm font-body leading-relaxed mb-3 italic">{draft.description}</p>
             )}
             {/* Ingredient preview */}
-            {item.ingredients?.length > 0 && (
+            {draft.ingredients?.length > 0 && (
               <div className="mb-3">
-                <p className="text-faint text-xs font-body uppercase tracking-widest mb-1.5">Ingredients ({item.ingredients.length})</p>
+                <p className="text-faint text-xs font-body uppercase tracking-widest mb-1.5">Ingredients ({draft.ingredients.length})</p>
                 <ul className="space-y-1">
-                  {item.ingredients.slice(0, 5).map((ing, i) => (
+                  {draft.ingredients.slice(0, 5).map((ing, i) => (
                     <li key={i} className="text-muted text-xs font-body flex items-start gap-2">
                       <span className="w-1 h-1 rounded-full bg-amber mt-1.5 shrink-0" />
                       {ing}
                     </li>
                   ))}
-                  {item.ingredients.length > 5 && (
-                    <li className="text-faint text-xs font-body">+{item.ingredients.length - 5} more</li>
+                  {draft.ingredients.length > 5 && (
+                    <li className="text-faint text-xs font-body">+{draft.ingredients.length - 5} more</li>
                   )}
                 </ul>
               </div>
             )}
-            {item.sourceURL && (
-              <a href={item.sourceURL} target="_blank" rel="noopener noreferrer"
+            {draft.sourceURL && (
+              <a href={draft.sourceURL} target="_blank" rel="noopener noreferrer"
                 className="flex items-center gap-1.5 text-faint text-xs font-body hover:text-amber transition-colors mb-4">
                 <ExternalLink size={11} />
-                <span className="truncate">{item.sourceURL}</span>
+                <span className="truncate">{draft.sourceURL}</span>
               </a>
             )}
           </>
         )}
 
+        {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} /></div>}
         {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
 
         {/* Actions */}
@@ -270,6 +255,7 @@ export function QueueCard({
             )}
             <div className="flex gap-2">
               <button
+                disabled={publishing || Boolean(publishedRecipeId) || item.status === 'published'}
                 onClick={() => setConfirmDiscard(true)}
                 className="btn-ghost flex items-center gap-1.5 text-xs text-faint hover:text-red-400"
               >

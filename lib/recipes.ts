@@ -128,6 +128,9 @@ function sharedRecipeDocument(recipe: SharedRecipeWrite, id: string, addedByUid?
   if (!isRecipeCategory(recipe.category)) {
     throw new Error('Choose a valid recipe category before publishing.')
   }
+  if (recipe.servings !== undefined && (!Number.isFinite(recipe.servings) || recipe.servings <= 0)) {
+    throw new Error('Recipe servings must be a finite positive count.')
+  }
   const { cookingMethods, ...fields } = recipe
   // Draft evidence belongs to the queue even if a caller supplies a wider object.
   delete (fields as { suggestedCookingMethods?: CookingMethodSuggestion[] }).suggestedCookingMethods
@@ -174,27 +177,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function reportCookingStepPreparationFailure(code: string, status?: number): void {
+  try {
+    console.warn('[cooking-step-map-preparation]', { code, ...(status !== undefined ? { status } : {}) })
+  } catch { /* A diagnostic sink cannot turn optional preparation into a write failure. */ }
+}
+
 /**
  * Prepare a source-bound map for the exact content about to be saved. Optional
- * AI/API failure always falls back to the local deterministic map.
+ * AI/API failure falls back to the local deterministic map. An unavailable
+ * local parse/hash/build omits the optional map; publication validates separately.
  */
 export async function prepareCookingStepIngredientMap(
   content: string,
   token: string,
   timeoutMs: number = COOKING_STEP_MAP_TIMEOUT_MS,
-): Promise<CookingStepIngredientMap> {
-  const { ingredients, instructions } = parseRecipeContent(content)
-  const deterministicMap = await buildHashedDeterministicCookingStepMap(ingredients, instructions)
-  if (!hasAiEligibleCookingSteps(deterministicMap)) return deterministicMap
-
+): Promise<CookingStepIngredientMap | undefined> {
+  let deterministicMap: CookingStepIngredientMap | undefined
   try {
+    const { ingredients, instructions } = parseRecipeContent(content)
+    deterministicMap = await buildHashedDeterministicCookingStepMap(ingredients, instructions)
+    if (!hasAiEligibleCookingSteps(deterministicMap)) return deterministicMap
     const response = await fetch('/api/cooking-step-map', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ content }),
       signal: AbortSignal.timeout(timeoutMs),
     })
-    if (!response.ok) return deterministicMap
+    if (!response.ok) {
+      reportCookingStepPreparationFailure('http_failure', response.status)
+      return deterministicMap
+    }
     const data: unknown = await response.json()
     if (
       !isRecord(data) ||
@@ -208,9 +221,13 @@ export async function prepareCookingStepIngredientMap(
       !Number.isInteger(data.ai.resolvedPreparedComponents) ||
       data.ai.resolvedPreparedComponents < 0 ||
       !validateCookingStepIngredientMap(data.mapping, ingredients, instructions, deterministicMap).valid
-    ) return deterministicMap
+    ) {
+      reportCookingStepPreparationFailure('invalid_response')
+      return deterministicMap
+    }
     return data.mapping as CookingStepIngredientMap
   } catch {
+    reportCookingStepPreparationFailure(deterministicMap ? 'request_unavailable' : 'local_preparation_unavailable')
     return deterministicMap
   }
 }

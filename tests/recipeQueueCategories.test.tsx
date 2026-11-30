@@ -43,7 +43,7 @@ function queued(category: string): QueuedRecipe {
     cuisine: 'test',
     category,
     ingredients: ['1 test ingredient'],
-    instructions: ['Cook it.'],
+    instructions: ['Cook it until tender.'],
     imageURL: '',
     sourceURL: '',
     description: '',
@@ -241,9 +241,12 @@ it('preserves the full 13/7 source in actual QueueCard review/save/publication h
   render(<QueueCard item={{ ...nachosQueue, id: 'queue-1' }} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
   expect(screen.getByText('Ingredients (13)')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+  // The imported range remains intact until the reviewer explicitly chooses a count.
+  expect((screen.getByLabelText('Servings') as HTMLInputElement).value).toBe('6 to 8 servings')
+  fireEvent.change(screen.getByLabelText('Servings'), { target: { value: '6' } })
   const fields = screen.getAllByRole('textbox') as (HTMLInputElement | HTMLTextAreaElement)[]
-  expect(fields.some(field => field.value === nachosQueue.ingredients.join('\n'))).toBe(true)
-  expect(fields.some(field => field.value === nachosQueue.instructions.join('\n\n'))).toBe(true)
+  expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Ingredient ')).map(field => field.value)).toEqual(nachosQueue.ingredients)
+  expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Step ')).map(field => field.value)).toEqual(nachosQueue.instructions)
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
   expect(mocks.updateQueueItem.mock.calls[0][2].ingredients).toEqual(nachosQueue.ingredients)
@@ -253,4 +256,109 @@ it('preserves the full 13/7 source in actual QueueCard review/save/publication h
   const parsed = parseRecipeContent(mocks.publishQueuedRecipe.mock.calls[0][2].content)
   expect(parsed.ingredients).toEqual(nachosQueue.ingredients)
   expect(parsed.instructions).toEqual(nachosQueue.instructions)
+})
+
+import { manualRecipeFixture } from './helpers/manualRecipeFixture'
+describe('manual queue publication integrity', () => {
+  function manualCard(fields: Partial<QueuedRecipe> = {}) {
+    const onPublish = vi.fn()
+    render(<QueueCard item={{ ...manualRecipeFixture, id: 'manual-queue', ...fields }} uid="user-1" onPublish={onPublish} onDiscard={vi.fn()} />)
+    return onPublish
+  }
+  it('publishes the full 13/7 fixture with four numeric servings, author, reported total and two methods', async () => {
+    mocks.prepareCookingStepIngredientMap.mockResolvedValueOnce(undefined)
+    mocks.computeAndStoreNutrition.mockRejectedValueOnce(new Error('optional unavailable'))
+    mocks.triggerCookingModeMappingGeneration.mockRejectedValueOnce(new Error('optional filtered'))
+    const onPublish = manualCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(onPublish).toHaveBeenCalledWith('manual-queue'))
+    const write = mocks.publishQueuedRecipe.mock.calls[0][2]
+    expect(write.servings).toBe(4)
+    expect(write.cookingMethods).toEqual(['pressure_cooker', 'slow_cooker'])
+    expect(write).not.toHaveProperty('cookingStepIngredientMap')
+    expect(write).not.toHaveProperty('prepTime'); expect(write).not.toHaveProperty('cookTime')
+    expect(write).not.toHaveProperty('nutrition'); expect(write).not.toHaveProperty('totalTime')
+    const parsed = parseRecipeContent(write.content)
+    expect(parsed.ingredients).toEqual(manualRecipeFixture.ingredients)
+    expect(parsed.instructions).toEqual(manualRecipeFixture.instructions)
+    expect(parsed.description).toBe(manualRecipeFixture.description)
+    expect(write.content).toContain('Serves: 4')
+    expect(write.sourceURL).toBe(manualRecipeFixture.sourceURL)
+    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
+    expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
+  })
+  it('keeps unknown servings absent rather than inventing a default', async () => {
+    manualCard({ servings: '' })
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2]).not.toHaveProperty('servings')
+  })
+  it('blocks ambiguous servings before optional preparation or transaction', async () => {
+    manualCard({ servings: '4-6' })
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('positive servings count')
+    expect(mocks.prepareCookingStepIngredientMap).not.toHaveBeenCalled()
+    expect(mocks.publishQueuedRecipe).not.toHaveBeenCalled()
+  })
+  it('retains multiline rows exactly during queue editing and blocks lossy publication', async () => {
+    const instructions = ['Mix the carrots with oil.\n\nCover and chill for 20 minutes.']
+    manualCard({ instructions })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+    expect((screen.getByLabelText('Step 1') as HTMLTextAreaElement).value).toBe(instructions[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2].instructions).toEqual(instructions))
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('discard recipe content')
+    expect(mocks.prepareCookingStepIngredientMap).not.toHaveBeenCalled()
+    expect(mocks.publishQueuedRecipe).not.toHaveBeenCalled()
+  })
+  it('edits attribution, timings and servings through the shared editor', async () => {
+    manualCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+    fireEvent.change(screen.getByLabelText('Servings'), { target: { value: '2.5' } })
+    fireEvent.change(screen.getByLabelText('Description / source notes'), { target: { value: 'Recipe credit: Another original cookbook author.' } })
+    fireEvent.change(screen.getByLabelText('Original source URL'), { target: { value: 'https://recipes.example/updated' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({ servings: '2.5', sourceURL: 'https://recipes.example/updated', description: 'Recipe credit: Another original cookbook author.' }))
+  })
+  it('rejects a newly entered unsafe attribution URL before queue editing can persist it', async () => {
+    manualCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+    fireEvent.change(screen.getByLabelText('Original source URL'), { target: { value: 'javascript:alert(1)' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('highlighted fields')
+    expect(mocks.updateQueueItem).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Original source URL') as HTMLInputElement).value).toBe('javascript:alert(1)')
+  })
+  it('retains an untouched legacy servings range while editing another draft field', async () => {
+    manualCard({ servings: '4 to 6 servings' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+    fireEvent.change(screen.getByLabelText('Cuisine'), { target: { value: 'american' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
+    expect(mocks.updateQueueItem.mock.calls[0][2].servings).toBe('4 to 6 servings')
+  })
+
+  it('locks committed identity during cleanup retry and skips all enrichment/preparation on retry', async () => {
+    mocks.deleteFromQueue.mockRejectedValueOnce(new Error('offline'))
+    manualCard()
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('recipe is published')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit queued recipe' }).disabled).toBe(true)
+    mocks.publishQueuedRecipe.mockResolvedValueOnce({ recipeId: 'orchard-paprika-pressure-braise', created: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Finish publishing' }))
+    await waitFor(() => expect(mocks.deleteFromQueue).toHaveBeenCalledTimes(2))
+    expect(mocks.prepareCookingStepIngredientMap).toHaveBeenCalledOnce()
+    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
+    expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
+    expect(mocks.publishQueuedRecipe.mock.calls[1][2].title).toBe(manualRecipeFixture.title)
+  })
+  it('preserves publisher nutrition and skips computed nutrition for imported recipes', async () => {
+    const nutrition = { calories: 123, protein_g: 1, carbs_g: 2, fat_g: 3, fiber_g: 4, sugar_g: 5, servings: 4, source: 'source_site' }
+    manualCard({ sourceNutrition: nutrition })
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2].nutrition).toEqual(nutrition)
+    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
+  })
 })

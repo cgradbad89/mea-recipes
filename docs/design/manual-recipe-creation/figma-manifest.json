@@ -1,0 +1,258 @@
+{
+  "fileKey": "hl35gWdFX1eMN3b9nb0uKX",
+  "pageId": "0:1",
+  "pageName": "Manual creation \u00b7 Pending owner approval",
+  "frames": [
+    {
+      "id": "2:23",
+      "name": "01 \u00b7 Desktop \u00b7 Three entry options",
+      "width": 1280,
+      "height": 501,
+      "counts": {
+        "TEXT": 10,
+        "FRAME": 11,
+        "VECTOR": 1,
+        "INSTANCE": 2
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:48",
+      "name": "02 \u00b7 Desktop \u00b7 Blank manual form",
+      "width": 1280,
+      "height": 2103,
+      "counts": {
+        "TEXT": 50,
+        "FRAME": 33,
+        "VECTOR": 3,
+        "INSTANCE": 18,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:149",
+      "name": "03 \u00b7 Desktop \u00b7 Populated manual form",
+      "width": 1280,
+      "height": 2609,
+      "counts": {
+        "TEXT": 61,
+        "FRAME": 48,
+        "VECTOR": 8,
+        "INSTANCE": 28,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:271",
+      "name": "04 \u00b7 Mobile \u00b7 Blank manual form",
+      "width": 390,
+      "height": 2455,
+      "counts": {
+        "TEXT": 50,
+        "FRAME": 32,
+        "VECTOR": 3,
+        "INSTANCE": 18,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:371",
+      "name": "05 \u00b7 Mobile \u00b7 Populated manual form",
+      "width": 390,
+      "height": 3027,
+      "counts": {
+        "TEXT": 61,
+        "FRAME": 47,
+        "VECTOR": 8,
+        "INSTANCE": 28,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:492",
+      "name": "06 \u00b7 Desktop \u00b7 Validation errors",
+      "width": 1280,
+      "height": 2167,
+      "counts": {
+        "TEXT": 51,
+        "FRAME": 34,
+        "VECTOR": 3,
+        "INSTANCE": 18,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:595",
+      "name": "07 \u00b7 Desktop \u00b7 Failed save",
+      "width": 1280,
+      "height": 2673,
+      "counts": {
+        "TEXT": 62,
+        "FRAME": 49,
+        "VECTOR": 8,
+        "INSTANCE": 28,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:719",
+      "name": "08 \u00b7 Desktop \u00b7 Successful queue save",
+      "width": 1280,
+      "height": 522,
+      "counts": {
+        "TEXT": 8,
+        "FRAME": 6,
+        "VECTOR": 1,
+        "INSTANCE": 2
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "2:737",
+      "name": "09 \u00b7 Desktop \u00b7 Optional bulk ingredients",
+      "width": 1280,
+      "height": 2349,
+      "counts": {
+        "TEXT": 53,
+        "FRAME": 35,
+        "VECTOR": 3,
+        "INSTANCE": 18,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "3:424",
+      "name": "10 \u00b7 Desktop \u00b7 1280 \u00d7 900 viewport",
+      "width": 1280,
+      "height": 900,
+      "counts": {
+        "TEXT": 52,
+        "FRAME": 34,
+        "VECTOR": 3,
+        "INSTANCE": 19,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "3:491",
+      "name": "11 \u00b7 Mobile \u00b7 390 \u00d7 844 viewport",
+      "width": 390,
+      "height": 844,
+      "counts": {
+        "TEXT": 52,
+        "FRAME": 33,
+        "VECTOR": 3,
+        "INSTANCE": 19,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    },
+    {
+      "id": "3:557",
+      "name": "12 \u00b7 Mobile \u00b7 Populated viewport",
+      "width": 390,
+      "height": 844,
+      "counts": {
+        "TEXT": 63,
+        "FRAME": 48,
+        "VECTOR": 8,
+        "INSTANCE": 29,
+        "RECTANGLE": 4
+      },
+      "fonts": [
+        "Cormorant Garamond",
+        "DM Sans"
+      ],
+      "imageNodes": [],
+      "horizontalTextOverflow": []
+    }
+  ],
+  "fileURL": "https://www.figma.com/design/hl35gWdFX1eMN3b9nb0uKX",
+  "approvalStatus": "APPROVED",
+  "qa": {
+    "viewportWidths": [
+      390,
+      1280
+    ],
+    "fullContentSpecimens": true,
+    "viewportSpecimens": [
+      "3:424",
+      "3:491",
+      "3:557"
+    ],
+    "editable": true,
+    "fullUIRasterLayers": 0,
+    "horizontalTextOverflow": 0,
+    "productFontsVerified": [
+      "Cormorant Garamond",
+      "DM Sans"
+    ],
+    "interactionTesting": "Static mockups only; browser focus, keyboard, scrolling and screen-reader behavior require implementation verification.",
+    "build": "PASSED using Node v24.19.0",
+    "applicationTestBaseline": "Not rerun in design session; fresh baseline required before implementation."
+  },
+  "approvalReference": "Product owner explicitly approved all 12 mockups on November 29, 2026, as recorded in the implementation request. Original Figma page name remains historical."
+}
