@@ -368,6 +368,20 @@ describe('POST /api/ai-ingest', () => {
     })
   })
 
+  it('distinguishes post-output source grounding rejection from a structured-output exception', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      mocks.generateAIObject.mockResolvedValueOnce(parsedRecipe)
+      const response = await POST(jsonRequest({ text: 'Unrelated incomplete source evidence' }))
+      expect(response.status).toBe(422)
+      await expect(response.json()).resolves.toEqual({
+        error: 'Could not establish a complete recipe from the supplied source. Open the full recipe or paste its ingredients and instructions.',
+      })
+      expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+      expect(log).not.toHaveBeenCalled()
+    } finally { log.mockRestore() }
+  })
+
   it('preserves the stable URL-fetch failure response without exposing internals', async () => {
     mocks.safeFetchText.mockRejectedValueOnce(new Error('DNS credential secret-detail'))
 

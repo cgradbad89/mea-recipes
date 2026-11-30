@@ -1623,6 +1623,23 @@ retained as historical data and are not modified or deleted by this app.
 
 ## Section 6 — Known Sharp Edges
 
+- **Structured AI output can fail after token usage is recorded.** In installed
+  `ai@6.0.260`, `generateText` parses object/array JSON and validates the schema
+  before returning only when the normalized finish reason is `stop`. Other finish
+  reasons can return a result whose `output` getter throws `NoOutputGeneratedError`.
+  Three November 29, 2026 Paste Text failures were verified at that getter, before
+  source grounding; their completion reasons and underlying cause remain unknown.
+  `lib/ai.ts` now emits best-effort `[ai-structured-output-failure]` diagnostics for
+  both generation and structured-output access, shared by object and array helpers.
+  Events contain internal feature/configuration, allowlisted finish/error categories,
+  available numeric usage, text length only, elapsed time, unchanged controlled
+  limits, an opaque call ID and an optional hashed response ID. Missing/unrecognized
+  metadata is explicit; raw content, provider messages/bodies, identity and arbitrary
+  provider metadata are excluded. Existing usage logs remain once per returned
+  result. Original exceptions, sanitized API responses and all ingestion validation
+  remain unchanged. These diagnostics do not resolve the historical recipe failure
+  or justify changing the model, limits, retry policy, SDK or validation.
+
 - **Cooking method fields are additive.** An explicit empty array and a missing
   field have distinct meanings. Shared recipes without methods are left unclassified
   unless materially different private instructions provide reliable method evidence.

@@ -1,6 +1,11 @@
 import 'server-only'
 
-import { generateImage, generateText, Output, type LanguageModelUsage, type ModelMessage } from 'ai'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  APICallError, JSONParseError, NoObjectGeneratedError, NoOutputGeneratedError,
+  RetryError, TypeValidationError, generateImage, generateText, Output,
+  type LanguageModelUsage, type ModelMessage,
+} from 'ai'
 import { gateway } from '@ai-sdk/gateway'
 import type { ZodType } from 'zod'
 import {
@@ -65,10 +70,113 @@ function recordUsage(feature: string, usage: LanguageModelUsage, promptVersion: 
     model: AI_MODEL,
     promptVersion,
     feature,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    totalTokens: usage.totalTokens,
+    inputTokens: safeCount(readDiagnosticField(usage, 'inputTokens')),
+    outputTokens: safeCount(readDiagnosticField(usage, 'outputTokens')),
+    totalTokens: safeCount(readDiagnosticField(usage, 'totalTokens')),
   })
+}
+
+// Read only selected scalar metadata. SDK/provider getters and log sinks must
+// never replace the original exception. Never inspect messages, bodies or metadata.
+function readDiagnosticField(value: unknown, key: string): unknown {
+  try {
+    return value !== null && typeof value === 'object'
+      ? (value as Record<string, unknown>)[key]
+      : undefined
+  } catch { return undefined }
+}
+
+function safeCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+const FINISH_REASONS = ['stop', 'length', 'content-filter', 'tool-calls', 'error', 'other'] as const
+function finishCategory(value: unknown): string {
+  if (value === undefined || value === null) return 'missing'
+  return typeof value === 'string' && (FINISH_REASONS as readonly string[]).includes(value) ? value : 'unknown'
+}
+
+function structuredErrorCategory(error: unknown): string {
+  if (NoObjectGeneratedError.isInstance(error)) {
+    const cause = readDiagnosticField(error, 'cause')
+    if (JSONParseError.isInstance(cause)) return 'invalid_json'
+    if (TypeValidationError.isInstance(cause)) return 'schema_validation'
+    return 'no_object_generated'
+  }
+  if (NoOutputGeneratedError.isInstance(error)) return 'no_output_generated'
+  if (APICallError.isInstance(error)) return 'provider_api_error'
+  if (RetryError.isInstance(error)) return 'retry_error'
+  if (JSONParseError.isInstance(error)) return 'invalid_json'
+  if (TypeValidationError.isInstance(error)) return 'schema_validation'
+  const name = readDiagnosticField(error, 'name')
+  if (name === 'TimeoutError') return 'timeout'
+  if (name === 'AbortError') return 'cancelled'
+  return 'unknown_error'
+}
+
+function logStructuredFailure(
+  request: AIRequestBase,
+  options: ReturnType<typeof controlledOptions>,
+  stage: 'generation' | 'structured_output',
+  error: unknown,
+  result: unknown,
+  startedAt: number,
+  correlationId: string,
+): void {
+  try {
+    // Only the SDK's identified parse error carries safe response/usage fields
+    // when generateText rejects before returning a result.
+    const source = result ?? (NoObjectGeneratedError.isInstance(error) ? error : undefined)
+    const usage = readDiagnosticField(source, 'usage')
+    const text = readDiagnosticField(source, 'text')
+    const responseId = readDiagnosticField(readDiagnosticField(source, 'response'), 'id')
+    console.error('[ai-structured-output-failure]', {
+      feature: request.feature,
+      provider: AI_PROVIDER,
+      model: AI_MODEL,
+      promptVersion: request.promptVersion ?? AI_PROMPT_VERSION,
+      stage,
+      finishReason: finishCategory(readDiagnosticField(source, 'finishReason')),
+      rawFinishReasonCategory: finishCategory(readDiagnosticField(source, 'rawFinishReason')),
+      inputTokens: safeCount(readDiagnosticField(usage, 'inputTokens')),
+      outputTokens: safeCount(readDiagnosticField(usage, 'outputTokens')),
+      totalTokens: safeCount(readDiagnosticField(usage, 'totalTokens')),
+      outputTextLength: typeof text === 'string' ? text.length : undefined,
+      errorCategory: structuredErrorCategory(error),
+      elapsedMs: Math.max(0, Date.now() - startedAt),
+      maxOutputTokens: options.maxOutputTokens,
+      timeoutMs: options.timeout,
+      maxRetries: options.maxRetries,
+      correlationId,
+      // Provider IDs are untrusted strings; retain only a bounded opaque digest.
+      responseIdHash: typeof responseId === 'string' && responseId.length <= 512
+        ? createHash('sha256').update(responseId).digest('hex') : undefined,
+    })
+  } catch { /* Diagnostics are best effort; preserve the original failure. */ }
+}
+
+async function structuredOutput<T>(
+  request: AIRequestBase,
+  profile: AIUsageProfile,
+  generate: (options: ReturnType<typeof controlledOptions>) => Promise<{ usage: LanguageModelUsage; output: T }>,
+): Promise<T> {
+  const options = controlledOptions(request, profile)
+  const startedAt = Date.now()
+  const correlationId = randomUUID()
+  let result: { usage: LanguageModelUsage; output: T }
+  try {
+    result = await generate(options)
+  } catch (error) {
+    logStructuredFailure(request, options, 'generation', error, undefined, startedAt, correlationId)
+    throw error
+  }
+  recordUsage(request.feature, readDiagnosticField(result, 'usage') as LanguageModelUsage, request.promptVersion)
+  try {
+    return result.output
+  } catch (error) {
+    logStructuredFailure(request, options, 'structured_output', error, result, startedAt, correlationId)
+    throw error
+  }
 }
 
 function controlledOptions(request: AIRequestBase, profile: AIUsageProfile) {
@@ -97,37 +205,31 @@ export async function generateAIText(request: AIRequest): Promise<string> {
 export async function generateAIObject<T>(
   request: AIRequest & { schema: ZodType<T> },
 ): Promise<T> {
-  return withAIAbuseControl(request.feature, request.userId, async profile => {
-    const result = await generateText({
+  return withAIAbuseControl(request.feature, request.userId, profile =>
+    structuredOutput(request, profile, options => generateText({
       model: gateway(AI_MODEL),
       system: request.system,
       ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-      ...controlledOptions(request, profile),
+      ...options,
       ...requestInput(request),
       output: Output.object({ schema: request.schema }),
       providerOptions: aiGatewayProviderOptions(request.feature, request.userId, request.promptVersion),
-    })
-    recordUsage(request.feature, result.usage, request.promptVersion)
-    return result.output
-  }, request.usageClass)
+    })), request.usageClass)
 }
 
 export async function generateAIArray<T>(
   request: AIRequest & { element: ZodType<T> },
 ): Promise<T[]> {
-  return withAIAbuseControl(request.feature, request.userId, async profile => {
-    const result = await generateText({
+  return withAIAbuseControl(request.feature, request.userId, profile =>
+    structuredOutput(request, profile, options => generateText({
       model: gateway(AI_MODEL),
       system: request.system,
       ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
-      ...controlledOptions(request, profile),
+      ...options,
       ...requestInput(request),
       output: Output.array({ element: request.element }),
       providerOptions: aiGatewayProviderOptions(request.feature, request.userId, request.promptVersion),
-    })
-    recordUsage(request.feature, result.usage, request.promptVersion)
-    return result.output
-  }, request.usageClass)
+    })), request.usageClass)
 }
 
 export async function generateAIImage(request: AIImageRequest): Promise<AIImageResult> {

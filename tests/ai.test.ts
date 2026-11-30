@@ -27,7 +27,8 @@ vi.mock('server-only', () => ({}))
 vi.mock('@ai-sdk/gateway', () => ({
   gateway: Object.assign(mocks.gateway, { imageModel: mocks.imageModel }),
 }))
-vi.mock('ai', () => ({
+vi.mock('ai', async importOriginal => ({
+  ...await importOriginal<typeof import('ai')>(),
   generateText: mocks.generateText,
   generateImage: mocks.generateImage,
   Output: { object: mocks.object, array: mocks.array },
@@ -38,6 +39,8 @@ vi.mock('@/lib/aiAbuseControl', () => ({
 
 import { generateAIArray, generateAIImage, generateAIObject, generateAIText } from '@/lib/ai'
 import { AI_IMAGE_MODEL, AI_IMAGE_PROMPT_VERSION, aiGatewayProviderOptions } from '@/lib/aiConfig'
+import { APICallError, JSONParseError, NoObjectGeneratedError, NoOutputGeneratedError, TypeValidationError, type LanguageModelUsage } from 'ai'
+import { MockLanguageModelV3 } from 'ai/test'
 
 const usage = { inputTokens: 10, outputTokens: 4, totalTokens: 14 }
 const image = { base64: 'private-image-bytes', mediaType: 'image/png', extra: 'private-response' }
@@ -194,5 +197,153 @@ describe('central AI helpers', () => {
       maxOutputTokens: 2_500,
     })
     expect(mocks.withAIAbuseControl.mock.calls.at(-1)?.[3]).toBe('admin-batch')
+  })
+})
+
+describe('safe structured output diagnostics', () => {
+  const schema = z.object({ title: z.string() })
+  const secret = 'PRIVATE recipe prompt response credentials user@example.test'
+  const request = { feature: 'recipe-ingest', userId: 'private-uid', prompt: secret, system: secret }
+  const invoke = (kind: 'object' | 'array', options = {}) => kind === 'object'
+    ? generateAIObject({ ...request, schema, ...options })
+    : generateAIArray({ ...request, element: schema, ...options })
+  const diagnostic = () => vi.mocked(console.error).mock.calls[0]?.[1] as Record<string, unknown>
+  const failedResult = (error: unknown, metadata: object = {}) => ({
+    usage, text: secret, finishReason: 'length', rawFinishReason: 'length',
+    ...metadata,
+    get output(): never { throw error },
+  })
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each(['object', 'array'] as const)('%s returns the original valid output with one usage log and one provider call', async kind => {
+    const output = kind === 'object' ? { title: 'Soup' } : [{ title: 'Soup' }]
+    mocks.generateText.mockResolvedValueOnce({ output, usage })
+    await expect(invoke(kind)).resolves.toBe(output)
+    expect(mocks.generateText).toHaveBeenCalledTimes(1)
+    expect(console.info).toHaveBeenCalledExactlyOnceWith('[ai-usage]', expect.objectContaining(usage))
+    expect(console.error).not.toHaveBeenCalled()
+    expect(mocks.withAIAbuseControl).toHaveBeenCalledExactlyOnceWith('recipe-ingest', 'private-uid', expect.any(Function), undefined)
+  })
+
+  it.each(['object', 'array'] as const)('%s preserves getter errors with safe metadata and unchanged limits', async kind => {
+    const error = new NoOutputGeneratedError({ message: secret })
+    mocks.generateText.mockResolvedValueOnce(failedResult(error, { response: { id: secret }, providerMetadata: { secret } }))
+    await expect(invoke(kind, { timeout: 999999, maxRetries: 99, maxOutputTokens: 999999 })).rejects.toBe(error)
+    expect(diagnostic()).toMatchObject({
+      provider: 'vercel-ai-gateway', model: 'openai/gpt-5.6-luna', feature: 'recipe-ingest', promptVersion: 'v2',
+      stage: 'structured_output', finishReason: 'length', rawFinishReasonCategory: 'length',
+      ...usage, outputTextLength: secret.length, errorCategory: 'no_output_generated',
+      maxOutputTokens: 2500, timeoutMs: 45000, maxRetries: 1, elapsedMs: expect.any(Number),
+      correlationId: expect.stringMatching(/^[a-f0-9-]{36}$/), responseIdHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+    expect(console.info).toHaveBeenCalledTimes(1)
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expect(mocks.generateText).toHaveBeenCalledTimes(1)
+    expect(mocks.generateText.mock.calls[0][0]).toMatchObject({ timeout: 45000, maxRetries: 1, maxOutputTokens: 2500 })
+    expect(JSON.stringify([vi.mocked(console.error).mock.calls, vi.mocked(console.info).mock.calls])).not.toContain(secret)
+    expect(JSON.stringify(diagnostic())).not.toContain('private-uid')
+  })
+
+  it.each(['object', 'array'] as const)('%s identifies generation failure without assuming a result', async kind => {
+    const error = new APICallError({ message: secret, url: 'https://private.test/?key=secret', requestBodyValues: { secret }, statusCode: 503, responseBody: secret })
+    mocks.generateText.mockRejectedValueOnce(error)
+    await expect(invoke(kind)).rejects.toBe(error)
+    expect(diagnostic()).toMatchObject({ stage: 'generation', errorCategory: 'provider_api_error', finishReason: 'missing', rawFinishReasonCategory: 'missing' })
+    expect(diagnostic().outputTextLength).toBeUndefined()
+    expect(console.info).not.toHaveBeenCalled()
+    expect(mocks.generateText).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+    expect(JSON.stringify(diagnostic())).not.toContain('private.test')
+  })
+
+  it.each([
+    [undefined, 'missing'], [null, 'missing'], ['stop', 'stop'], ['content-filter', 'content-filter'],
+    ['tool-calls', 'tool-calls'], ['error', 'error'], ['other', 'other'], [secret, 'unknown'],
+  ])('categorizes finish reason %s without copying unexpected values', async (finishReason, expected) => {
+    mocks.generateText.mockResolvedValueOnce(failedResult(new NoOutputGeneratedError(), { finishReason, rawFinishReason: finishReason }))
+    await expect(invoke('object')).rejects.toBeInstanceOf(NoOutputGeneratedError)
+    expect(diagnostic()).toMatchObject({ finishReason: expected, rawFinishReasonCategory: expected })
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+  })
+
+  it.each([
+    [new JSONParseError({ text: secret, cause: new Error(secret) }), 'invalid_json'],
+    [new TypeValidationError({ value: { secret }, cause: new Error(secret) }), 'schema_validation'],
+  ])('uses SDK error identification for parsing failures with safe error-carried metadata', async (cause, expected) => {
+    const error = new NoObjectGeneratedError({ cause, text: secret, response: { id: secret, modelId: secret, timestamp: new Date() }, usage: usage as LanguageModelUsage, finishReason: 'stop' })
+    mocks.generateText.mockRejectedValueOnce(error)
+    await expect(invoke('object')).rejects.toBe(error)
+    expect(diagnostic()).toMatchObject({ stage: 'generation', errorCategory: expected, finishReason: 'stop', ...usage, outputTextLength: secret.length })
+    expect(console.info).not.toHaveBeenCalled()
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+  })
+
+  it.each([undefined, { inputTokens: NaN, outputTokens: -1, totalTokens: secret }])('tolerates missing or invalid usage %s', async metadata => {
+    const error = new NoOutputGeneratedError()
+    mocks.generateText.mockResolvedValueOnce(failedResult(error, { usage: metadata }))
+    await expect(invoke('object')).rejects.toBe(error)
+    for (const field of ['inputTokens', 'outputTokens', 'totalTokens']) expect(diagnostic()[field]).toBeUndefined()
+    expect(console.info).toHaveBeenCalledTimes(1)
+  })
+
+  it('tolerates throwing metadata getters without masking the output failure', async () => {
+    const error = new NoOutputGeneratedError()
+    const result = failedResult(error)
+    for (const field of ['usage', 'text', 'finishReason', 'rawFinishReason', 'response']) {
+      Object.defineProperty(result, field, { get() { throw new Error(secret) } })
+    }
+    mocks.generateText.mockResolvedValueOnce(result)
+    await expect(invoke('array')).rejects.toBe(error)
+    expect(diagnostic()).toMatchObject({ errorCategory: 'no_output_generated', finishReason: 'missing' })
+  })
+
+  it('preserves the original exception when diagnostic logging fails', async () => {
+    const error = new NoOutputGeneratedError()
+    vi.mocked(console.error).mockImplementation(() => { throw new Error('log sink failed') })
+    mocks.generateText.mockResolvedValueOnce(failedResult(error))
+    await expect(invoke('object')).rejects.toBe(error)
+  })
+
+  it.each([['TimeoutError', 'timeout'], ['AbortError', 'cancelled'], [secret, 'unknown_error']])('allowlists error name %s', async (name, expected) => {
+    const error = Object.assign(new Error(secret), { name })
+    mocks.generateText.mockRejectedValueOnce(error)
+    await expect(invoke('object')).rejects.toBe(error)
+    expect(diagnostic().errorCategory).toBe(expected)
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+  })
+
+  it.each([
+    ['stop', '{"title":"Soup"}', undefined],
+    ['length', '{"title":"Soup"}', 'no_output_generated'],
+    [undefined, '{"title":"Soup"}', 'no_output_generated'],
+    ['stop', '{private invalid json', 'invalid_json'],
+    ['stop', '{"title":42}', 'schema_validation'],
+  ] as const)('verifies installed SDK boundary for %s / %s', async (finishReason, text, expected) => {
+    const sdk = await vi.importActual<typeof import('ai')>('ai')
+    const model = new MockLanguageModelV3({ doGenerate: {
+      content: [{ type: 'text', text }],
+      // Deliberately omit unified metadata to exercise the historical hypothesis
+      // against this installed SDK, without a live provider call.
+      finishReason: { unified: finishReason as 'stop' | 'length', raw: finishReason },
+      usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 4, text: 4, reasoning: 0 } },
+      warnings: [],
+    } })
+    mocks.generateText.mockImplementationOnce(options => sdk.generateText({ ...options, model, output: sdk.Output.object({ schema }) }))
+    if (!expected) {
+      await expect(invoke('object')).resolves.toEqual({ title: 'Soup' })
+      expect(console.error).not.toHaveBeenCalled()
+    } else {
+      await expect(invoke('object')).rejects.toBeInstanceOf(expected === 'no_output_generated' ? NoOutputGeneratedError : NoObjectGeneratedError)
+      expect(diagnostic()).toMatchObject({
+        stage: expected === 'no_output_generated' ? 'structured_output' : 'generation',
+        errorCategory: expected, finishReason: finishReason ?? 'missing', outputTextLength: text.length,
+      })
+    }
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(console.info).toHaveBeenCalledTimes(expected === 'invalid_json' || expected === 'schema_validation' ? 0 : 1)
   })
 })
