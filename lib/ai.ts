@@ -58,6 +58,13 @@ export interface AIImageResult {
   mediaType: string
 }
 
+export class AIContentFilteredError extends Error {
+  constructor() {
+    super('The AI provider filtered this response.')
+    this.name = 'AIContentFilteredError'
+  }
+}
+
 function requestInput(request: AIRequest): { prompt: string } | { messages: ModelMessage[] } {
   return request.prompt !== undefined
     ? { prompt: request.prompt }
@@ -97,6 +104,7 @@ function finishCategory(value: unknown): string {
 }
 
 function structuredErrorCategory(error: unknown): string {
+  if (error instanceof AIContentFilteredError) return 'content_filtered'
   if (NoObjectGeneratedError.isInstance(error)) {
     const cause = readDiagnosticField(error, 'cause')
     if (JSONParseError.isInstance(cause)) return 'invalid_json'
@@ -170,8 +178,16 @@ async function structuredOutput<T>(
     logStructuredFailure(request, options, 'generation', error, undefined, startedAt, correlationId)
     throw error
   }
-  recordUsage(request.feature, readDiagnosticField(result, 'usage') as LanguageModelUsage, request.promptVersion)
+  // Attempt usage accounting once before classification. A failed log sink must
+  // not mask a confirmed filtered response; preserve other failures unchanged.
+  let usageFailure: { error: unknown } | undefined
   try {
+    recordUsage(request.feature, readDiagnosticField(result, 'usage') as LanguageModelUsage, request.promptVersion)
+  } catch (error) { usageFailure = { error } }
+  const filtered = readDiagnosticField(result, 'finishReason') === 'content-filter'
+  if (usageFailure && !filtered) throw usageFailure.error
+  try {
+    if (filtered) throw new AIContentFilteredError()
     return result.output
   } catch (error) {
     logStructuredFailure(request, options, 'structured_output', error, result, startedAt, correlationId)

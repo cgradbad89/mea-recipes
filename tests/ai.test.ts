@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { AIUsageClass, AIUsageProfile } from '@/lib/aiAbuseControl'
 
 const mocks = vi.hoisted(() => ({
   generateText: vi.fn(),
@@ -11,8 +12,8 @@ const mocks = vi.hoisted(() => ({
   withAIAbuseControl: vi.fn((
     _feature: string,
     _uid: string | undefined,
-    operation: (profile: unknown) => Promise<unknown>,
-    _usageClass?: string,
+    operation: (profile: AIUsageProfile) => Promise<unknown>,
+    _usageClass?: AIUsageClass,
   ) => operation({
     windowMs: 600_000,
     windowLimit: 20,
@@ -36,8 +37,22 @@ vi.mock('ai', async importOriginal => ({
 vi.mock('@/lib/aiAbuseControl', () => ({
   withAIAbuseControl: mocks.withAIAbuseControl,
 }))
+vi.mock('@/lib/firebaseAdmin', () => ({ getAdminDb: () => usageDb }))
 
-import { generateAIArray, generateAIImage, generateAIObject, generateAIText } from '@/lib/ai'
+// Exercise the real lease boundary with an isolated transaction fixture.
+const usageDocuments = new Map<string, Record<string, unknown>>()
+const usageDb = {
+  collection: (name: string) => ({ doc: (id: string) => ({ path: `${name}/${id}` }) }),
+  runTransaction: async <T>(operation: (transaction: {
+    get: (ref: { path: string }) => Promise<{ exists: boolean; data: () => unknown }>
+    set: (ref: { path: string }, data: Record<string, unknown>) => void
+  }) => Promise<T>) => operation({
+    get: async ref => ({ exists: usageDocuments.has(ref.path), data: () => usageDocuments.get(ref.path) }),
+    set: (ref, data) => { usageDocuments.set(ref.path, structuredClone(data)) },
+  }),
+}
+
+import { AIContentFilteredError, generateAIArray, generateAIImage, generateAIObject, generateAIText } from '@/lib/ai'
 import { AI_IMAGE_MODEL, AI_IMAGE_PROMPT_VERSION, aiGatewayProviderOptions } from '@/lib/aiConfig'
 import { APICallError, JSONParseError, NoObjectGeneratedError, NoOutputGeneratedError, TypeValidationError, type LanguageModelUsage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -265,8 +280,11 @@ describe('safe structured output diagnostics', () => {
     ['tool-calls', 'tool-calls'], ['error', 'error'], ['other', 'other'], [secret, 'unknown'],
   ])('categorizes finish reason %s without copying unexpected values', async (finishReason, expected) => {
     mocks.generateText.mockResolvedValueOnce(failedResult(new NoOutputGeneratedError(), { finishReason, rawFinishReason: finishReason }))
-    await expect(invoke('object')).rejects.toBeInstanceOf(NoOutputGeneratedError)
-    expect(diagnostic()).toMatchObject({ finishReason: expected, rawFinishReasonCategory: expected })
+    await expect(invoke('object')).rejects.toBeInstanceOf(finishReason === 'content-filter' ? AIContentFilteredError : NoOutputGeneratedError)
+    expect(diagnostic()).toMatchObject({
+      finishReason: expected, rawFinishReasonCategory: expected,
+      errorCategory: finishReason === 'content-filter' ? 'content_filtered' : 'no_output_generated',
+    })
     expect(JSON.stringify(diagnostic())).not.toContain(secret)
   })
 
@@ -306,6 +324,131 @@ describe('safe structured output diagnostics', () => {
     vi.mocked(console.error).mockImplementation(() => { throw new Error('log sink failed') })
     mocks.generateText.mockResolvedValueOnce(failedResult(error))
     await expect(invoke('object')).rejects.toBe(error)
+  })
+
+  it.each(['object', 'array'] as const)('%s rejects filtering before accessing output, with one usage event and safe diagnostics', async kind => {
+    const output = vi.fn(() => { throw new NoOutputGeneratedError({ message: secret }) })
+    const result = failedResult(undefined, {
+      finishReason: 'content-filter', rawFinishReason: secret,
+      response: { id: secret, body: secret }, providerMetadata: { secret },
+    })
+    Object.defineProperty(result, 'output', { get: output })
+    mocks.generateText.mockResolvedValueOnce(result)
+    const error = await invoke(kind).catch(error => error)
+    expect(error).toBeInstanceOf(AIContentFilteredError)
+    expect(error).toMatchObject({ name: 'AIContentFilteredError', message: 'The AI provider filtered this response.' })
+    expect(Object.keys(error)).toEqual(['name'])
+    expect(error.cause).toBeUndefined()
+    expect(output).not.toHaveBeenCalled()
+    expect(mocks.generateText).toHaveBeenCalledOnce()
+    expect(console.info).toHaveBeenCalledExactlyOnceWith('[ai-usage]', expect.objectContaining(usage))
+    expect(console.error).toHaveBeenCalledOnce()
+    expect(diagnostic()).toMatchObject({
+      stage: 'structured_output', finishReason: 'content-filter', rawFinishReasonCategory: 'unknown',
+      errorCategory: 'content_filtered', ...usage, outputTextLength: secret.length,
+      correlationId: expect.stringMatching(/^[a-f0-9-]{36}$/), responseIdHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      maxOutputTokens: 2500, timeoutMs: 45000, maxRetries: 1, elapsedMs: expect.any(Number),
+    })
+    expect(vi.mocked(console.info).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(console.error).mock.invocationCallOrder[0])
+    const serialized = JSON.stringify([error, vi.mocked(console.info).mock.calls, vi.mocked(console.error).mock.calls])
+    expect(serialized).not.toContain(secret)
+    expect(serialized).not.toContain('private-uid')
+  })
+
+  it.each(['object', 'array'] as const)('%s rejects filtered output even when it appears valid', async kind => {
+    mocks.generateText.mockResolvedValueOnce({
+      output: kind === 'object' ? { title: 'Soup' } : [{ title: 'Soup' }],
+      usage, finishReason: 'content-filter',
+    })
+    await expect(invoke(kind)).rejects.toBeInstanceOf(AIContentFilteredError)
+    expect(mocks.generateText).toHaveBeenCalledOnce()
+    expect(console.info).toHaveBeenCalledOnce()
+  })
+
+  it.each(['info', 'error'] as const)('preserves typed rejection when the %s diagnostic sink fails', async sink => {
+    vi.mocked(console[sink]).mockImplementation(() => { throw new Error(secret) })
+    mocks.generateText.mockResolvedValueOnce(failedResult(new Error(secret), { finishReason: 'content-filter' }))
+    await expect(invoke('object')).rejects.toBeInstanceOf(AIContentFilteredError)
+    expect(console.info).toHaveBeenCalledOnce()
+    expect(console.error).toHaveBeenCalledOnce()
+    expect(mocks.generateText).toHaveBeenCalledOnce()
+  })
+
+  it('keeps typed rejection when safe diagnostic metadata getters throw', async () => {
+    const result = failedResult(undefined, { finishReason: 'content-filter' })
+    for (const field of ['usage', 'text', 'rawFinishReason', 'response']) {
+      Object.defineProperty(result, field, { get() { throw new Error(secret) } })
+    }
+    mocks.generateText.mockResolvedValueOnce(result)
+    await expect(invoke('array')).rejects.toBeInstanceOf(AIContentFilteredError)
+    expect(diagnostic()).toMatchObject({ finishReason: 'content-filter', errorCategory: 'content_filtered' })
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+  })
+
+  it.each([undefined, null, 'other', 'unknown', 'CONTENT-FILTER'])('does not infer filtering from raw metadata or error text when normalized reason is %s', async finishReason => {
+    const error = new NoOutputGeneratedError({ message: 'content-filter provider message' })
+    mocks.generateText.mockResolvedValueOnce(failedResult(error, {
+      finishReason, rawFinishReason: 'content-filter', providerMetadata: { finishReason: 'content-filter' },
+    }))
+    await expect(invoke('object')).rejects.toBe(error)
+    expect(diagnostic().errorCategory).toBe('no_output_generated')
+  })
+
+  it('accepts valid output when only the raw finish reason claims filtering', async () => {
+    const output = { title: 'Soup' }
+    mocks.generateText.mockResolvedValueOnce({ output, usage, finishReason: 'stop', rawFinishReason: 'content-filter' })
+    await expect(invoke('object')).resolves.toBe(output)
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('preserves a usage logging exception for an unrelated completion', async () => {
+    const error = new Error('usage sink failed')
+    vi.mocked(console.info).mockImplementation(() => { throw error })
+    mocks.generateText.mockResolvedValueOnce({ output: { title: 'Soup' }, usage, finishReason: 'stop' })
+    await expect(invoke('object')).rejects.toBe(error)
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it.each(['object', 'array'] as const)('%s rejects an installed-SDK filtered completion without parsing or retrying', async kind => {
+    const sdk = await vi.importActual<typeof import('ai')>('ai')
+    const text = kind === 'object' ? '{"title":"Soup"}' : '[{"title":"Soup"}]'
+    const model = new MockLanguageModelV3({ doGenerate: {
+      content: [{ type: 'text', text }],
+      finishReason: { unified: 'content-filter', raw: secret },
+      usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 4, text: 4, reasoning: 0 } },
+      warnings: [],
+    } })
+    mocks.generateText.mockImplementationOnce(options => sdk.generateText({
+      ...options, model, output: kind === 'object' ? sdk.Output.object({ schema }) : sdk.Output.array({ element: schema }),
+    }))
+    await expect(invoke(kind)).rejects.toBeInstanceOf(AIContentFilteredError)
+    expect(model.doGenerateCalls).toHaveLength(1)
+    expect(console.info).toHaveBeenCalledOnce()
+    expect(diagnostic()).toMatchObject({ finishReason: 'content-filter', errorCategory: 'content_filtered', ...usage })
+    expect(JSON.stringify(diagnostic())).not.toContain(secret)
+    expect(JSON.stringify(diagnostic())).not.toContain(text)
+  })
+
+  it.each(['object', 'array'] as const)('%s releases real abuse-control leases after each filtered response', async kind => {
+    const actual = await vi.importActual<typeof import('@/lib/aiAbuseControl')>('@/lib/aiAbuseControl')
+    usageDocuments.clear()
+    // Three sequential rejections exceed the generation concurrency ceiling if
+    // any of the previous two leases remain active.
+    for (let index = 0; index < 3; index++) {
+      mocks.withAIAbuseControl.mockImplementationOnce(actual.withAIAbuseControl)
+      mocks.generateText.mockResolvedValueOnce({ usage, finishReason: 'content-filter', output: { title: secret } })
+      await expect(invoke(kind)).rejects.toBeInstanceOf(AIContentFilteredError)
+      expect(usageDocuments.size).toBe(1)
+      const [path, state] = [...usageDocuments][0]
+      expect(path).toMatch(/^_internalAiUsage\/[a-f0-9]{64}$/)
+      expect(state.leases).toEqual({})
+      expect(state.totalDailyCount).toBe(index + 1)
+      expect(state.classes).toMatchObject({ generation: { dailyCount: index + 1, windowCount: index + 1 } })
+      expect(JSON.stringify(state)).not.toContain(secret)
+    }
+    expect(mocks.generateText).toHaveBeenCalledTimes(3)
+    expect(console.info).toHaveBeenCalledTimes(3)
+    expect(mocks.generateText.mock.calls[0][0]).toMatchObject({ timeout: 90000, maxOutputTokens: 5000, maxRetries: 1 })
   })
 
   it.each([['TimeoutError', 'timeout'], ['AbortError', 'cancelled'], [secret, 'unknown_error']])('allowlists error name %s', async (name, expected) => {

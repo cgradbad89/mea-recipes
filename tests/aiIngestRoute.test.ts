@@ -6,10 +6,18 @@ const mocks = vi.hoisted(() => ({
   generateAIObject: vi.fn(),
   getComplementaryIngredients: vi.fn(),
   safeFetchText: vi.fn(),
+  suggestCookingMethods: vi.fn(),
 }))
 
 vi.mock('@/lib/firebaseAdmin', () => ({ verifyAuthToken: mocks.verifyAuthToken }))
-vi.mock('@/lib/ai', () => ({ generateAIObject: mocks.generateAIObject }))
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(),
+  generateAIObject: mocks.generateAIObject,
+}))
+vi.mock('@/lib/cookingMethods', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/cookingMethods')>(),
+  suggestCookingMethods: mocks.suggestCookingMethods,
+}))
 vi.mock('@/lib/flavorPairings', () => ({
   getComplementaryIngredients: mocks.getComplementaryIngredients,
 }))
@@ -18,6 +26,9 @@ vi.mock('@/lib/safeFetch', () => ({ safeFetchText: mocks.safeFetchText }))
 import { POST } from '@/app/api/ai-ingest/route'
 import { RECIPE_SCHEMA, SYSTEM_PROMPT, IMPORT_SYSTEM_PROMPT, MAX_IMPORT_EVIDENCE_LENGTH } from '@/lib/aiIngestContract'
 import { AIAbuseControlError } from '@/lib/aiAbuseControl'
+import { AIContentFilteredError } from '@/lib/ai'
+import { NoOutputGeneratedError } from 'ai'
+import { suggestCookingMethods } from '@/lib/cookingMethods'
 import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
 
 const parsedRecipe = {
@@ -52,9 +63,11 @@ function recipeHtml(recipe: Record<string, unknown>) {
 }
 
 describe('POST /api/ai-ingest', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mocks.verifyAuthToken.mockResolvedValue('user-123')
     mocks.getComplementaryIngredients.mockReturnValue([])
+    const actual = await vi.importActual<typeof import('@/lib/cookingMethods')>('@/lib/cookingMethods')
+    mocks.suggestCookingMethods.mockImplementation(actual.suggestCookingMethods)
   })
 
   it('uses the exact canonical category vocabulary in the prompt', () => {
@@ -353,6 +366,72 @@ describe('POST /api/ai-ingest', () => {
     expect(parsingResponse.status).toBe(500)
     expect(parsingData).toEqual({ error: 'AI parsing failed or could not parse response' })
     expect(JSON.stringify(parsingData)).not.toContain('secret-detail')
+  })
+
+  it.each([
+    ['text', { text: parsedEvidence }],
+    ['html', { html: `<article>${parsedEvidence}</article>` }],
+    ['bookmarklet', { html: `<article>${parsedEvidence}</article>`, sourceURL: 'https://recipes.example/captured' }],
+    ['url', { url: 'https://recipes.example/source' }],
+    ['generate', { generate: 'Synthetic bean soup' }],
+  ])('returns only the fixed 422 error for filtered %s without a draft or downstream suggestions', async (mode, body) => {
+    if (mode === 'url') mocks.safeFetchText.mockResolvedValueOnce({ ok: true, text: `<article>${parsedEvidence}</article>` })
+    mocks.generateAIObject.mockRejectedValueOnce(new AIContentFilteredError())
+    const response = await POST(jsonRequest(body))
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toEqual({ error: mode === 'generate'
+      ? 'The AI provider blocked this recipe generation request. No recipe was generated.'
+      : 'The AI provider blocked processing of this recipe. No recipe was imported.' })
+    expect(mocks.generateAIObject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      userId: 'user-123', feature: mode === 'generate' ? 'recipe-generation' : 'recipe-ingest',
+    }))
+    expect(suggestCookingMethods).not.toHaveBeenCalled()
+    expect(mocks.safeFetchText).toHaveBeenCalledTimes(mode === 'url' ? 1 : 0)
+  })
+
+  it('does not substitute complete publisher rows for a filtered completion', async () => {
+    mocks.generateAIObject.mockRejectedValueOnce(new AIContentFilteredError())
+    const response = await POST(jsonRequest({ html: recipeHtml({
+      '@type': 'Recipe', recipeIngredient: parsedRecipe.ingredients, recipeInstructions: parsedRecipe.instructions,
+    }) }))
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toEqual({
+      error: 'The AI provider blocked processing of this recipe. No recipe was imported.',
+    })
+    expect(suggestCookingMethods).not.toHaveBeenCalled()
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+  })
+
+  it.each(['text', 'generate'])('preserves generic structured-output HTTP 500 behavior in %s mode', async mode => {
+    mocks.generateAIObject.mockRejectedValueOnce(new NoOutputGeneratedError())
+    const response = await POST(jsonRequest({ [mode]: 'Synthetic bean soup' }))
+    expect(response.status).toBe(500)
+    await expect(response.json()).resolves.toEqual({ error: mode === 'generate'
+      ? 'AI generation failed or could not parse response'
+      : 'AI parsing failed or could not parse response' })
+    expect(suggestCookingMethods).not.toHaveBeenCalled()
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+  })
+
+  it.each(['text', 'generate'])('identifies filtering by type rather than error name or message in %s mode', async mode => {
+    mocks.generateAIObject.mockRejectedValueOnce(Object.assign(new Error('content-filter private provider detail'), {
+      name: 'AIContentFilteredError',
+    }))
+    const response = await POST(jsonRequest({ [mode]: 'Synthetic bean soup' }))
+    expect(response.status).toBe(500)
+    expect(JSON.stringify(await response.json())).not.toContain('private provider detail')
+  })
+
+  it('preserves import concurrency-denial precedence without a second AI call', async () => {
+    mocks.generateAIObject.mockRejectedValueOnce(new AIAbuseControlError('concurrency', 90))
+    const response = await POST(jsonRequest({ text: parsedEvidence }))
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('90')
+    await expect(response.json()).resolves.toEqual({
+      error: 'AI request limit reached. Try again later.', code: 'ai-request-limited',
+    })
+    expect(suggestCookingMethods).not.toHaveBeenCalled()
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
   })
 
   it('returns the stable sanitized limiter response', async () => {

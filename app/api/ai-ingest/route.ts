@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuthToken } from '@/lib/firebaseAdmin'
 import { getComplementaryIngredients } from '@/lib/flavorPairings'
-import { generateAIObject } from '@/lib/ai'
+import { AIContentFilteredError, generateAIObject } from '@/lib/ai'
 import { ApiRequestError, readBoundedJson, safeErrorLogDetails } from '@/lib/apiRequest'
 import { safeFetchText } from '@/lib/safeFetch'
 import { z } from 'zod'
@@ -117,6 +117,9 @@ export async function POST(req: NextRequest) {
       } catch (err) {
         const limited = aiAbuseControlResponse(err)
         if (limited) return limited
+        if (err instanceof AIContentFilteredError) {
+          return NextResponse.json({ error: 'The AI provider blocked this recipe generation request. No recipe was generated.' }, { status: 422 })
+        }
         console.error('[ai-ingest] AI generation failed', {
           error: safeErrorLogDetails(err),
           ...requestMetadata,
@@ -206,6 +209,9 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       const limited = aiAbuseControlResponse(err)
       if (limited) return limited
+      if (err instanceof AIContentFilteredError) {
+        return NextResponse.json({ error: 'The AI provider blocked processing of this recipe. No recipe was imported.' }, { status: 422 })
+      }
       console.error('[ai-ingest] AI parsing failed', {
         error: safeErrorLogDetails(err),
         ...requestMetadata,

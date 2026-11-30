@@ -1627,18 +1627,46 @@ retained as historical data and are not modified or deleted by this app.
   `ai@6.0.260`, `generateText` parses object/array JSON and validates the schema
   before returning only when the normalized finish reason is `stop`. Other finish
   reasons can return a result whose `output` getter throws `NoOutputGeneratedError`.
-  Three November 29, 2026 Paste Text failures were verified at that getter, before
-  source grounding; their completion reasons and underlying cause remain unknown.
-  `lib/ai.ts` now emits best-effort `[ai-structured-output-failure]` diagnostics for
-  both generation and structured-output access, shared by object and array helpers.
+  The November 29, 2026 production diagnosis confirmed a `recipe-ingest` completion
+  with normalized `content-filter`, 1,420 input / 154 output tokens and 2,688 ms
+  elapsed against unchanged 5,000-token / 90-second limits. Usage was recorded,
+  then `result.output` threw; the route returned a generic HTTP 500 before grounding.
+  The precise provider filter trigger remains unknown; filtering behavior has not
+  been corrected, and the blocked ribs recipe remains unimported.
+
+  The shared object/array boundary now attempts usage accounting once, checks only
+  the normalized SDK finish reason, and throws the fixed-message
+  `AIContentFilteredError` for exactly `content-filter` before accessing output,
+  even if apparent structured output exists. Recipe import returns HTTP 422 with
+  `{error:"The AI provider blocked processing of this recipe. No recipe was imported."}`;
+  generation returns HTTP 422 with
+  `{error:"The AI provider blocked this recipe generation request. No recipe was generated."}`.
+  The existing Add Recipe error state displays this message; Bookmarklet Queue
+  rejects the non-success response before staging. Filtered output cannot reach
+  grounding, method suggestions, nutrition enrichment, persistence or publication.
+  Missing, unknown or inaccessible normalized reasons retain existing handling;
+  provider messages and raw fields never establish filtering.
+
+  `lib/ai.ts` emits best-effort `[ai-structured-output-failure]` diagnostics for
+  both generation and structured-output rejection/access, shared by object and array helpers.
   Events contain internal feature/configuration, allowlisted finish/error categories,
   available numeric usage, text length only, elapsed time, unchanged controlled
   limits, an opaque call ID and an optional hashed response ID. Missing/unrecognized
   metadata is explicit; raw content, provider messages/bodies, identity and arbitrary
   provider metadata are excluded. Existing usage logs remain once per returned
-  result. Original exceptions, sanitized API responses and all ingestion validation
-  remain unchanged. These diagnostics do not resolve the historical recipe failure
-  or justify changing the model, limits, retry policy, SDK or validation.
+  result, with intentional filtered rejection categorized as `content_filtered`.
+  Diagnostic sink failures cannot mask the typed rejection. All other original
+  exceptions and route responses remain unchanged. Authentication, abuse-control
+  precedence, quota accounting, `finally` lease release, schema validation, source
+  grounding, model/provider, limits and SDK retry settings are preserved. The
+  wrapper and recipe-ingestion route perform no automatic retry, fallback AI call
+  or raw response recovery for a filtered completion.
+
+  Non-ingestion consumers retain their existing generic error/fallback paths.
+  Separate follow-ups: mapping-reviewer orchestration still retries general
+  execution failures (including this new type), and grocery cleanup's SDK-name
+  classification sends the new type through its generic HTTP 503 path rather
+  than the SDK structured-output HTTP 502 path. Neither consumer is changed here.
 
 - **Cooking method fields are additive.** An explicit empty array and a missing
   field have distinct meanings. Shared recipes without methods are left unclassified
