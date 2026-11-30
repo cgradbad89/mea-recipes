@@ -8,7 +8,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/ai', () => ({ generateAIObject: vi.fn() }))
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(), generateAIObject: vi.fn(),
+}))
 
 import { createFakeMappingFirestore } from './helpers/fakeMappingFirestore'
 import { FIXTURE_RECIPE_ID } from './helpers/mappingPersistenceFixtures'

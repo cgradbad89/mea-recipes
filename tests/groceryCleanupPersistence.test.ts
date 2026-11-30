@@ -27,7 +27,8 @@ const api = vi.hoisted(() => ({
   generateAIObject: vi.fn(),
 }))
 vi.mock('@/lib/firebaseAdmin', () => ({ verifyAuthToken: api.verifyAuthToken }))
-vi.mock('@/lib/ai', () => ({
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(),
   generateAIArray: api.generateAIArray,
   generateAIObject: api.generateAIObject,
 }))
@@ -67,6 +68,7 @@ vi.mock('firebase/firestore', async importOriginal => {
 import { applyGroceryCleanup, GroceryCleanupApplyError, subscribeGroceryItems } from '@/lib/userdata'
 import { requestGroceryCleanup } from '@/lib/groceryCleanup'
 import { POST } from '@/app/api/grocery-cleanup/route'
+import { AIContentFilteredError } from '@/lib/ai'
 
 const projectID = 'demo-mea-grocery-cleanup'
 const apps: FirebaseApp[] = []
@@ -151,6 +153,34 @@ async function persisted() {
 }
 
 describe('safe grocery cleanup persistence', () => {
+  it('leaves emulator grocery documents byte-equivalent when a later batch is filtered', async () => {
+    await seed([...Array.from({ length: 201 }, (_, index) => item(`filtered-${index}`, { name: ` Fixture ${index} ` })),
+      item('checked-filter-control', { isChecked: true })])
+    const items = await capture()
+    const before = await persisted()
+    api.generateAIArray.mockResolvedValueOnce([{ ...normalize(items.filter(value => !value.isChecked), 'filtered-0'), originalIndex: 0 }])
+      .mockRejectedValueOnce(new AIContentFilteredError())
+    const planReady = vi.fn()
+    const pending = requestGroceryCleanup(items, async batch => {
+      const response = await POST(new NextRequest('http://localhost/api/grocery-cleanup', {
+        method: 'POST', headers: { Authorization: 'Bearer synthetic-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: batch }),
+      }))
+      const body = await response.json()
+      if (!response.ok) {
+        expect(response.status).toBe(422)
+        throw new Error(body.error)
+      }
+      return body
+    }).then(planReady)
+    await expect(pending).rejects.toThrow('The AI provider blocked this grocery cleanup request. Your grocery list was not changed.')
+    expect(planReady).not.toHaveBeenCalled()
+    expect(api.generateAIArray).toHaveBeenCalledTimes(2)
+    expect(sdk.transactionCalls).toBe(0)
+    expect(sdk.committedSizes).toEqual([])
+    expect(await persisted()).toEqual(before)
+  })
+
   it('cleans the reported 70-unchecked/33-checked fixture through the real client, route and persistence boundaries', async () => {
     const unchecked = [
       item('tomato-a', { name: 'Tomato', quantity: '1', unit: '', sourceRecipeIDs: ['recipe-a'] }),

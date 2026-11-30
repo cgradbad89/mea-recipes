@@ -298,6 +298,37 @@ afterEach(() => {
 })
 
 describe('AI grocery cleanup page workflow', () => {
+  it.each([0, 1])('shows the fixed filtering error for batch %s without a partial preview, mutation or completion timestamp', async filteredBatch => {
+    mocks.items = Array.from({ length: 250 }, (_, index) => item(index, index === 0
+      ? { name: 'Garlic', manualSection: 'Produce' } : {}))
+    mocks.items.push(item(999, { isChecked: true }))
+    const original = structuredClone(mocks.items)
+    localStorage.setItem(lastCleanedKey, '1720000000000')
+    if (filteredBatch) mocks.fetch.mockResolvedValueOnce(response([normalization()]))
+    mocks.fetch.mockResolvedValueOnce(response({ error: 'private provider output must not be displayed' }, 422))
+    render(<GroceryPage />)
+    await startCleanup()
+    expect((await screen.findByRole('alert')).textContent).toBe('The AI provider blocked this grocery cleanup request. Your grocery list was not changed.')
+    expect(mocks.fetch).toHaveBeenCalledTimes(filteredBatch + 1)
+    expect(mocks.items).toEqual(original)
+    expectNoChangesApplied()
+    expect(localStorage.getItem(lastCleanedKey)).toBe('1720000000000')
+    expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
+    expect(screen.queryByText(/private provider output/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'AI Clean Up List' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it.each(['not JSON: private provider body', JSON.stringify({ error: 'private provider output', changes: [normalization()] })])('ignores an untrusted 422 body: %s', async body => {
+    mocks.fetch.mockResolvedValueOnce(new Response(body, { status: 422 }))
+    render(<GroceryPage />)
+    await startCleanup()
+    expect((await screen.findByRole('alert')).textContent).toBe('The AI provider blocked this grocery cleanup request. Your grocery list was not changed.')
+    expect(screen.queryByText(/private provider/)).toBeNull()
+    expectNoChangesApplied()
+    expect(localStorage.getItem(lastCleanedKey)).toBeNull()
+    expect(mocks.fetch).toHaveBeenCalledOnce()
+  })
+
   it('reviews only the 70 unchecked items in a 103-item list and applies their captured identities after subscription reorder', async () => {
     const eligible = Array.from({ length: 70 }, (_, index) => item(index, index === 0
       ? { name: 'Garlic', manualSection: 'Produce' }

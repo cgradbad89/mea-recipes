@@ -8,12 +8,16 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/firebaseAdmin', () => ({ verifyAuthToken: mocks.verifyAuthToken }))
-vi.mock('@/lib/ai', () => ({
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(),
   generateAIArray: mocks.generateAIArray,
   generateAIObject: mocks.generateAIObject,
 }))
 
 import { POST } from '@/app/api/grocery-cleanup/route'
+import { AIContentFilteredError } from '@/lib/ai'
+import { AIAbuseControlError } from '@/lib/aiAbuseControl'
+import { NoObjectGeneratedError, NoOutputGeneratedError } from 'ai'
 import { GROCERY_CATEGORIES } from '@/lib/groceryCategories'
 import { requestGroceryCleanup } from '@/lib/groceryCleanup'
 import type { GroceryItem } from '@/lib/userdata'
@@ -35,6 +39,58 @@ describe('POST /api/grocery-cleanup', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('returns the fixed 422 error alone for filtered whole-list cleanup with one AI call', async () => {
+    mocks.generateAIArray.mockRejectedValueOnce(new AIContentFilteredError())
+    const response = await POST(request({ items: [{ name: 'Synthetic beans' }] }))
+    expect(response.status).toBe(422)
+    await expect(response.json()).resolves.toEqual({
+      error: 'The AI provider blocked this grocery cleanup request. Your grocery list was not changed.',
+    })
+    expect(mocks.generateAIArray).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ userId: 'user-123', maxRetries: 0 }))
+    expect(mocks.generateAIObject).not.toHaveBeenCalled()
+  })
+
+  it.each(['  2 cans synthetic beans  ', '  unusual synthetic grocery line  '])('keeps the original trimmed manual line %s when AI is filtered', async line => {
+    mocks.generateAIObject.mockRejectedValueOnce(new AIContentFilteredError())
+    const response = await POST(request({ mode: 'parse-line', line }))
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ quantity: '', unit: '', name: line.trim() })
+    expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+    expect(mocks.generateAIArray).not.toHaveBeenCalled()
+  })
+
+  it.each(['cleanup', 'parse-line'])('preserves quota-denial precedence for %s', async mode => {
+    const generate = mode === 'cleanup' ? mocks.generateAIArray : mocks.generateAIObject
+    generate.mockRejectedValueOnce(new AIAbuseControlError('concurrency', 45))
+    const response = await POST(request(mode === 'cleanup' ? { items: [{ name: 'beans' }] } : { mode, line: 'beans' }))
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('45')
+    await expect(response.json()).resolves.toEqual({ error: 'AI request limit reached. Try again later.', code: 'ai-request-limited' })
+    expect(generate).toHaveBeenCalledOnce()
+  })
+
+  it.each([new NoOutputGeneratedError(), new NoObjectGeneratedError({
+    text: 'private invalid output', response: { id: 'synthetic', timestamp: new Date(), modelId: 'synthetic' },
+    usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2,
+      inputTokenDetails: { noCacheTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      outputTokenDetails: { textTokens: 1, reasoningTokens: 0 } }, finishReason: 'stop',
+  })])('preserves HTTP 502 for SDK structured-output errors: %s', async error => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    mocks.generateAIArray.mockRejectedValueOnce(error)
+    const response = await POST(request({ items: [{ name: 'beans' }] }))
+    expect(response.status).toBe(502)
+    await expect(response.json()).resolves.toEqual({ error: 'Cleanup could not be completed safely. Please try again.' })
+    expect(mocks.generateAIArray).toHaveBeenCalledOnce()
+  })
+
+  it('does not classify a name/message lookalike as content filtering', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    mocks.generateAIArray.mockRejectedValueOnce(Object.assign(new Error('content-filter private provider details'), { name: 'AIContentFilteredError' }))
+    const response = await POST(request({ items: [{ name: 'beans' }] }))
+    expect(response.status).toBe(503)
+    await expect(response.json()).resolves.toEqual({ error: 'Cleanup is temporarily unavailable. Please try again later.' })
   })
 
   it('rejects direct oversized requests with actionable feedback before AI processing', async () => {

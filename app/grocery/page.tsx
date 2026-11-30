@@ -450,6 +450,7 @@ export default function GroceryPage() {
           throw new Error('Please sign in again to clean up your grocery list.')
         }
         if (res.status === 429) throw new Error('Cleanup has reached its usage limit. Please try again later.')
+        if (res.status === 422) throw new Error('The AI provider blocked this grocery cleanup request. Your grocery list was not changed.')
         let data: unknown
         try { data = await res.json() } catch {
           throw new Error('Cleanup could not be completed safely. Please try again.')

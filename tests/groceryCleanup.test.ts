@@ -127,6 +127,22 @@ const grocery = (index: number, overrides: Partial<GroceryItem> = {}): GroceryIt
 })
 
 describe('bounded grocery cleanup plans', () => {
+  it.each([0, 1])('discards the entire plan and stops subsequent batches when batch %s is filtered', async filteredBatch => {
+    const items = [grocery(999, { isChecked: true }), ...Array.from({ length: 250 }, (_, index) => grocery(index))]
+    const before = structuredClone(items)
+    const filtered = new Error('The AI provider blocked this grocery cleanup request. Your grocery list was not changed.')
+    const request = vi.fn(async () => {
+      if (request.mock.calls.length - 1 === filteredBatch) throw filtered
+      return [change(0, 'normalize', [], 'Ingredient0')]
+    })
+    const onPlan = vi.fn()
+    await expect(requestGroceryCleanup(items, request).then(onPlan)).rejects.toBe(filtered)
+    expect(request).toHaveBeenCalledTimes(filteredBatch + 1)
+    expect(request.mock.calls.every(call => (call as unknown as [unknown[]])[0].length === 100)).toBe(true)
+    expect(onPlan).not.toHaveBeenCalled()
+    expect(items).toEqual(before)
+  })
+
   it.each([0, 99, 100, 101, 150, 250])('processes %s unchecked items in bounded requests', async count => {
     const items = Array.from({ length: count }, (_, index) => grocery(index))
     const request = vi.fn(async () => [])

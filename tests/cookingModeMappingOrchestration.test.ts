@@ -1,12 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/ai', () => ({ generateAIObject: vi.fn() }))
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(), generateAIObject: vi.fn(),
+}))
 
 import { COOKING_MODE_MAPPING_REVIEWER_PROMPT_VERSION } from '@/lib/aiConfig'
 import { AIAbuseControlError } from '@/lib/aiAbuseControl'
+import { AIContentFilteredError } from '@/lib/ai'
 import {
   buildMappingReviewerPrompt,
   executeBlindMappingReviewers,
@@ -49,6 +52,7 @@ let recipeRevision = ''
 beforeEach(async () => {
   recipeRevision = await computeMappingRecipeRevision(source)
 })
+afterEach(() => vi.restoreAllMocks())
 
 function relationship(ingredientRowIndex: number, stepIndex: number): MappingReviewerRelationshipV1 {
   return { ingredientRowIndex, stepIndex }
@@ -265,6 +269,103 @@ describe('strict output parsing and hashing', () => {
 })
 
 describe('bounded reviewer retry and provenance', () => {
+  it.each(['A', 'B'] as const)('terminates filtered reviewer %s after one call with safe, empty NO_RESULT metadata', async reviewerSlot => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const error = new AIContentFilteredError()
+    const rawText = vi.fn(() => { throw new Error('private provider output') })
+    Object.defineProperty(error, 'text', { get: rawText })
+    const generate = vi.fn().mockRejectedValue(error)
+    const result = await executeMappingReviewer({ reviewerSlot, recipeId: source.recipeId, source,
+      userId: 'synthetic-user', generate: generate as never, now: deterministicNow, idFactory: deterministicIds })
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      feature: `cooking-mode-mapping-reviewer-${reviewerSlot.toLowerCase()}`,
+      userId: 'synthetic-user', maxRetries: 0,
+    }))
+    expect(result).toMatchObject({
+      reviewerSlot, parseStatus: 'NO_RESULT', acceptedRelationships: [], coverage: null,
+      normalizedOutputHash: null, attempt: 1, recipeRevision,
+      attempts: [{ reviewerSlot, attempt: 1, startedAt: deterministicNow(), completedAt: deterministicNow(),
+        parseStatus: 'NO_RESULT', outputHash: null, failure: 'AI_EXECUTION_FAILURE', diagnosticCode: 'CONTENT_FILTERED' }],
+    })
+    expect(result.attempts).toHaveLength(1)
+    expect(rawText).not.toHaveBeenCalled()
+    const serialized = JSON.stringify([result, info.mock.calls, warn.mock.calls])
+    expect(serialized).not.toContain('private provider output')
+    expect(serialized).not.toContain('synthetic-user')
+    expect(warn).toHaveBeenCalledExactlyOnceWith('[cooking-mapping-reviewer]', {
+      event: 'failed', reviewerSlot, attempt: 1, runId: `run-${reviewerSlot}-1`, code: 'CONTENT_FILTERED',
+    })
+  })
+
+  it.each(['coverage', 'revision', 'schema', 'parse', 'execution', 'timeout'])('retains earlier %s failure history but clears stale evidence and stops after filtering', async earlierFailure => {
+    const generate = vi.fn()
+    const previous = earlierFailure === 'coverage'
+      ? { ...response([relationship(1, 0)]), coverage: { ...coverage(), reviewedCellCount: 1 } }
+      : earlierFailure === 'revision'
+        ? { ...response([relationship(1, 0)]), recipeRevision: 'stale-revision' }
+        : earlierFailure === 'schema' ? { acceptedRelationships: [relationship(1, 0)] } : '{invalid synthetic json'
+    if (earlierFailure === 'execution' || earlierFailure === 'timeout') {
+      generate.mockRejectedValueOnce(Object.assign(new Error('synthetic execution failure'), {
+        name: earlierFailure === 'timeout' ? 'TimeoutError' : 'Error',
+      }))
+    } else generate.mockResolvedValueOnce(previous)
+    generate.mockRejectedValueOnce(new AIContentFilteredError()).mockResolvedValueOnce(response([relationship(2, 1)]))
+    const result = await executeMappingReviewer({ reviewerSlot: 'A', recipeId: source.recipeId, source,
+      maxAttempts: 3, generate: generate as never, now: deterministicNow, idFactory: deterministicIds })
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(result).toMatchObject({ parseStatus: 'NO_RESULT', attempt: 2, acceptedRelationships: [], coverage: null, normalizedOutputHash: null })
+    expect(result.attempts).toHaveLength(2)
+    expect(result.attempts[0].diagnosticCode).not.toBe('CONTENT_FILTERED')
+    expect(result.attempts[1]).toMatchObject({ diagnosticCode: 'CONTENT_FILTERED', failure: 'AI_EXECUTION_FAILURE', outputHash: null })
+    expect(result.attempts.map(value => value.attemptId)).toEqual(['attempt-A-1', 'attempt-A-2'])
+  })
+
+  it('keeps name/message lookalikes retry-eligible instead of treating them as typed filtering', async () => {
+    const generate = vi.fn().mockRejectedValueOnce(Object.assign(new Error('content-filter'), { name: 'AIContentFilteredError' }))
+      .mockResolvedValueOnce(response())
+    const result = await executeMappingReviewer({ reviewerSlot: 'A', recipeId: source.recipeId, source,
+      generate: generate as never, now: deterministicNow, idFactory: deterministicIds })
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(result.parseStatus).toBe('VALID')
+    expect(result.attempts[0].diagnosticCode).toBe('AI_EXECUTION_FAILURE')
+  })
+
+  it.each(['A', 'B'] as const)('lets the independent reviewer finish when %s is filtered, without partial consensus', async filteredSlot => {
+    let finish!: (value: MappingReviewerResponseV1) => void
+    const generate = vi.fn(request => request.feature.endsWith(filteredSlot.toLowerCase())
+      ? Promise.reject(new AIContentFilteredError())
+      : new Promise<MappingReviewerResponseV1>(resolve => { finish = resolve }))
+    const pending = generateMappingProposal({ recipeId: source.recipeId, source,
+      generate: generate as never, now: deterministicNow, idFactory: deterministicIds })
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2))
+    finish(response([relationship(1, 0)]))
+    const proposal = await pending
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(proposal.proposalId).toBe(await computeMappingProposalId({ recipeId: source.recipeId, recipeRevision }))
+    expect(proposal).toMatchObject({ approvalBlocked: true, reviewCompleteWithoutHuman: false, summary: { autoAcceptCount: 0 } })
+    expect(proposal.blockingReasons).toContain(`REVIEWER_${filteredSlot}_INCOMPLETE`)
+    const failed = filteredSlot === 'A' ? proposal.reviewerA : proposal.reviewerB
+    const valid = filteredSlot === 'A' ? proposal.reviewerB : proposal.reviewerA
+    expect(failed).toMatchObject({ parseStatus: 'NO_RESULT', attempts: [{ diagnosticCode: 'CONTENT_FILTERED' }] })
+    expect(valid.parseStatus).toBe('VALID')
+    const candidate = proposal.candidates[0]
+    expect((filteredSlot === 'A' ? candidate.reviewerA : candidate.reviewerB)?.vote).toBe('MISSING')
+    expect(candidate.routingDecision).toBe('REVIEW_REQUIRED')
+  })
+
+  it('blocks a both-filtered proposal with exactly one call per slot and no candidates', async () => {
+    const generate = vi.fn().mockRejectedValue(new AIContentFilteredError())
+    const proposal = await generateMappingProposal({ recipeId: source.recipeId, source,
+      generate: generate as never, now: deterministicNow, idFactory: deterministicIds })
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(generate.mock.calls.map(([request]) => request.feature).sort()).toEqual([
+      'cooking-mode-mapping-reviewer-a', 'cooking-mode-mapping-reviewer-b',
+    ])
+    expect(proposal).toMatchObject({ approvalBlocked: true, candidates: [], summary: { candidateCount: 0, autoAcceptCount: 0 } })
+    expect(proposal.blockingReasons).toEqual(['REVIEWER_A_INCOMPLETE', 'REVIEWER_B_INCOMPLETE'])
+  })
+
   it('uses the repository-wide bounded maximum of two attempts', () => {
     expect(MAPPING_REVIEWER_MAX_ATTEMPTS).toBe(2)
   })
@@ -503,7 +604,7 @@ describe('architecture boundaries', () => {
 
   it('reuses only the central AI helper and contains no direct provider execution', () => {
     const reviewer = fs.readFileSync(path.join(process.cwd(), 'lib/cookingModeMappingReviewer.ts'), 'utf8')
-    expect(reviewer).toContain("import { generateAIObject } from '@/lib/ai'")
+    expect(reviewer).toContain("import { AIContentFilteredError, generateAIObject } from '@/lib/ai'")
     expect(reviewer).not.toMatch(/from ['"]ai['"]|@ai-sdk\/openai|@ai-sdk\/anthropic|@google\/generative-ai|new OpenAI/)
   })
 

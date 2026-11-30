@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
-vi.mock('@/lib/ai', () => ({ generateAIObject: vi.fn() }))
+vi.mock('@/lib/ai', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/ai')>(), generateAIObject: vi.fn(),
+}))
 
 import { createFakeMappingFirestore } from './helpers/fakeMappingFirestore'
 import { COOKING_MODE_MAPPING_REVIEWER_PROMPT_VERSION } from '@/lib/aiConfig'
 import { AIAbuseControlError } from '@/lib/aiAbuseControl'
+import { AIContentFilteredError } from '@/lib/ai'
 import { COOKING_MAPPING_PARSER_VERSION } from '@/lib/cookingStepMapping'
 import { computeMappingProposalId, computeMappingRecipeRevision } from '@/lib/cookingModeMappingIdentity'
 import { getMappingProposal, listMappingCandidates } from '@/lib/cookingModeMappingProposalPersistence'
@@ -66,7 +69,7 @@ async function liveSource(content = CONTENT): Promise<MappingRevisionSource> {
   return { recipeId: RECIPE_ID, parserVersion: COOKING_MAPPING_PARSER_VERSION, ingredients, instructions }
 }
 
-let generate: ReturnType<typeof vi.fn>
+let generate: ReturnType<typeof vi.fn<(request: { feature: string; prompt: string }) => Promise<MappingReviewerResponseV1>>>
 
 beforeEach(() => {
   generate = vi.fn(async request => {
@@ -82,6 +85,42 @@ beforeEach(() => {
 })
 
 describe('generateAndPersistCookingModeMappingProposal', () => {
+  it.each(['A', 'B', 'both'])('persists the existing blocked contract for filtered %s without changing approved or promoted maps', async filteredSlot => {
+    const db = createFakeMappingFirestore()
+    const recipeRef = db.collection('recipes').doc(RECIPE_ID)
+    const protectedRefs = [recipeRef, recipeRef.collection('approvedMappings').doc('approved-existing'),
+      recipeRef.collection('cookingModeMappingPointer').doc('current')]
+    for (const ref of protectedRefs) await ref.set({ preserved: ref.path, cookingStepIngredientMap: { preserved: true } })
+    const before = await Promise.all(protectedRefs.map(async ref => (await ref.get()).data()))
+    const validGenerate = generate
+    generate = vi.fn(request => filteredSlot === 'both' || request.feature.endsWith(filteredSlot.toLowerCase())
+      ? Promise.reject(new AIContentFilteredError()) : validGenerate(request))
+    const input = { recipeId: RECIPE_ID, recipe: recipe(), db,
+      generate: generate as never, now: deterministicNow, idFactory: deterministicIds }
+    const result = await generateAndPersistCookingModeMappingProposal(input)
+    const revision = await computeMappingRecipeRevision(await liveSource())
+    expect(result).toMatchObject({ outcome: 'BLOCKED', approvalBlocked: true, recipeRevision: revision,
+      proposalId: await computeMappingProposalId({ recipeId: RECIPE_ID, recipeRevision: revision }), autoAcceptCount: 0 })
+    expect(generate).toHaveBeenCalledTimes(2)
+    const header = await getMappingProposal(RECIPE_ID, result.proposalId!, db)
+    expect(header).toMatchObject({ schemaVersion: 1, persistenceStatus: 'READY', approvalBlocked: true })
+    // The existing header stores readiness, not full reviewer-attempt histories.
+    expect(header).not.toHaveProperty('attempts')
+    const candidates = await listMappingCandidates(RECIPE_ID, result.proposalId!, db)
+    if (filteredSlot === 'both') expect(candidates).toEqual([])
+    else {
+      expect(candidates).toHaveLength(1)
+      expect(filteredSlot === 'A' ? candidates[0].reviewerA : candidates[0].reviewerB).toMatchObject({
+        vote: 'MISSING', parseStatus: 'NO_RESULT', normalizedOutputHash: null,
+      })
+      expect(candidates[0].routingDecision).toBe('REVIEW_REQUIRED')
+    }
+    const reused = await generateAndPersistCookingModeMappingProposal(input)
+    expect(reused).toMatchObject({ outcome: 'REUSED_EXISTING', proposalId: result.proposalId, approvalBlocked: true })
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(await Promise.all(protectedRefs.map(async ref => (await ref.get()).data()))).toEqual(before)
+  })
+
   it('generates and persists a fresh proposal for a new recipe', async () => {
     const db = createFakeMappingFirestore()
     const result = await generateAndPersistCookingModeMappingProposal({

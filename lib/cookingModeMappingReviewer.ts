@@ -1,7 +1,7 @@
 import 'server-only'
 
 import { z } from 'zod'
-import { generateAIObject } from '@/lib/ai'
+import { AIContentFilteredError, generateAIObject } from '@/lib/ai'
 import { isAIAbuseControlError } from '@/lib/aiAbuseControl'
 import {
   AI_MODEL,
@@ -239,6 +239,9 @@ function classifyExecutionFailure(error: unknown): {
   diagnosticCode: string
   rawText: string | null
 } {
+  if (error instanceof AIContentFilteredError) {
+    return { parseStatus: 'NO_RESULT', failure: 'AI_EXECUTION_FAILURE', diagnosticCode: 'CONTENT_FILTERED', rawText: null }
+  }
   const candidate = error as { name?: string; text?: unknown; message?: unknown }
   const timeout = candidate?.name === 'AbortError' || candidate?.name === 'TimeoutError' ||
     (typeof candidate?.message === 'string' && /timeout|timed out/i.test(candidate.message))
@@ -318,14 +321,20 @@ export async function executeMappingReviewer(
         attempt, runId, code: parsed.diagnosticCode })
     } catch (error) {
       if (isAIAbuseControlError(error)) throw error
+      const contentFiltered = error instanceof AIContentFilteredError
       const failure = classifyExecutionFailure(error)
       const completedAt = now()
       const outputHash = failure.rawText === null ? null : await sha256(failure.rawText)
       finalHash = outputHash
+      if (contentFiltered) {
+        finalRelationships = []
+        finalCoverage = null
+      }
       attempts.push({ reviewerSlot: input.reviewerSlot, runId, attemptId, attempt, startedAt, completedAt,
         parseStatus: failure.parseStatus, outputHash, failure: failure.failure, diagnosticCode: failure.diagnosticCode })
       console.warn('[cooking-mapping-reviewer]', { event: 'failed', reviewerSlot: input.reviewerSlot,
         attempt, runId, code: failure.diagnosticCode })
+      if (contentFiltered) break
     }
   }
 

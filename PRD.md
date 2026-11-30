@@ -81,7 +81,7 @@ wrapped in a per-route `layout.tsx`.
 | `/api/hub/summary` | GET | Firebase Bearer token (required) | Read-only Recipes hub summary for the verified caller's current Monday–Sunday week in `America/New_York`. Admin reads `users/{uid}/pantry/root/weekPlans/{monday}` and batches distinct recipe document reads. Includes cooked meals and unscheduled legacy entries; omits out-of-week or missing/untitled recipes with counts-only logging. All responses use `Cache-Control: no-store`; no CORS headers. Pure helpers shared with the UI preserve existing planner behavior. |
 | `/api/ai-ingest` | POST | Bearer token (required) | Parse a recipe from exactly one of URL/HTML/text, **or** generate a full recipe from a dish name (`generate` mode). HTML/browser-capture imports carry separate `sourceURL` attribution without re-fetching. Before script removal, one unambiguous Recipe JSON-LD entity supplies complete, ordered ingredient/method arrays that override AI output; image and complete publisher nutrition retain their existing precedence. Complete recipe-relevant model evidence is capped at 64,000 characters with explicit rejection, never prefix slicing. The route validates known fields, caps the raw JSON body at 2,000,000 bytes, applies per-mode text/metadata bounds, and returns sanitized failures. URL imports still use the shared SSRF-safe fetch boundary (public HTTP(S), per-hop DNS/IP validation, 3 redirects, 8s deadline, 2 MB fetched-content cap). Calls the centrally configured Vercel AI Gateway model only for recipe parsing. |
 | `/api/fetch-recipe` | GET | Bearer token (required) | Server-side fetch of a page's raw HTML + `<title>` (CORS workaround for URL import), restricted to authenticated users and the shared SSRF-safe public-URL boundary. |
-| `/api/grocery-cleanup` | POST | Bearer token (required) | AI dedup/normalize/categorize a grocery list, plus the existing manual-add `parse-line` fallback. The raw body is capped at 256 KB; each cleanup request has ≤100 bounded items and `parse-line` is ≤1,000 characters. The client reviews only unchecked items in sequential requests, then reconciles duplicates globally before preview/apply; oversized requests and unsafe responses receive actionable sanitized errors. |
+| `/api/grocery-cleanup` | POST | Bearer token (required) | AI dedup/normalize/categorize a grocery list, plus the existing manual-add `parse-line` fallback. The raw body is capped at 256 KB; each cleanup request has ≤100 bounded items and `parse-line` is ≤1,000 characters. The client reviews only unchecked items in sequential requests, then reconciles duplicates globally before preview/apply; oversized requests and unsafe responses receive actionable sanitized errors. Confirmed whole-list filtering returns a fixed HTTP 422 error; filtered manual parsing retains the original trimmed-line fallback. |
 | `/api/calendar/push` | POST | Bearer token (required) | **Google Calendar push executor (Batch 6).** Body carries a **client-obtained** Google OAuth access token (`calendar.events` scope), `weekID`, and explicit per-day `create`/`update`/`delete` operations. It is restricted to the user's **primary** calendar and one validated operation per in-week day (maximum seven), has no list/search capability, and never stores the token. New creates receive an opaque SHA-256 application ID derived server-side from verified uid + week + day; a 409 reconciles by PATCHing that exact ID. |
 | `/api/cooking-step-map` | POST | Bearer token (required) | Publish-time hybrid cooking-step mapping for exact final `{content}`. Auth and bounded parsing precede work; parsed source is capped at 64,000 content characters, 200 ingredients, 150 instructions, and 4,000 characters/line. Fully deterministic recipes make no AI call; eligible unresolved semantics make at most one centralized Gateway call. AI failure returns HTTP 200 with the valid deterministic map and sanitized status. |
 | `/api/new-recipe-suggestions` | POST | Bearer token (required) | AI suggests 6 new recipes from the validated `{topCuisines,topCategories,recentTitles}` taste profile. Raw JSON is capped at 256,000 bytes; each collection is capped at 500 strings and each string at 2,000 characters; internal failures are sanitized. |
@@ -708,7 +708,16 @@ retained as historical data and are not modified or deleted by this app.
     and writes. Zero eligible items makes no request and displays “No items need cleanup.”
     `requestGroceryCleanup` in `lib/groceryCleanup.ts` sends sequential `POST /api/grocery-cleanup`
     requests of at most 100 items, with no automatic AI retries or unrestricted second AI pass.
-    Every response must validate before any preview or mutation plan is returned. Omitted items
+    Every response must validate before any preview or mutation plan is returned. A confirmed
+    `AIContentFilteredError` in whole-list cleanup returns HTTP 422 with only
+    `{error:"The AI provider blocked this grocery cleanup request. Your grocery list was not changed."}`.
+    The existing grocery error display uses that fixed application message for HTTP 422, never
+    arbitrary response text. A failed first or later batch stops subsequent requests, discards
+    all earlier proposals, leaves groceries and the last-cleaned timestamp unchanged, and cannot
+    produce a partial preview or mutation plan. Manual `parse-line` filtering instead preserves
+    HTTP 200 with `{quantity:'',unit:'',name:trimmed}` from the user's original input, without
+    reading filtered output or calling AI again. Quota denial still takes precedence in both modes.
+    Omitted items
     mean keep; supported modification actions remain `merge` / `normalize` / `remove`.
     Batch-local indices map to the captured eligible snapshot; Firestore document IDs, never
     current display positions or stored legacy `id` values, identify mutations.
@@ -1464,8 +1473,17 @@ retained as historical data and are not modified or deleted by this app.
     `UNPARSEABLE`; timeout/unavailability is `MISSING`. Omission becomes `REJECT` only for a complete
     valid whole-grid result.
 
-    Each slot has at most two attempts for execution, timeout, schema, parse, or missing-coverage
-    failure. Every attempt has distinct run/attempt IDs, timing, parse status, output hash when
+    Each slot has at most two attempts for retry-eligible execution, timeout, schema, parse, or
+    missing-coverage failure. A confirmed `AIContentFilteredError` is terminal for that slot:
+    the existing attempt structure records `NO_RESULT`, failure `AI_EXECUTION_FAILURE`, bounded
+    diagnostic `CONTENT_FILTERED`, and a null output hash. Earlier failed-attempt relationships,
+    coverage and output hashes are cleared; attempt history is retained. The other already-started
+    blind reviewer finishes independently, with no substitution, extra reviewer or partial consensus.
+    Either incomplete reviewer remains approval-blocking. This changes neither failure enums nor
+    schema versions, revision-bound identity, persistence paths or approved/promoted maps.
+    Attempt histories remain in-memory execution results (`diagnosticCode: string | null`);
+    existing Firestore headers store proposal readiness and candidates store reviewer vote summaries,
+    not full attempt histories. Every attempt has distinct run/attempt IDs, timing, parse status, output hash when
     available, and a bounded diagnostic code. The central call disables hidden AI SDK retries so
     every model attempt has visible orchestration provenance, and the input is bounded to 200 ingredient
     rows, 150 steps, and 4,000 characters per line. A valid empty semantic result is not retried. Retry
@@ -1662,11 +1680,18 @@ retained as historical data and are not modified or deleted by this app.
   wrapper and recipe-ingestion route perform no automatic retry, fallback AI call
   or raw response recovery for a filtered completion.
 
-  Non-ingestion consumers retain their existing generic error/fallback paths.
-  Separate follow-ups: mapping-reviewer orchestration still retries general
-  execution failures (including this new type), and grocery cleanup's SDK-name
-  classification sends the new type through its generic HTTP 503 path rather
-  than the SDK structured-output HTTP 502 path. Neither consumer is changed here.
+  Mapping-reviewer filtering is now terminal per slot with `CONTENT_FILTERED` /
+  `NO_RESULT`; incomplete evidence still blocks approval and the other blind
+  reviewer finishes independently. Other execution/timeout/parse/schema failures
+  retain bounded retries, and reviewer SDK calls retain `maxRetries: 0`.
+  Whole-list grocery filtering now returns the fixed HTTP 422 error documented
+  in §5.10, displayed through the existing error state. A failed cleanup batch
+  discards the complete pending plan without grocery writes or completion marking;
+  manual `parse-line` retains its deterministic original-input fallback. Generic
+  provider outages remain HTTP 503 and malformed/unsafe cleanup remains HTTP 502.
+  Other consumers retain their existing handling. These are error-handling repairs,
+  not changes to provider filtering; its precise trigger remains unknown and the
+  ribs recipe remains unimported.
 
 - **Cooking method fields are additive.** An explicit empty array and a missing
   field have distinct meanings. Shared recipes without methods are left unclassified

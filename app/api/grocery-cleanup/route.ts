@@ -6,7 +6,7 @@ import {
   normalizePersistedGroceryCategory,
 } from '@/lib/groceryCategories'
 import { ALL_UNIT_WORDS, isKnownUnit } from '@/lib/ingredientParser'
-import { generateAIArray, generateAIObject } from '@/lib/ai'
+import { AIContentFilteredError, generateAIArray, generateAIObject } from '@/lib/ai'
 import { ApiRequestError, readBoundedJson, safeErrorLogDetails } from '@/lib/apiRequest'
 import {
   MAX_GROCERY_CLEANUP_ITEMS,
@@ -150,6 +150,9 @@ Rules:
     } catch (err) {
       const limited = aiAbuseControlResponse(err)
       if (limited) return limited
+      if (err instanceof AIContentFilteredError) {
+        return NextResponse.json({ error: 'The AI provider blocked this grocery cleanup request. Your grocery list was not changed.' }, { status: 422 })
+      }
       console.error('[grocery-cleanup] AI request failed', {
         error: safeErrorLogDetails(err),
         ...requestMetadata,
