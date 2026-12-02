@@ -849,7 +849,8 @@ retained as historical data and are not modified or deleted by this app.
     scores candidates by rank-weighted frequency, returning the top N not already present.
 13. **AI recommendations / suggestions** — `/api/recommendations` (3 buckets from cook counts +
     ratings), `/api/new-recipe-suggestions` (6 new recipes from taste profile),
-    `/api/plan-suggestions` (complete a week plan). All cached in `localStorage`
+    `/api/plan-suggestions` (complete a week plan; prompt-only ingredient reuse today — the
+    deterministic overlap engine in §5.27 is built but not yet wired in). All cached in `localStorage`
     (`mea-recommendations-cache`, `mea-new-suggestions-cache`) and triggered by an explicit
     button to avoid unnecessary API charges.
 14. **Week navigation memory** — Plan page remembers the last-viewed week in `sessionStorage`
@@ -1702,6 +1703,43 @@ retained as historical data and are not modified or deleted by this app.
     for tests/observability, reusing the existing `loadMappingReviewRecipe` join and the exact
     `MappingReviewQueueStatus` vocabulary the `/mapping-review` queue already renders — not a second
     lifecycle model.
+27. **Ingredient-aware recommendation scoring engine (Prompt 1 of 4, 2026-12-02)** —
+    `lib/recipeIngredientOverlap.ts` is a pure, synchronous, Firebase-free, AI-free engine that is
+    **not yet wired into** Discover or `/api/plan-suggestions` (production suggestions are unchanged).
+    **Approved architecture:** weekly plan + full available collection (effective content) →
+    deterministic ingredient extraction/matching → weighted candidate ranking → AI culinary
+    evaluation → explainable recommendations. Deterministic code owns factual ingredient matching;
+    AI owns culinary compatibility, variety and recommendation judgment.
+    `buildRecipeIngredientProfile({recipeId,title,content})` reads only `parseRecipeContent`'s
+    ingredient span and runs each line through `prepareGroceryItem({rejectContentArtifacts:true})`.
+    The prepared `normalizedName` is the identity, so the engine **depends on, and does not
+    duplicate or modify,** the existing grocery normalization and categorization. Excluded:
+    subheaders, URLs, empty lines and identities, instructions/description text, `low`-confidence
+    lines, and measurement-only lines such as `2 cups`. Identities are deduplicated per recipe,
+    first occurrence wins, and nothing is inferred from titles.
+    **Weights:**
+    - **0:** an exact normalized identity in the 10-item staple list (salt, kosher salt, sea salt,
+      black pepper, ground black pepper, olive oil, extra virgin olive oil, vegetable oil, canola
+      oil, water). Independent of Usually On Hand and the retired Staples category.
+    - **3:** Produce, Meat & Seafood, Dairy & Eggs, Bakery & Bread. A perishability proxy, not an
+      expiration date.
+    - **1:** everything else.
+
+    `rankRecipesByIngredientOverlap(planned, candidates)`:
+    - plan set = union of positive-weight planned identities (counted once)
+    - excludes planned IDs; for duplicate candidate IDs, the first occurrence wins
+    - `weightedOverlapScore = Σ candidate weights of unique shared identities`
+    - `weightedCoverage = score / Σ positive candidate weights`, or 0 when that sum is 0
+    - `sharedIngredientCount` = number of unique shared identities; staples never contribute
+    - zero-overlap candidates are retained, with no truncation
+    - order: score desc, coverage desc, count desc, `recipeId` ascending by code unit
+    - inputs are never mutated
+
+    **Overlap is not availability:** the engine does not compute remaining quantities, package
+    use, cost savings, pantry availability, expiration, nutrition or culinary fit. Matching is
+    exact-identity only: no fuzzy or substring matching, substitution or AI identity. Conservative
+    false negatives are preferred (see §6). Integration requirements for Prompts 2–4 are in
+    `docs/ingredient-aware-recommendations.md`.
 
 ---
 
@@ -1727,6 +1765,28 @@ retained as historical data and are not modified or deleted by this app.
   then `result.output` threw; the route returned a generic HTTP 500 before grounding.
   The precise provider filter trigger remains unknown; filtering behavior has not
   been corrected, and the blocked ribs recipe remains unimported.
+
+- **Ingredient-overlap matching inherits grocery-identity limitations (conservative false
+  negatives).** `lib/recipeIngredientOverlap.ts` (§5.27) reuses `normalizeNoun`/`categorizeIngredient`
+  unchanged, so:
+  - **Prep descriptors stay in identities**, and these pairs do not match:
+    - `garlic minced` vs `garlic`
+    - `chopped fresh basil` vs `fresh basil`
+    - `boneless skinless chicken thigh` vs `chicken thigh`
+    - `grated parmesan` vs `parmesan`
+    - `large egg` vs `egg`
+  - **Hyphens are preserved**, so `extra-virgin olive oil` is a weight-1 ingredient, not a staple.
+    The same applies to `freshly ground black pepper` and `salt and pepper to taste`.
+  - **Packaging text can enter an identity:** `1 (14 oz) can diced tomatoes` →
+    `14 oz can diced tomato`.
+  - **Category quirks carry into weights:** `garlic salt` → Produce (weight 3), and bare `oregano`
+    → Produce.
+  - **Content with zero, or two or more, top-level INGREDIENTS headings** yields an empty profile.
+
+  Do not "fix" these in the engine with fuzzy or substring logic. Any change belongs in the shared
+  grocery parser, with grocery regression review. Expanding the staple list needs approval.
+  Separately, Discover's current `handlePlanSuggest` sends shared `r.content`, not the personal
+  override. Prompt 2 must use `metas[id]?.overrides?.content || r.content`.
 
   The shared object/array boundary now attempts usage accounting once, checks only
   the normalized SDK finish reason, and throws the fixed-message
@@ -2711,6 +2771,10 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Manual grocery category assignment | Medium | Done | `GroceryItem.manualSection` + the exact current 11-value `MANUAL_CATEGORIES`; retired values normalize on read and never appear as picker choices. |
 | Saved/remembered grocery items | Medium | Done | `savedGroceryItems` ranks by `timesUsed` for fast re-entry |
 | FlavorGraph-informed generation | Medium | Done | `getComplementaryIngredients` seeds Discover + plan-suggestions prompts |
+| Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine, **not yet used in production**. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
+| Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Backlog | Score the full collection on effective content, send a bounded structured shortlist, anchor existing picks by recipe ID, cache key covers content, keep one AI call and the existing auth/validation/abuse controls. |
+| Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Backlog | Show verified shared-ingredient evidence for existing recipes and label new-recipe ingredients as hypothetical. Never claim availability, leftovers, savings or expiration. |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | Backlog | Independent validation of the integrated feature. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |
