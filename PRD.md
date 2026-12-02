@@ -63,7 +63,7 @@ wrapped in a per-route `layout.tsx`.
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions |
+| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
@@ -85,7 +85,7 @@ wrapped in a per-route `layout.tsx`.
 | `/api/calendar/push` | POST | Bearer token (required) | **Google Calendar push executor (Batch 6).** Body carries a **client-obtained** Google OAuth access token (`calendar.events` scope), `weekID`, and explicit per-day `create`/`update`/`delete` operations. It is restricted to the user's **primary** calendar and one validated operation per in-week day (maximum seven), has no list/search capability, and never stores the token. New creates receive an opaque SHA-256 application ID derived server-side from verified uid + week + day; a 409 reconciles by PATCHing that exact ID. |
 | `/api/cooking-step-map` | POST | Bearer token (required) | Publish-time hybrid cooking-step mapping for exact final `{content}`. Auth and bounded parsing precede work; parsed source is capped at 64,000 content characters, 200 ingredients, 150 instructions, and 4,000 characters/line. Fully deterministic recipes make no AI call; eligible unresolved semantics make at most one centralized Gateway call. AI failure returns HTTP 200 with the valid deterministic map and sanitized status. |
 | `/api/new-recipe-suggestions` | POST | Bearer token (required) | AI suggests 6 new recipes from the validated `{topCuisines,topCategories,recentTitles}` taste profile. Raw JSON is capped at 256,000 bytes; each collection is capped at 500 strings and each string at 2,000 characters; internal failures are sanitized. |
-| `/api/plan-suggestions` | POST | Bearer token (required) | FlavorGraph-informed AI suggestions for a week plan. Raw JSON is capped at 256 KB; request content is bounded to ≤21 planned recipes and ≤500 existing titles. |
+| `/api/plan-suggestions` | POST | Bearer token (required) | Schema v2 accepts structured ingredient evidence for up to 21 planned and 40 candidate recipes plus up to 500 catalog titles in 256,000 UTF-8 bytes. Returns up to three exact-ID picks and three new ideas using FlavorGraph and one centralized generation call when needed. |
 | `/api/recommendations` | POST | Bearer token (required) | AI 3-bucket recommendations from validated recipe, cook-count, rating, and favorite collections. Raw JSON is capped at 256,000 bytes; each collection/map is capped at 500 entries and client recipe text at 2,000 characters; scoring/bucket semantics are unchanged and internal failures are sanitized. |
 | `/api/recipe-assistant` | POST | Bearer token (required) | Conversational cooking assistant for a validated single-recipe context (substitutions, scaling, dietary swaps, technique). Stateless; conversation history is passed per request and capped at 40 messages, 8,000 characters/message, and 64,000 aggregate characters; recipe context is capped at 16,000 characters and raw JSON at 256,000 bytes. Calls the centrally configured Vercel AI Gateway model and returns sanitized failures. |
 | `/api/nutrition-lookup` | POST | Bearer token (required) | Shared nutrition engine (`lib/nutritionEngine.ts`). `{type:"recipe",recipeId}` computes a full `nutrition` object from the recipe's ingredients (parser → **canonical staples table (Batch 4)** → USDA with match validation → AI Gateway fallback); `{type:"food",name}` resolves a bounded food name via USDA/AI. Read-only. |
@@ -849,10 +849,10 @@ retained as historical data and are not modified or deleted by this app.
     scores candidates by rank-weighted frequency, returning the top N not already present.
 13. **AI recommendations / suggestions** — `/api/recommendations` (3 buckets from cook counts +
     ratings), `/api/new-recipe-suggestions` (6 new recipes from taste profile),
-    `/api/plan-suggestions` (complete a week plan; prompt-only ingredient reuse today — the
-    deterministic overlap engine in §5.27 is built but not yet wired in). All cached in `localStorage`
-    (`mea-recommendations-cache`, `mea-new-suggestions-cache`) and triggered by an explicit
-    button to avoid unnecessary API charges.
+    and `/api/plan-suggestions` (complete a week plan with ingredient-aware suggestions, §5.27).
+    The first two use `localStorage` (`mea-recommendations-cache`, `mea-new-suggestions-cache`).
+    Weekly plan suggestions use an in-memory context cache. All three run on explicit button
+    presses to control AI usage.
 14. **Week navigation memory** — Plan page remembers the last-viewed week in `sessionStorage`
     `mea_plan_last_week`. Valid calendar-date values are canonicalized locally to Monday and
     persisted; malformed/impossible dates are ignored. No historical Firestore document is
@@ -1704,8 +1704,8 @@ retained as historical data and are not modified or deleted by this app.
     `MappingReviewQueueStatus` vocabulary the `/mapping-review` queue already renders — not a second
     lifecycle model.
 27. **Ingredient-aware recommendation scoring engine (Prompt 1 of 4, 2026-12-02)** —
-    `lib/recipeIngredientOverlap.ts` is a pure, synchronous, Firebase-free, AI-free engine that is
-    **not yet wired into** Discover or `/api/plan-suggestions` (production suggestions are unchanged).
+    `lib/recipeIngredientOverlap.ts` is the pure, synchronous, Firebase-free, AI-free engine that
+    Discover uses to score weekly plan candidates in the browser.
     **Approved architecture:** weekly plan + full available collection (effective content) →
     deterministic ingredient extraction/matching → weighted candidate ranking → AI culinary
     evaluation → explainable recommendations. Deterministic code owns factual ingredient matching;
@@ -1738,8 +1738,33 @@ retained as historical data and are not modified or deleted by this app.
     **Overlap is not availability:** the engine does not compute remaining quantities, package
     use, cost savings, pantry availability, expiration, nutrition or culinary fit. Matching is
     exact-identity only: no fuzzy or substring matching, substitution or AI identity. Conservative
-    false negatives are preferred (see §6). Integration requirements for Prompts 2–4 are in
-    `docs/ingredient-aware-recommendations.md`.
+    false negatives are preferred (see §6).
+
+    **Recommendation integration (Prompt 2 of 4).** Discover memoizes profiles from the available
+    catalog and owner-scoped metadata. Personal content, title and cuisine use the existing truthy
+    fallback to the shared value. Category uses the nullish personal override before normalization
+    by recipe ID. In Existing and Both modes the entire collection is ranked before taking the
+    top 30 plus up to 10 additional variety choices. Each variety choice prioritizes newly
+    represented cuisines and categories, updated after each choice, with overlap rank breaking
+    ties. The selected candidates are emitted in overlap order, including eligible zero scores.
+    New mode sends planned evidence and the bounded title index. Existing mode with no eligible
+    candidates completes locally with an empty result.
+
+    The version 2 contract sends bounded normalized names, full counts and scores, and exact recipe
+    IDs. Browser-side UTF-8 sizing reduces optional evidence within 256,000 bytes. The authenticated
+    server treats evidence as untrusted data and makes one centralized generation call when ideas are
+    requested. The model weighs culinary fit and variety and uses FlavorGraph seeded by planned
+    ingredient names. The route checks candidate membership and deduplicates new titles against
+    submitted titles, the plan and candidates. Discover additionally checks all available shared
+    and effective titles and retains the full deterministic result for each selected exact ID.
+    The complete contract and Prompt 3 handoff are in `docs/ingredient-aware-recommendations.md`.
+
+    The in-memory key includes owner, week, mode, planned effective content and metadata, the
+    shortlist and its complete overlap evidence, the relevant title index, policy version and
+    centralized model/cache identity. A single selected-week subscription replaces the former
+    one-time load, and additions and removals change the context. The page scopes plan data by
+    owner/week and aborts or ignores retired suggestion attempts. Recipes and metadata must finish
+    loading successfully before the button can request suggestions.
 
 ---
 
@@ -1785,11 +1810,15 @@ retained as historical data and are not modified or deleted by this app.
 
   Do not "fix" these in the engine with fuzzy or substring logic. Any change belongs in the shared
   grocery parser, with grocery regression review. Expanding the staple list needs approval.
-  Separately, Discover's current `handlePlanSuggest` sends shared `r.content`, not the personal
-  override. Prompt 2 must use `metas[id]?.overrides?.content || r.content`.
 
-  The shared object/array boundary now attempts usage accounting once, checks only
-  the normalized SDK finish reason, and throws the fixed-message
+- **Plan suggestion duplicate checks use exact normalized titles.** Case, Unicode composition and
+  whitespace are normalized. Semantically similar dishes with different titles can still appear.
+  The browser checks the complete loaded catalog, including personal and shared titles, even
+  when the request sends a reduced title index. Older Discover tabs should refresh after a
+  request or response contract version change.
+
+- **Current structured AI output handling.** The shared object/array boundary attempts usage
+  accounting once, checks only the normalized SDK finish reason, and throws the fixed-message
   `AIContentFilteredError` for exactly `content-filter` before accessing output,
   even if apparent structured output exists. Recipe import returns HTTP 422 with
   `{error:"The AI provider blocked processing of this recipe. No recipe was imported."}`;
@@ -2771,8 +2800,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Manual grocery category assignment | Medium | Done | `GroceryItem.manualSection` + the exact current 11-value `MANUAL_CATEGORIES`; retired values normalize on read and never appear as picker choices. |
 | Saved/remembered grocery items | Medium | Done | `savedGroceryItems` ranks by `timesUsed` for fast re-entry |
 | FlavorGraph-informed generation | Medium | Done | `getComplementaryIngredients` seeds Discover + plan-suggestions prompts |
-| Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine, **not yet used in production**. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
-| Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Backlog | Score the full collection on effective content, send a bounded structured shortlist, anchor existing picks by recipe ID, cache key covers content, keep one AI call and the existing auth/validation/abuse controls. |
+| Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
+| Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Backlog | Show verified shared-ingredient evidence for existing recipes and label new-recipe ingredients as hypothetical. Never claim availability, leftovers, savings or expiration. |
 | Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | Backlog | Independent validation of the integrated feature. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |

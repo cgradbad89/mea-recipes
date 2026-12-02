@@ -6,8 +6,8 @@ perishables over pantry staples.
 
 | Prompt | Scope | Status |
 |---|---|---|
-| 1 | Deterministic ingredient matching and scoring engine | **Done (2026-12-02)** — not wired into production |
-| 2 | Recommendation pipeline and AI integration | Not started |
+| 1 | Deterministic ingredient matching and scoring engine | **Done (2026-12-02)** |
+| 2 | Recommendation pipeline and AI integration | **Done (2026-12-02)** |
 | 3 | Recommendation explanations and user experience | Not started |
 | 4 | Independent end-to-end validation | Not started |
 
@@ -39,12 +39,14 @@ explainable recommendations                          (Prompt 3)
 list the same normalized grocery identity, and how much weight that overlap carries). AI owns
 culinary compatibility, variety and recommendation judgment.
 
-**Current production pipeline (unchanged by Prompt 1).** `app/discover/page.tsx`
-`handlePlanSuggest` posts `{ mode, plannedRecipes[{title, category, cuisine, ingredients: r.content}],
-existingRecipeTitles: recipes.map(r => r.title) }`. The route truncates each planned recipe's content
-to ~400 characters, gives the AI at most 200 titles, adds FlavorGraph complementary ingredients, and
-asks the AI to reuse shared ingredients. It never computes actual overlap against the collection, and
-it maps AI-chosen titles back to recipes by case-insensitive title.
+**Before Prompt 2.** Discover sent shared recipe content for the plan and a title-only catalog.
+The route used roughly 400 characters of each planned recipe and the first 200 catalog titles
+in its prompt. It asked the model to infer reuse, then looked up the selected title by case.
+
+**Prompt 2 pipeline.** Discover resolves effective recipes, scores the full loaded catalog in
+the browser, and submits a bounded JSON shortlist with normalized ingredient evidence. The AI
+chooses from exact recipe IDs and proposes new dish ideas by mode. Discover uses the original
+full overlap results for existing selections. The existing cards and actions remain in place.
 
 ## 2. Ingredient extraction pipeline
 
@@ -221,76 +223,151 @@ More examples:
 7. Unparsed noun phrases (e.g. `salt and pepper to taste`) are kept verbatim as identities. They
    match only the identical phrase.
 
-## 9. Integration requirements for Prompt 2
+## 9. Prompt 2 implementation
 
-**Affected files (expected):**
-- `app/discover/page.tsx`
-- `app/api/plan-suggestions/route.ts`
-- `lib/planSuggestionsSchema.ts`
-- `lib/recipeIngredientOverlap.ts` (additive helpers only, e.g. shortlist and fingerprint)
-- `docs/architecture/ai-abuse-control.md` (bounds row)
-- `PRD.md`
-- tests: extend `tests/planSuggestionsCategories.test.ts` and `tests/aiAbuseCoverage.test.ts`
-  expectations as needed; add a plan-suggestions route test.
+### Browser scoring and shortlist
 
-1. **Effective content.** Use the established inline rule
-   `metas[r.id]?.overrides?.content || r.content`, the same rule as `lib/userdata.ts` (grocery rebuild),
-   `app/plan/page.tsx` and `app/recipes/[id]/page.tsx`. Use `metas[r.id]?.overrides?.title || r.title`
-   for display titles. Discover already holds `recipes` and `metas` from `useAppData()`
-   (`components/AppDataProvider.tsx`), so no new reads are needed. Do not add a new resolution
-   mechanism. **Current gap:** `handlePlanSuggest` sends shared `r.content`, ignoring personal
-   overrides. Prompt 2 should switch to effective content.
-2. **Evaluate the full collection before any AI shortlist.**
-   - Build profiles client-side (the module is browser-safe) for every recipe in `recipes` from
-     effective content, memoized on `recipes`/`metas`.
-   - Call `rankRecipesByIngredientOverlap(plannedProfiles, allProfiles)` over the **entire**
-     collection.
-   - Only then choose a bounded shortlist: the top-K by overlap plus a small number of lower-overlap
-     candidates for variety, using a deterministic selection rule.
-   - Do not truncate before ranking. Today's 200-title cut is arbitrary.
-3. **Bounded, structured evidence to the API.** Replace `existingRecipeTitles` and raw 400-char
-   content snippets with explicit schemas:
-   - `plannedRecipes[]`: id, title, category, cuisine, and positive-weight ingredient names
-   - `candidates[]`: `recipeId`, title, category, cuisine, shared ingredient names,
-     `additionalIngredientCount`, `weightedOverlapScore`, `weightedCoverage`
+- Discover uses `useAppData()` for shared recipes and owner-scoped metadata. The effective
+  values for content, title and cuisine use `metas[id]?.overrides?.field || recipe.field`.
+  Category uses `normalizeRecipeCategory(overrides?.category ?? recipe.category, recipe.id)`.
+  Profiles are memoized from the loaded recipes and metadata. A loading or failed catalog,
+  loading or failed metadata, or a planned ID absent from the catalog disables generation.
+- One subscription to the existing selected-week document replaces the one-time read and
+  observes additions and removals. The snapshot belongs to the authenticated user and
+  selected week. Profile building and ranking add zero Firestore queries.
+- In Existing or Both, the unchanged engine ranks every available recipe against the union
+  of positive-weight plan ingredients. Already-planned IDs are excluded. The first candidate
+  occurrence wins when an ID repeats, and zero-overlap candidates remain eligible.
+- Initial policy `ingredient-overlap-v1` selects the first 30 eligible ranked candidates and
+  up to 10 more. Each extra candidate gains one point for a known, unrepresented cuisine and
+  one for a canonical, unrepresented category. Compare cuisines by case and collapsed
+  whitespace. Blank, unknown, other, unspecified, n/a, none and null provide no new variety
+  credit in their respective fields. Recompute represented values after each choice. Ties and
+  any remaining slots follow the original deterministic rank. Emit at most 40 unique IDs in
+  that original rank order.
 
-   Every array and string must be Zod-bounded (e.g. ≤40 candidates, ≤20 names each, ≤200 chars
-   each) and stay under the existing 256 KB `readBoundedJson` cap.
-4. **Preserve `mode: 'existing' | 'new' | 'both'`.**
-   - `existing` requires candidates.
-   - `new` needs only planned ingredient evidence; send no candidates.
-   - `both` sends both.
-   - Keep the "MUST be an empty array" prompt rules and the server-side `wantExisting`/`wantNew`
-     gating.
-5. **Anchor existing suggestions by ID.**
-   - Change the `existing` output item to `{ recipeId, reason }`.
-   - Server-side, drop any `recipeId` that is not in the submitted candidate set or that is in the
-     planned set.
-   - Client-side, resolve with `recipes.find(r => r.id === recipeId)`, replacing the case-insensitive
-     title map.
-   - Keep the `.max(3)` output bounds.
-6. **Preserve the controls:**
-   - `verifyAuthToken`, then 401
-   - `readBoundedJson(req, 256_000)`
-   - Zod `safeParse`, then 400
-   - a single `generateAIObject({ feature: 'plan-suggestions', … })` (generation class in
-     `lib/aiAbuseControl.ts`)
-   - `aiAbuseControlResponse` 429 passthrough
-   - `safeErrorLogDetails` logging
+### Schema version 2
 
-   Update the bounds row in `docs/architecture/ai-abuse-control.md`.
-7. **Cache invalidation.**
-   - `planCacheKey` today keys on uid, week, mode, sorted planned IDs and `recipes.length`, so it
-     does **not** change when effective content or overrides change.
-   - Add a deterministic fingerprint of the planned and shortlisted profiles' identities (plus an
-     engine/policy version constant) to the key. Editing an override or shared content then
-     invalidates cached suggestions.
-8. **No additional AI calls.** Scoring is local and synchronous. Keep exactly one AI call per explicit
-   button press, with no per-candidate AI calls. FlavorGraph guidance may remain as prompt context.
-9. **Verified vs hypothetical evidence.**
-   - For `existing` suggestions, shared-ingredient evidence comes **only** from the deterministic
-     result, re-looked-up client-side by `recipeId`. Never trust ingredient claims in the AI's
-     `reason` text.
-   - For `new` suggestions, ingredients are AI-hypothetical and must be labeled as such (e.g.
-     "may use"), never presented as verified overlap.
-   - Neither kind may claim pantry availability, leftover quantities, cost savings or expiration.
+`POST /api/plan-suggestions` accepts `{schemaVersion: 2, mode, plannedRecipes, candidates,
+existingRecipeTitles}`. Both recipe evidence arrays carry `recipeId`, `title`, `cuisine`
+and a canonical `category` or `null`. The planned array also carries `ingredientNames`
+and `ingredientCount`. Candidates carry `sharedIngredientNames`, `sharedIngredientCount`,
+`additionalIngredientCount`, `weightedOverlapScore` and `weightedCoverage`.
+
+| Field | Maximum |
+|---|---:|
+| Serialized body | 256,000 UTF-8 bytes |
+| Planned recipes | 21, with a minimum of 1 |
+| Candidate recipes | 40 |
+| Recipe ID and title | 300 UTF-16 code units each, nonblank |
+| Cuisine | 100 UTF-16 code units |
+| Names per planned recipe / shared names per candidate | 40 / 20 |
+| Ingredient name | 200 UTF-16 code units, nonblank |
+| Catalog titles | 500 |
+| Meaningful ingredients per recipe | 1,000, including shared plus additional for candidates |
+| Weighted overlap score | 3,000 (maximum weight 3 per meaningful ingredient) |
+| Weighted coverage | 0–1 |
+| Existing picks / new ideas | 3 each |
+| Reason | 1,000 UTF-16 code units |
+
+Counts and scores are finite nonnegative integers. The route validates count/name consistency,
+unique IDs across the request, and basic score and coverage consistency. Sent names are exact
+normalized identities from positive-weight profile evidence. The client orders bounded name
+lists by weight descending and identity ascending. An overlong identity is omitted whole.
+If the serialized request is oversized, it halves the optional planned-name, shared-name and
+title caps in deterministic rounds, preserving IDs, counts and scores. If required data alone
+is oversized, Discover surfaces an actionable error and skips the call.
+
+The response body is `{existing: [{recipeId, reason}], new: [{title, cuisine, category, reason}]}`.
+Successful responses carry `X-Plan-Suggestions-Version: 2`, which Discover requires. An
+unsupported request version returns HTTP 400 with a refresh message. Older title-only requests
+and responses have no fallback implementation.
+
+| Mode | Candidates sent | Catalog title index | Result |
+|---|---|---|---|
+| Existing | Shortlist | Empty | Existing only. With zero eligible candidates, Discover shows the empty result locally and the API also short-circuits an empty request. |
+| New | Empty | Bounded | New ideas only. |
+| Both | Shortlist, possibly empty | Bounded | Both buckets; an empty shortlist still permits new ideas. |
+
+The title index contains up to 500 unique normalized shared and effective titles, ordered by
+normalized title. The server checks new titles against every title submitted in the index,
+plan and shortlist, and deduplicates new ideas within the response. Discover also checks new
+ideas against the complete locally available catalog, including both shared and effective
+titles outside the index, on every display including a cache hit. Matching uses NFC, case
+folding by JavaScript lowercase, and whitespace normalization. Exact normalized-title
+matching can miss semantically similar dishes. The index has no effect on deterministic rank.
+
+### AI selection and controls
+
+The authenticated route verifies the Firebase token before parsing, keeps the bounded JSON
+reader and Zod validation, and treats all browser-supplied evidence as untrusted. Recipe
+IDs neither authorize actions nor trigger server recipe reads. AI receives JSON data separate
+from the system instructions. FlavorGraph complements come from submitted planned ingredient
+names. The route sends structured ingredients and metadata without full recipe content,
+instructions, descriptions or source URLs. The model weighs culinary compatibility, reuse,
+coverage and variety and supplies short reasons. Existing picks must match exact sent IDs.
+The server filters unknown, already-planned and duplicate IDs in model order. New ideas
+must use the canonical category taxonomy. Prompt guidance prohibits invented factual
+overlap or claims about pantry availability, leftovers, cost or expiration.
+
+A valid request that needs suggestions invokes `generateAIObject` once with the
+`plan-suggestions` generation classification and the verified uid. The centrally configured
+model, per-user quota transaction, lease, bounded retry policy and sanitized failure contracts
+remain in place. Unauthorized, malformed, oversized, limit and provider failures retain the
+401, 400, 413, 429 and 500 behavior. The client scoring path spends no AI quota.
+
+### Cache and in-flight requests
+
+The in-memory `aiCacheKey` uses the existing provider/model/cache identity and canonical
+serialization of the owner, selected week, policy, exact mode and structured context, including
+full effective planned content and full local overlap results for shortlisted recipes. It
+covers metadata, shortlist order and membership, and the relevant title-index evidence.
+Changes hide retired results immediately. A successful Add to plan updates membership
+immediately, and the selected-week subscription supplies subsequent updates. The request
+has its own abort controller and current-context guard for token resolution, response, errors
+and cleanup. An old request cannot clear a newer request's spinner. Returning to an identical
+context can restore its in-memory cache without automatically running AI.
+
+## 10. Prompt 3 handoff
+
+In `app/discover/page.tsx`, the “Existing matches” grid maps
+`planSuggestions.existing: { recipe: Recipe; reason: string; overlap: RecipeIngredientOverlapResult }[]`.
+The existing `RecipeCard`, reason line and Add to plan button are the points to extend.
+
+- Read verified shared names from `overlap.sharedIngredients[].name`. Each item also carries
+  `identity`, grocery `category` and `weight`. Use `additionalIngredients[].name` for meaningful
+  ingredients whose identities are absent from the planned recipes. These are recipe-list
+  comparisons.
+- Use `sharedIngredientCount` and `additionalIngredients.length`; their sum is the meaningful
+  candidate ingredient count. `weightedOverlapScore` and `weightedCoverage` are available,
+  with coverage defined as the share of the candidate's total positive ingredient weight
+  found in the plan. Keep AI `reason` as a culinary explanation separate from these facts.
+- A positive additional count with zero shared ingredients represents a candidate with zero
+  overlap. If both arrays are empty, the candidate has no usable positive-weight profile.
+  Planned profile availability is available from `planCurrentRecipes[].profile.ingredients`.
+  An empty plan profile makes comparison evidence unavailable. Distinguish it from a recipe
+  that has usable ingredients but no overlap. Treat ordinary zero-overlap picks as possible
+  variety choices.
+- In the “New ideas” branch, `planSuggestions.new` has `title`, `cuisine`, `category` and
+  `reason`. Its ingredients are hypothetical, including those in the separately generated
+  draft. Label them accordingly. Keep the generate, review, queue and save paths and avoid
+  inferring stock, quantity, savings or expiration.
+
+Prompt 3 owns evidence presentation and copy. Prompt 4 owns independent end-to-end validation.
+
+## 11. Prompt 2 verification
+
+The Prompt 1 commit was verified in local `main` and tracked `origin/main`. The fresh Node
+24.19.0 baseline contains 2,116 tests. The first full run with loopback access reproduced the
+pre-existing Add Recipe navigation timing failure and encountered seven grocery cleanup emulator
+failures. A repeat on the unchanged commit with one Vitest worker passed 2,115 tests with one
+skip. Prompt 2 adds 65 tests without removing any. The post-build full run passed 2,180 with
+one skip (2,181 total) using `VITEST_MAX_WORKERS=1 npm test`, the same worker configuration
+as the passing baseline. Focused regressions passed 295 tests across 15 files. Typecheck,
+lint and the production build passed. Lint reported six existing warnings.
+
+Synthetic tests exercise a high-ranking candidate at catalog index 231 (zero-based), personal
+plan and candidate ingredient overrides, shared and effective titles outside a 500-item
+index, and late responses across user, week and mode changes. Route tests mock AI and verify
+the call count, API bounds and quota handling. Production AI quality, live Firestore sync and
+performance at a production catalog size were outside automated verification.

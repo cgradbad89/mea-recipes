@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { PlanSuggestionsRequest, PlanSuggestionsResponse } from '@/lib/planSuggestionsSchema'
+import type { RecipeMeta } from '@/lib/userdata'
 
 const mocks = vi.hoisted(() => ({
   createRecipe: vi.fn(),
@@ -13,22 +16,32 @@ const mocks = vi.hoisted(() => ({
   refetchRecipes: vi.fn(),
   refetchCookingHistory: vi.fn(),
   addToQueue: vi.fn(),
-  getWeekPlan: vi.fn(),
+  subscribeWeekPlan: vi.fn(),
+  addRecipeToWeekPlan: vi.fn(),
+  authLoading: false,
+  recipesLoading: false,
+  metasLoading: false,
+  recipesError: null as string | null,
+  metasError: null as string | null,
   recipes: [] as unknown[],
-  metas: {},
+  metas: {} as Record<string, RecipeMeta>,
   favorites: new Set<string>(),
   cookingHistory: [] as unknown[],
   user: { uid: 'user-1', getIdToken: vi.fn() },
 }))
 
 vi.mock('@/lib/AuthContext', () => ({
-  useAuth: () => ({ user: mocks.user }),
+  useAuth: () => ({ user: mocks.user, loading: mocks.authLoading }),
 }))
 
 vi.mock('@/components/AppDataProvider', () => ({
   useAppData: () => ({
     recipes: mocks.recipes,
+    recipesLoading: mocks.recipesLoading,
+    recipesError: mocks.recipesError,
     metas: mocks.metas,
+    metasLoading: mocks.metasLoading,
+    metasError: mocks.metasError,
     favorites: mocks.favorites,
     cookingHistory: mocks.cookingHistory,
     refetchRecipes: mocks.refetchRecipes,
@@ -53,60 +66,73 @@ vi.mock('@/lib/queue', () => ({
 
 vi.mock('@/lib/userdata', () => ({
   weekIDFromDate: (date: Date) => date.toISOString().slice(0, 10),
-  getWeekPlan: mocks.getWeekPlan,
-  addRecipeToWeekPlan: vi.fn(),
+  subscribeWeekPlan: mocks.subscribeWeekPlan,
+  addRecipeToWeekPlan: mocks.addRecipeToWeekPlan,
   resolveRecipeRole: () => 'main',
   plannedRecipeIDList: (ids: string[] | undefined) => ids ?? [],
 }))
 
-vi.mock('@/components/RecipeCard', () => ({ default: () => null }))
+vi.mock('@/components/RecipeCard', () => ({
+  default: ({ recipe }: { recipe: { id: string; title: string } }) => <a href={`/recipes/${recipe.id}`}>{recipe.title}</a>,
+}))
 vi.mock('@/components/RecipeImage', () => ({ default: () => null }))
 
 import DiscoverPage from '@/app/discover/page'
 
+beforeEach(() => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+    clear: () => values.clear(),
+  })
+  mocks.createRecipe.mockReset().mockRejectedValue(new Error(
+    'A recipe with this title already exists. Change the title, or open the existing recipe to edit it intentionally.',
+  ))
+  mocks.prepareCookingStepIngredientMap.mockReset().mockResolvedValue({
+    schemaVersion: 1,
+    parserVersion: 'recipe-content-v1',
+    engineVersion: 'deterministic-v5',
+    sourceHash: 'a'.repeat(64),
+    steps: [],
+  })
+  mocks.computeAndStoreNutrition.mockReset()
+  mocks.triggerCookingModeMappingGeneration.mockReset()
+  mocks.invalidateRecipeCache.mockReset()
+  mocks.getIdToken.mockReset().mockResolvedValue('token')
+  mocks.user.getIdToken = mocks.getIdToken
+  mocks.refetchRecipes.mockReset()
+  mocks.refetchCookingHistory.mockReset()
+  mocks.addToQueue.mockReset().mockResolvedValue('synthetic-queue')
+  mocks.subscribeWeekPlan.mockReset().mockImplementation((_uid, _week, onData) => {
+    onData(null)
+    return vi.fn()
+  })
+  mocks.addRecipeToWeekPlan.mockReset().mockResolvedValue(undefined)
+  mocks.user.uid = 'user-1'
+  mocks.authLoading = false
+  mocks.recipesLoading = false
+  mocks.metasLoading = false
+  mocks.recipesError = null
+  mocks.metasError = null
+  mocks.recipes = []
+  mocks.metas = {}
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    title: 'Existing Title',
+    cuisine: 'Italian',
+    category: 'Pasta, Noodles & Rice',
+    ingredients: ['1 cup pasta'],
+    instructions: ['Cook the pasta.'],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
 describe('Discover recipe title collision', () => {
-  beforeEach(() => {
-    const values = new Map<string, string>()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => values.set(key, value),
-      removeItem: (key: string) => values.delete(key),
-      clear: () => values.clear(),
-    })
-    mocks.createRecipe.mockReset().mockRejectedValue(new Error(
-      'A recipe with this title already exists. Change the title, or open the existing recipe to edit it intentionally.',
-    ))
-    mocks.prepareCookingStepIngredientMap.mockReset().mockResolvedValue({
-      schemaVersion: 1,
-      parserVersion: 'recipe-content-v1',
-      engineVersion: 'deterministic-v5',
-      sourceHash: 'a'.repeat(64),
-      steps: [],
-    })
-    mocks.computeAndStoreNutrition.mockReset()
-    mocks.triggerCookingModeMappingGeneration.mockReset()
-    mocks.invalidateRecipeCache.mockReset()
-    mocks.getIdToken.mockReset().mockResolvedValue('token')
-    mocks.user.getIdToken = mocks.getIdToken
-    mocks.refetchRecipes.mockReset()
-    mocks.refetchCookingHistory.mockReset()
-    mocks.addToQueue.mockReset().mockResolvedValue('synthetic-queue')
-    mocks.getWeekPlan.mockReset().mockResolvedValue(null)
-    mocks.recipes = []
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      title: 'Existing Title',
-      cuisine: 'Italian',
-      category: 'Pasta, Noodles & Rice',
-      ingredients: ['1 cup pasta'],
-      instructions: ['Cook the pasta.'],
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
-  })
-
-  afterEach(() => {
-    cleanup()
-    vi.unstubAllGlobals()
-  })
-
   it('preserves the generated draft, shows the conflict, and never enriches the existing recipe', async () => {
     render(<DiscoverPage />)
     fireEvent.change(screen.getByPlaceholderText(/classic vegetable stir fry/i), {
@@ -166,10 +192,10 @@ describe('Discover recipe title collision', () => {
 
   it('reviews and saves an explicit empty set for a generated plan suggestion', async () => {
     mocks.recipes = [{ id: 'planned', title: 'Planned dish', content: 'Cook it.', category: 'Sides', cuisine: 'American' }]
-    mocks.getWeekPlan.mockResolvedValue({ plannedRecipeIDs: ['planned'] })
+    usePlan(['planned'])
     mocks.createRecipe.mockResolvedValueOnce('synthetic-plan-dish')
     mocks.refetchRecipes.mockResolvedValueOnce(undefined)
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ existing: [], new: [
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [
       { title: 'Air Fryer Side', category: 'Sides', cuisine: 'American', reason: 'Complements the planned dish' },
     ] })).mockResolvedValueOnce(Response.json({
       title: 'Air Fryer Side', category: 'Sides', cuisine: 'American', ingredients: ['1 potato'],
@@ -184,5 +210,335 @@ describe('Discover recipe title collision', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save to my recipes' }))
     await waitFor(() => expect(mocks.createRecipe.mock.calls[0][0].cookingMethods).toEqual([]))
     expect(mocks.refetchRecipes).toHaveBeenCalledOnce()
+  })
+})
+
+function recipe(id: string, title: string, ingredient = '1 lime') {
+  return {
+    id, title, category: 'Sides', cuisine: 'Mexican',
+    content: `PRIVATE DESCRIPTION\nINGREDIENTS\n${ingredient}\n\nINSTRUCTIONS\nPRIVATE METHOD\n\nhttps://example.com/private-source`,
+    sourceURL: 'https://example.com/private-source',
+  }
+}
+
+function planResponse(data: PlanSuggestionsResponse) {
+  return Response.json(data, { headers: { 'X-Plan-Suggestions-Version': '2' } })
+}
+
+function usePlan(ids: string[]) {
+  let publish: (ids: string[]) => void
+  mocks.subscribeWeekPlan.mockImplementation((_uid, _week, onData) => {
+    publish = next => onData({ plannedRecipeIDs: next })
+    publish(ids)
+    return vi.fn()
+  })
+  return (next: string[]) => publish(next)
+}
+
+function planRequest(call = 0): PlanSuggestionsRequest {
+  const [path, init] = vi.mocked(fetch).mock.calls.filter(args => args[0] === '/api/plan-suggestions')[call]
+  expect(path).toBe('/api/plan-suggestions')
+  return JSON.parse(String(init?.body))
+}
+
+function suggestButton() {
+  return screen.getByRole<HTMLButtonElement>('button', { name: 'Suggest recipes' })
+}
+
+async function suggest() {
+  await waitFor(() => expect(suggestButton().disabled).toBe(false))
+  fireEvent.click(suggestButton())
+}
+
+function deferredResponse() {
+  let resolve!: (response: Response) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<Response>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+const pick = (recipeId: string, reason = 'A bright side') => ({ recipeId, reason })
+const newIdea = (title: string) => ({ title, category: 'Sides' as const, cuisine: 'Greek', reason: 'Adds variety.' })
+
+describe('Discover weekly plan suggestions', () => {
+  beforeEach(() => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish')]
+    usePlan(['planned'])
+    vi.mocked(fetch).mockResolvedValue(planResponse({ existing: [], new: [] }))
+  })
+
+  it('sends real evidence from both personal content overrides and excludes instructions, descriptions and URLs', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 cup rice'),
+      recipe('shared-match', 'Rice Match', '1 cup rice'), recipe('personal-match', 'Personal Match', '1 cup beans')]
+    mocks.metas = {
+      planned: { overrides: { content: recipe('p', 'p', '1 lime').content } },
+      'personal-match': { overrides: { content: recipe('c', 'c', '1 lime').content } },
+    }
+    render(<DiscoverPage />)
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const payload = planRequest()
+    expect(payload.plannedRecipes[0]).toMatchObject({ ingredientNames: ['lime'], ingredientCount: 1 })
+    expect(payload.candidates.map(({ recipeId, weightedOverlapScore }) => [recipeId, weightedOverlapScore]))
+      .toEqual([['personal-match', 3], ['shared-match', 0]])
+    expect(payload.candidates[0].sharedIngredientNames).toEqual(['lime'])
+    expect(JSON.stringify(payload)).not.toMatch(/PRIVATE|example\.com/)
+  })
+
+  it('includes the top match past the old 200-title cutoff in the browser payload', async () => {
+    mocks.recipes = [recipe('planned', 'Planned'),
+      ...Array.from({ length: 230 }, (_, i) => recipe(`ordinary-${i}`, `Dish ${i}`, '1 cup rice')),
+      recipe('late-high-overlap', 'Late Lime') ]
+    render(<DiscoverPage />)
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(planRequest().candidates).toHaveLength(40)
+    expect(planRequest().candidates[0]).toMatchObject({ recipeId: 'late-high-overlap', weightedOverlapScore: 3 })
+  })
+
+  it('prefers positive higher-weight names and omits an overlong identity whole', async () => {
+    const low = Array.from({ length: 42 }, (_, i) => `1 tsp spice ${String.fromCharCode(97 + Math.floor(i / 26), 97 + (i % 26))}`)
+    const ingredients = [...low, '1 lime', '1 tsp olive oil', `1 ${'overlong'.repeat(30)}`].join('\n')
+    mocks.recipes = [recipe('planned', 'Planned Dish', ingredients), recipe('candidate', 'Candidate Dish', ingredients)]
+    render(<DiscoverPage />)
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const data = planRequest()
+    expect(data.plannedRecipes[0].ingredientCount).toBeGreaterThan(40)
+    expect(data.plannedRecipes[0].ingredientNames).toHaveLength(40)
+    expect(data.plannedRecipes[0].ingredientNames[0]).toBe('lime')
+    expect(data.candidates[0].sharedIngredientNames).toHaveLength(20)
+    expect(data.candidates[0].sharedIngredientNames[0]).toBe('lime')
+    expect(JSON.stringify(data)).not.toMatch(/overlong|olive oil/)
+  })
+
+  it('resolves exact IDs when titles coincide and keeps the existing Add to Week write', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('a', 'Same Dish'), recipe('b', 'Same Dish')]
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('b')], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    const card = await screen.findByRole('link', { name: 'Same Dish' })
+    expect(card.getAttribute('href')).toBe('/recipes/b')
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
+    await waitFor(() => expect(mocks.addRecipeToWeekPlan).toHaveBeenCalledWith('user-1', expect.any(String), 'b', 'main'))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Same Dish' })).toBeNull())
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(planRequest(1).plannedRecipes.map(item => item.recipeId)).toContain('b')
+    expect(planRequest(1).candidates.map(item => item.recipeId)).not.toContain('b')
+    expect(mocks.refetchCookingHistory).toHaveBeenCalledOnce()
+  })
+
+  it('invalidates cached results for effective metadata edits without automatically asking AI', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    mocks.metas = {
+      planned: { overrides: { title: 'Personal Plan', cuisine: 'Greek', category: 'Pasta Noodles & Rice' } },
+      candidate: { overrides: { title: 'Personal Candidate', cuisine: 'Thai', category: 'Seafood' } },
+    }
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(planRequest(1).plannedRecipes[0]).toMatchObject({ title: 'Personal Plan', cuisine: 'Greek', category: 'Pasta, Noodles & Rice' })
+    expect(planRequest(1).candidates[0]).toMatchObject({ title: 'Personal Candidate', cuisine: 'Thai', category: 'Seafood' })
+  })
+
+  it('invalidates same-size catalog edits to planned ingredients and candidate additional identities', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish', '1 lime\n1 cup rice')]
+    vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: [pick('candidate')], new: [] }))
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish', '1 lime\n1 cup beans')]
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    expect(planRequest(1)).toEqual(planRequest(0)) // Additional identities are retained only in browser evidence.
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 cup beans'), mocks.recipes[1]]
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(planRequest(2).candidates[0].sharedIngredientNames).toEqual(['bean'])
+  })
+
+  it('reacts to live removals and keeps recommendation calls button-triggered', async () => {
+    const publish = usePlan(['planned', 'candidate'])
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('New side')] }))
+    render(<DiscoverPage />)
+    await suggest()
+    await screen.findByText('New side')
+    act(() => publish(['planned']))
+    expect(screen.queryByText('New side')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(planRequest(1).candidates.map(item => item.recipeId)).toEqual(['candidate'])
+  })
+
+  it('isolates week data and ignores late success and cleanup from the previous week', async () => {
+    const callbacks: Array<(value: unknown) => void> = []
+    mocks.subscribeWeekPlan.mockImplementation((_uid, _week, onData) => {
+      callbacks.push(onData)
+      return vi.fn()
+    })
+    const old = deferredResponse()
+    const next = deferredResponse()
+    vi.mocked(fetch).mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    render(<DiscoverPage />)
+    act(() => callbacks[0]({ plannedRecipeIDs: ['planned'] }))
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const week = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Week for plan suggestions' })
+    fireEvent.change(week, { target: { value: week.options[1].value } })
+    expect(suggestButton().disabled).toBe(true)
+    expect(screen.queryByText('Planned Dish', { exact: true })).toBeNull()
+    act(() => callbacks[0]({ plannedRecipeIDs: ['planned'] }))
+    expect(suggestButton().disabled).toBe(true)
+    act(() => callbacks[1]({ plannedRecipeIDs: ['candidate'] }))
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await act(async () => old.resolve(planResponse({ existing: [], new: [newIdea('Old week')] })))
+    expect(screen.queryByText('Old week')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Suggesting...' })).toBeTruthy()
+    expect(planRequest(1).plannedRecipes[0].recipeId).toBe('candidate')
+    await act(async () => next.resolve(planResponse({ existing: [], new: [newIdea('New week')] })))
+    expect(await screen.findByText('New week')).toBeTruthy()
+  })
+
+  it('isolates mode, restores its cache and ignores stale errors', async () => {
+    const old = deferredResponse()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('New mode idea')] }))
+    render(<DiscoverPage />)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    await suggest()
+    expect(await screen.findByText('New mode idea')).toBeTruthy()
+    expect(planRequest(2)).toMatchObject({ mode: 'new', candidates: [] })
+    await act(async () => old.reject(new Error('Stale provider failure')))
+    expect(screen.queryByText('Stale provider failure')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    expect(await screen.findByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('retires an in-flight token request when effective recipe content changes', async () => {
+    let resumeToken!: (token: string) => void
+    mocks.getIdToken.mockReturnValueOnce(new Promise<string>(resolve => { resumeToken = resolve }))
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    expect(mocks.getIdToken).toHaveBeenCalledOnce()
+    mocks.metas = { planned: { overrides: { content: recipe('p', 'p', '1 cup beans').content } } }
+    rerender(<DiscoverPage />)
+    expect(suggestButton().disabled).toBe(false)
+    await act(async () => resumeToken('retired-token'))
+    expect(fetch).not.toHaveBeenCalled()
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(planRequest().plannedRecipes[0].ingredientNames).toEqual(['bean'])
+  })
+
+  it('hides the previous user’s cached result and discards their pending response', async () => {
+    const old = deferredResponse()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('First account cached')] }))
+      .mockReturnValueOnce(old.promise)
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    await screen.findByText('First account cached')
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    mocks.user = { ...mocks.user, uid: 'user-2' }
+    rerender(<DiscoverPage />)
+    expect(screen.queryByText('First account cached')).toBeNull()
+    await act(async () => old.resolve(planResponse({ existing: [], new: [newIdea('First account late')] })))
+    expect(screen.queryByText('First account late')).toBeNull()
+    expect(mocks.subscribeWeekPlan).toHaveBeenLastCalledWith('user-2', expect.any(String), expect.any(Function), expect.any(Function))
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks requests while catalog or metadata is unavailable and for incomplete planned IDs', () => {
+    mocks.metasLoading = true
+    const { rerender } = render(<DiscoverPage />)
+    expect(suggestButton().disabled).toBe(true)
+    mocks.metasLoading = false
+    mocks.recipesError = 'PRIVATE catalog error'
+    rerender(<DiscoverPage />)
+    expect(screen.getByText(/could not load your recipe collection/i)).toBeTruthy()
+    expect(screen.queryByText('PRIVATE catalog error')).toBeNull()
+    mocks.recipesError = null
+    mocks.recipes = [recipe('candidate', 'Candidate Dish')]
+    rerender(<DiscoverPage />)
+    expect(screen.getByText(/a planned recipe is missing/i)).toBeTruthy()
+    expect(suggestButton().disabled).toBe(true)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('checks shared and effective titles outside the 500-title index, including for a cached response', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'),
+      ...Array.from({ length: 510 }, (_, i) => recipe(`catalog-${i}`, `A catalog title ${i}`)),
+      recipe('archived', 'ZZ Shared Dish')]
+    mocks.metas = { archived: { overrides: { title: 'ZZ Effective Dish' } } }
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [
+      newIdea('ZZ SHARED dish'), newIdea('zz   Effective Dish'), newIdea('ZZ initially visible idea'),
+    ] }))
+    const { rerender } = render(<DiscoverPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    await suggest()
+    expect(await screen.findByText('ZZ initially visible idea')).toBeTruthy()
+    expect(planRequest().existingRecipeTitles).toHaveLength(500)
+    expect(planRequest().existingRecipeTitles).not.toContain('ZZ Shared Dish')
+    expect(planRequest().existingRecipeTitles).not.toContain('ZZ Effective Dish')
+    expect(screen.queryByText('ZZ SHARED dish')).toBeNull()
+    expect(screen.queryByText('zz Effective Dish')).toBeNull()
+    mocks.recipes = [...mocks.recipes, recipe('recent', 'ZZ initially visible idea')]
+    rerender(<DiscoverPage />)
+    expect(screen.queryByText('ZZ initially visible idea')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('shows an empty collection result without AI in existing mode', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish')]
+    render(<DiscoverPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'From my recipes' }))
+    await suggest()
+    expect(await screen.findByText(/no other recipes in your collection/i)).toBeTruthy()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.getIdToken).not.toHaveBeenCalled()
+  })
+
+  it('shows a refresh error for an unversioned response', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ existing: [], new: [newIdea('Old contract idea')] }))
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText('Refresh Discover to use the current recipe suggestions.')).toBeTruthy()
+    expect(screen.queryByText('Old contract idea')).toBeNull()
+  })
+
+  it('reports an irreducibly oversized payload without sending it', async () => {
+    const controls = '\u0001'.repeat(299)
+    const overrides = { cuisine: '\u0001'.repeat(100) }
+    const synthetic = Array.from({ length: 61 }, (_, i) => ({
+      ...recipe(String.fromCharCode(65 + i) + controls, 'R' + controls), ...overrides,
+    }))
+    mocks.recipes = synthetic
+    usePlan(synthetic.slice(0, 21).map(item => item.id))
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText(/this plan is too large/i)).toBeTruthy()
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

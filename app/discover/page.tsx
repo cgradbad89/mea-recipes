@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
@@ -12,7 +12,7 @@ import {
   triggerCookingModeMappingGeneration,
 } from '@/lib/recipes'
 import { addToQueue, buildRecipeContent } from '@/lib/queue'
-import { getWeekPlan, weekIDFromDate, addRecipeToWeekPlan, resolveRecipeRole, plannedRecipeIDList } from '@/lib/userdata'
+import { subscribeWeekPlan, weekIDFromDate, addRecipeToWeekPlan, resolveRecipeRole, plannedRecipeIDList } from '@/lib/userdata'
 import RecipeCard from '@/components/RecipeCard'
 import RecipeImage from '@/components/RecipeImage'
 import { Sparkles, RefreshCw, Loader2, Star, ChefHat, Compass, Clock, Wand2, Search, Plus, Save, Check, CalendarPlus, ListChecks } from 'lucide-react'
@@ -22,9 +22,55 @@ import { suggestCookingMethods } from '@/lib/cookingMethods'
 import { CookingMethodPicker } from '@/components/CookingMethodPicker'
 import { AI_CACHE_ID, aiCacheKey } from '@/lib/aiConfig'
 import { isRecipeCategory, normalizeRecipeCategory } from '@/lib/recipeCategories'
+import {
+  buildRecipeIngredientProfile,
+  rankRecipesByIngredientOverlap,
+  type IngredientOverlapItem,
+  type RecipeIngredientOverlapResult,
+} from '@/lib/recipeIngredientOverlap'
+import { PLAN_SUGGESTION_POLICY_VERSION, selectPlanSuggestionCandidates } from '@/lib/planSuggestionCandidates'
+import {
+  MAX_EXISTING_RECIPE_TITLES,
+  MAX_INGREDIENT_NAME_LENGTH,
+  MAX_PLAN_EVIDENCE_NAMES,
+  MAX_PLANNED_RECIPES,
+  MAX_RECIPE_TITLE_LENGTH,
+  MAX_SHARED_EVIDENCE_NAMES,
+  normalizePlanSuggestionTitle,
+  PLAN_SUGGESTIONS_REFRESH_MESSAGE,
+  PLAN_SUGGESTIONS_REQUEST_SCHEMA,
+  PLAN_SUGGESTIONS_SCHEMA,
+  PLAN_SUGGESTIONS_VERSION,
+  PLAN_SUGGESTIONS_VERSION_HEADER,
+  serializePlanSuggestionsRequest,
+  type NewPlanSuggestion,
+  type PlanSuggestionMode,
+  type PlanSuggestionRecipeContext,
+  type PlanSuggestionsRequest,
+} from '@/lib/planSuggestionsSchema'
 
 const CACHE_BASE = 'mea-recommendations-cache'
 const NEW_CACHE_BASE = 'mea-new-suggestions-cache'
+
+interface ExistingPlanSuggestionResult {
+  recipe: Recipe
+  reason: string
+  overlap: RecipeIngredientOverlapResult
+}
+
+interface PlanSuggestionResults {
+  existing: ExistingPlanSuggestionResult[]
+  new: NewPlanSuggestion[]
+}
+
+const EMPTY_PLAN_SUGGESTIONS: PlanSuggestionResults = { existing: [], new: [] }
+const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+
+function ingredientEvidenceNames(items: readonly IngredientOverlapItem[], limit: number): string[] {
+  return items.filter(item => item.weight > 0 && item.identity.length <= MAX_INGREDIENT_NAME_LENGTH)
+    .sort((a, b) => b.weight - a.weight || compareText(a.identity, b.identity))
+    .slice(0, limit).map(item => item.identity)
+}
 
 function draftCookingMethods(draft: AIIngestRecipeDraft) {
   const suggestions = draft.suggestedCookingMethods ?? suggestCookingMethods(draft.instructions || [])
@@ -134,8 +180,11 @@ function Section({ title, icon: Icon, color, items, recipes, metas }: {
 }
 
 export default function DiscoverPage() {
-  const { user } = useAuth()
-  const { recipes, metas, favorites, cookingHistory: weeks, refetchRecipes, refetchCookingHistory } = useAppData()
+  const { user, loading: authLoading } = useAuth()
+  const {
+    recipes, recipesLoading, recipesError, metas, metasLoading, metasError, favorites,
+    cookingHistory: weeks, refetchRecipes, refetchCookingHistory,
+  } = useAppData()
   const [recs, setRecs] = useState<RecommendationSet | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -155,15 +204,15 @@ export default function DiscoverPage() {
 
   // Plan-completion suggestions state
   const [planWeek, setPlanWeek] = useState<string>(() => weekIDFromDate(new Date()))
-  const [planMode, setPlanMode] = useState<'existing' | 'new' | 'both'>('both')
-  const [planSuggesting, setPlanSuggesting] = useState(false)
-  const [planSuggestions, setPlanSuggestions] = useState<{
-    existing: { recipe: Recipe; reason: string }[]
-    new: { title: string; cuisine: string; category: string; reason: string }[]
-  }>({ existing: [], new: [] })
-  const [planError, setPlanError] = useState('')
-  const [planCurrentRecipes, setPlanCurrentRecipes] = useState<Recipe[]>([])
-  const [planSuggestionsCache, setPlanSuggestionsCache] = useState<Record<string, typeof planSuggestions>>({})
+  const [planMode, setPlanMode] = useState<PlanSuggestionMode>('both')
+  const planOwner = authLoading ? null : user?.uid ?? null
+  const weekScope = useMemo(() => ({ owner: planOwner, week: planWeek }), [planOwner, planWeek])
+  const [weekPlan, setWeekPlan] = useState<{
+    scope: typeof weekScope
+    ids: string[]
+    error?: string
+  } | null>(null)
+  const [planSuggestionsCache, setPlanSuggestionsCache] = useState(() => new Map<string, PlanSuggestionResults>())
   const [planAddingRecipeId, setPlanAddingRecipeId] = useState<string | null>(null)
   const [planAddedRecipeIds, setPlanAddedRecipeIds] = useState<Set<string>>(new Set())
   const [planGeneratingFor, setPlanGeneratingFor] = useState<string | null>(null)
@@ -174,37 +223,142 @@ export default function DiscoverPage() {
 
   const recommendationsCacheKey = aiCacheKey(CACHE_BASE, user?.uid || 'signed-out')
   const newSuggestionsCacheKey = aiCacheKey(NEW_CACHE_BASE, user?.uid || 'signed-out')
-  const planCacheKey = useMemo(() => aiCacheKey('plan-suggestions', [
-    user?.uid || 'signed-out',
-    planWeek,
-    planMode,
-    planCurrentRecipes.map(r => r.id).sort().join(','),
-    recipes.length,
-  ].join('|')), [user?.uid, planWeek, planMode, planCurrentRecipes, recipes.length])
-
-
-  // Load currently planned recipes for the selected week
+  // Use the existing selected-week document as the sole plan source. Live
+  // updates invalidate context when an addition or removal occurs elsewhere.
   useEffect(() => {
-    if (!user || !planWeek || !recipes.length) { setPlanCurrentRecipes([]); return }
-    let cancelled = false
-    getWeekPlan(user.uid, planWeek).then(plan => {
-      if (cancelled) return
-      const ids = plannedRecipeIDList(plan?.plannedRecipeIDs)
-      const list = ids.map(id => recipes.find(r => r.id === id)).filter(Boolean) as Recipe[]
-      setPlanCurrentRecipes(list)
-    }).catch(() => {
-      if (!cancelled) setPlanCurrentRecipes([])
+    if (!weekScope.owner) return
+    let active = true
+    const unsubscribe = subscribeWeekPlan(weekScope.owner, weekScope.week, plan => {
+      if (!active) return
+      const ids = [...new Set(plannedRecipeIDList(plan?.plannedRecipeIDs))]
+      setWeekPlan(previous => {
+        if (previous?.scope === weekScope && !previous.error && previous.ids.length === ids.length &&
+            ids.every((id, index) => id === previous.ids[index])) return previous
+        return { scope: weekScope, ids }
+      })
+    }, () => {
+      if (active) setWeekPlan({ scope: weekScope, ids: [], error: 'Could not load this week’s plan. Select the week again or refresh Discover.' })
     })
-    return () => { cancelled = true }
-  }, [user, planWeek, recipes])
+    return () => { active = false; unsubscribe() }
+  }, [weekScope])
 
-  // Restore cached suggestions when changing weeks/mode
-  useEffect(() => {
-    const cached = planSuggestionsCache[planCacheKey]
-    if (cached) setPlanSuggestions(cached)
-    else setPlanSuggestions({ existing: [], new: [] })
-    setPlanError('')
-  }, [planCacheKey, planSuggestionsCache])
+  const currentWeekPlan = weekPlan?.scope === weekScope ? weekPlan : null
+  const catalogLoading = authLoading || recipesLoading || metasLoading
+  const catalogError = recipesError || metasError ? 'Could not load your recipe collection. Refresh Discover to try again.' : ''
+  const catalog = useMemo(() => {
+    if (!planOwner || catalogLoading || catalogError) return null
+    const byId = new Map<string, {
+      recipe: Recipe
+      content: string
+      context: PlanSuggestionRecipeContext
+      profile: ReturnType<typeof buildRecipeIngredientProfile>
+    }>()
+    const titles = new Set<string>()
+    const titleIndex = new Map<string, string>()
+    for (const recipe of recipes) {
+      const overrides = metas[recipe.id]?.overrides
+      const content = overrides?.content || recipe.content
+      const context = {
+        recipeId: recipe.id,
+        title: overrides?.title || recipe.title,
+        cuisine: overrides?.cuisine || recipe.cuisine || '',
+        category: normalizeRecipeCategory(overrides?.category ?? recipe.category, recipe.id),
+      }
+      if (!byId.has(recipe.id)) {
+        byId.set(recipe.id, { recipe, content, context, profile: buildRecipeIngredientProfile({ ...context, content }) })
+      }
+      for (const title of [context.title, recipe.title]) {
+        const normalized = normalizePlanSuggestionTitle(title)
+        if (!normalized) continue
+        titles.add(normalized)
+        const previous = titleIndex.get(normalized)
+        if (title.length <= MAX_RECIPE_TITLE_LENGTH && (previous === undefined || compareText(title, previous) < 0)) {
+          titleIndex.set(normalized, title)
+        }
+      }
+    }
+    const existingRecipeTitles = [...titleIndex].sort(([a], [b]) => compareText(a, b))
+      .slice(0, MAX_EXISTING_RECIPE_TITLES).map(([, title]) => title)
+    return { byId, titles, existingRecipeTitles }
+  }, [planOwner, catalogLoading, catalogError, recipes, metas])
+
+  const planCurrentRecipes = useMemo(() => {
+    if (!catalog || !currentWeekPlan) return []
+    return currentWeekPlan.ids.flatMap(id => {
+      const planned = catalog.byId.get(id)
+      return planned ? [planned] : []
+    })
+  }, [catalog, currentWeekPlan])
+  const missingPlannedRecipe = !!catalog && !!currentWeekPlan && planCurrentRecipes.length !== currentWeekPlan.ids.length
+  const planContext = useMemo(() => {
+    if (!catalog || !currentWeekPlan || planCurrentRecipes.length === 0 || missingPlannedRecipe) return null
+    const planned = [...planCurrentRecipes].sort((a, b) => compareText(a.context.recipeId, b.context.recipeId))
+    const ranked = planMode === 'new' ? [] : rankRecipesByIngredientOverlap(
+      planned.map(recipe => recipe.profile), [...catalog.byId.values()].map(recipe => recipe.profile),
+    ).flatMap(overlap => {
+      const entry = catalog.byId.get(overlap.recipeId)
+      return entry ? [{ ...entry.context, overlap }] : []
+    })
+    const shortlist = selectPlanSuggestionCandidates(ranked, planned.map(recipe => recipe.context))
+    const request: PlanSuggestionsRequest = {
+      schemaVersion: PLAN_SUGGESTIONS_VERSION,
+      mode: planMode,
+      plannedRecipes: planned.map(({ context, profile }) => ({
+        ...context,
+        ingredientNames: ingredientEvidenceNames(profile.ingredients, MAX_PLAN_EVIDENCE_NAMES),
+        ingredientCount: profile.ingredients.filter(item => item.weight > 0).length,
+      })),
+      candidates: shortlist.map(({ overlap, ...context }) => ({
+        ...context,
+        sharedIngredientNames: ingredientEvidenceNames(overlap.sharedIngredients, MAX_SHARED_EVIDENCE_NAMES),
+        sharedIngredientCount: overlap.sharedIngredientCount,
+        additionalIngredientCount: overlap.additionalIngredients.length,
+        weightedOverlapScore: overlap.weightedOverlapScore,
+        weightedCoverage: overlap.weightedCoverage,
+      })),
+      existingRecipeTitles: planMode === 'existing' ? [] : catalog.existingRecipeTitles,
+    }
+    // Include complete shortlisted overlaps so changes to additional ingredient
+    // identities and evidence omitted from transport still retire prior results.
+    const cacheKey = aiCacheKey('plan-suggestions', JSON.stringify([
+      weekScope.owner, weekScope.week, PLAN_SUGGESTION_POLICY_VERSION, request,
+      planned.map(recipe => recipe.content), shortlist.map(candidate => candidate.overlap),
+    ]))
+    return { cacheKey, request, shortlist }
+  }, [catalog, currentWeekPlan, missingPlannedRecipe, planCurrentRecipes, planMode, weekScope])
+
+  const planCacheKey = planContext?.cacheKey
+  const attemptScope = useMemo(() => ({ key: planCacheKey }), [planCacheKey])
+  const activePlanRequest = useRef<AbortController | null>(null)
+  const activeAttemptScope = useRef<typeof attemptScope | null>(null)
+  const [planAttempt, setPlanAttempt] = useState<{ scope: typeof attemptScope; pending: boolean; error?: string } | null>(null)
+  useLayoutEffect(() => {
+    activeAttemptScope.current = attemptScope
+    return () => {
+      activePlanRequest.current?.abort()
+      activePlanRequest.current = null
+      activeAttemptScope.current = null
+    }
+  }, [attemptScope])
+
+  const currentAttempt = planAttempt?.scope === attemptScope ? planAttempt : null
+  const planSuggesting = currentAttempt?.pending ?? false
+  const planError = currentAttempt?.error || catalogError || currentWeekPlan?.error ||
+    (missingPlannedRecipe ? 'A planned recipe is missing from your collection. Update this week’s plan or refresh Discover.' : '')
+  const cachedPlanSuggestions = planCacheKey ? planSuggestionsCache.get(planCacheKey) : undefined
+  const planSuggestions: PlanSuggestionResults = cachedPlanSuggestions && catalog ? {
+    existing: cachedPlanSuggestions.existing.map(result => ({
+      ...result, recipe: catalog.byId.get(result.recipe.id)?.recipe ?? result.recipe,
+    })),
+    // Check the complete current catalog even for a cache hit with the same
+    // transport index, which only carries a bounded sample of titles.
+    new: cachedPlanSuggestions.new.filter(suggestion => !catalog.titles.has(normalizePlanSuggestionTitle(suggestion.title))),
+  } : EMPTY_PLAN_SUGGESTIONS
+
+  const setPlanError = (error: string) => {
+    if (activeAttemptScope.current !== attemptScope) return
+    setPlanAttempt({ scope: attemptScope, pending: !!activePlanRequest.current, error })
+  }
 
   const planWeekOptions = (() => {
     const now = new Date()
@@ -219,59 +373,76 @@ export default function DiscoverPage() {
   })()
 
   const handlePlanSuggest = async () => {
-    if (!user) return
-    if (planCurrentRecipes.length === 0) {
-      setPlanError('Add recipes to your plan first')
+    if (!user || !catalog || !planContext || activePlanRequest.current || activeAttemptScope.current !== attemptScope) return
+    const { cacheKey, request, shortlist } = planContext
+    if (request.mode === 'existing' && shortlist.length === 0) {
+      setPlanSuggestionsCache(prev => new Map(prev).set(cacheKey, EMPTY_PLAN_SUGGESTIONS))
       return
     }
-    setPlanSuggesting(true)
-    setPlanError('')
+    if (!PLAN_SUGGESTIONS_REQUEST_SCHEMA.safeParse(request).success) {
+      setPlanError(request.plannedRecipes.length > MAX_PLANNED_RECIPES
+        ? `Plan suggestions support up to ${MAX_PLANNED_RECIPES} recipes. Choose a week with fewer recipes.`
+        : 'Some recipe details exceed the suggestion limits or are missing. Check your recipe details or try a different week.')
+      return
+    }
+    const body = serializePlanSuggestionsRequest(request)
+    if (body === null) {
+      setPlanError('This plan is too large to suggest recipes. Choose a week with fewer or shorter recipe details.')
+      return
+    }
+
+    const controller = new AbortController()
+    activePlanRequest.current = controller
+    const isCurrent = () => activeAttemptScope.current === attemptScope && activePlanRequest.current === controller
+    setPlanAttempt({ scope: attemptScope, pending: true })
     try {
       const token = await user.getIdToken()
+      if (!isCurrent()) return
       const res = await fetch('/api/plan-suggestions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({
-          weekID: planWeek,
-          mode: planMode,
-          plannedRecipes: planCurrentRecipes.map(r => ({
-            title: r.title,
-            category: normalizeRecipeCategory(
-              metas[r.id]?.overrides?.category ?? r.category,
-              r.id,
-            ) ?? r.category,
-            cuisine: r.cuisine,
-            ingredients: r.content,
-          })),
-          existingRecipeTitles: recipes.map(r => r.title),
-        }),
+        body,
+        signal: controller.signal,
       })
+      if (!isCurrent()) return
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to get suggestions')
+      if (!isCurrent()) return
+      if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'Failed to get suggestions')
+      if (res.headers.get(PLAN_SUGGESTIONS_VERSION_HEADER) !== String(PLAN_SUGGESTIONS_VERSION)) {
+        throw new Error(PLAN_SUGGESTIONS_REFRESH_MESSAGE)
+      }
+      const parsed = PLAN_SUGGESTIONS_SCHEMA.safeParse(data)
+      if (!parsed.success) throw new Error('Could not read recipe suggestions. Refresh Discover and try again.')
 
-      // Map existing back to Recipe objects by case-insensitive title
-      const titleMap = new Map<string, Recipe>()
-      recipes.forEach(r => titleMap.set(r.title.toLowerCase(), r))
-      const existingMatched = (data.existing || [])
-        .map((s: any) => {
-          const recipe = titleMap.get((s.title || '').toLowerCase())
-          return recipe ? { recipe, reason: s.reason || '' } : null
-        })
-        .filter(Boolean) as { recipe: Recipe; reason: string }[]
-
-      const next = { existing: existingMatched, new: data.new || [] }
-      setPlanSuggestions(next)
-      setPlanSuggestionsCache(prev => ({ ...prev, [planCacheKey]: next }))
-    } catch (e: any) {
-      setPlanError(e?.message || 'Failed to get suggestions')
+      const eligible = new Map(shortlist.map(candidate => [candidate.recipeId, candidate.overlap]))
+      const existing = request.mode === 'new' ? [] : parsed.data.existing.flatMap(({ recipeId, reason }) => {
+        const overlap = eligible.get(recipeId)
+        const recipe = catalog.byId.get(recipeId)?.recipe
+        if (!recipe || !overlap) return []
+        eligible.delete(recipeId)
+        return [{ recipe, reason, overlap }]
+      })
+      const next = { existing, new: request.mode === 'existing' ? [] : parsed.data.new }
+      setPlanSuggestionsCache(prev => new Map(prev).set(cacheKey, next))
+    } catch (e) {
+      if (isCurrent()) {
+        setPlanAttempt({ scope: attemptScope, pending: false, error: e instanceof Error ? e.message : 'Failed to get suggestions' })
+      }
     } finally {
-      setPlanSuggesting(false)
+      if (isCurrent()) {
+        activePlanRequest.current = null
+        setPlanAttempt(previous => previous?.scope === attemptScope ? { ...previous, pending: false } : previous)
+      }
     }
   }
 
+  const planAddKey = (recipeId: string) => JSON.stringify([planOwner, planWeek, recipeId])
+  const planDraftKey = (title: string) => JSON.stringify([planOwner, title])
+
   const handlePlanAddToWeek = async (recipeID: string) => {
     if (!user) return
-    setPlanAddingRecipeId(recipeID)
+    const key = planAddKey(recipeID)
+    setPlanAddingRecipeId(key)
     try {
       const r = recipes.find(r => r.id === recipeID)
       await addRecipeToWeekPlan(user.uid, planWeek, recipeID, resolveRecipeRole(r && {
@@ -281,25 +452,30 @@ export default function DiscoverPage() {
           r.id,
         ) ?? (metas[r.id]?.overrides?.category ?? r.category),
       }))
+      setWeekPlan(previous => {
+        if (previous?.scope !== weekScope || previous.error || previous.ids.includes(recipeID)) return previous
+        return { ...previous, ids: [...previous.ids, recipeID] }
+      })
       await refetchCookingHistory()
-      setPlanAddedRecipeIds(prev => new Set(prev).add(recipeID))
+      setPlanAddedRecipeIds(prev => new Set(prev).add(key))
       setTimeout(() => {
         setPlanAddedRecipeIds(prev => {
           const next = new Set(prev)
-          next.delete(recipeID)
+          next.delete(key)
           return next
         })
       }, 2000)
     } catch (e) {
       console.error('Add to plan failed:', e)
     } finally {
-      setPlanAddingRecipeId(null)
+      setPlanAddingRecipeId(previous => previous === key ? null : previous)
     }
   }
 
   const handlePlanGenerateNew = async (suggestion: { title: string; cuisine: string; category: string }) => {
     if (!user) return
-    setPlanGeneratingFor(suggestion.title)
+    const key = planDraftKey(suggestion.title)
+    setPlanGeneratingFor(key)
     try {
       const token = await user.getIdToken()
       const res = await fetch('/api/ai-ingest', {
@@ -309,19 +485,20 @@ export default function DiscoverPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to generate')
-      setPlanGeneratedRecipes(prev => ({ ...prev, [suggestion.title]: data }))
+      setPlanGeneratedRecipes(prev => ({ ...prev, [key]: data }))
     } catch (e) {
       console.error('Generate failed:', e)
     } finally {
-      setPlanGeneratingFor(null)
+      setPlanGeneratingFor(previous => previous === key ? null : previous)
     }
   }
 
   const handlePlanSaveNew = async (suggestion: { title: string; cuisine: string; category: string }) => {
     if (!user) return
-    const gen = planGeneratedRecipes[suggestion.title]
+    const key = planDraftKey(suggestion.title)
+    const gen = planGeneratedRecipes[key]
     if (!gen) return
-    setPlanSavingFor(suggestion.title)
+    setPlanSavingFor(key)
     try {
       const category = gen.category || suggestion.category || ''
       if (!isRecipeCategory(category)) {
@@ -364,19 +541,19 @@ export default function DiscoverPage() {
       // Auto-nutrition + Cooking Mode mapping generation — both timeout-guarded,
       // never-throwing, and run concurrently so neither blocks the save nor
       // waits on the other (Implementation 6, Phase 6/7).
-      setPlanNutritionFor(suggestion.title)
+      setPlanNutritionFor(key)
       await Promise.allSettled([
         refetchRecipes(),
         computeAndStoreNutrition(recipeId, token),
         triggerCookingModeMappingGeneration(recipeId, token),
       ])
-      setPlanSavedFor(prev => new Set(prev).add(suggestion.title))
+      setPlanSavedFor(prev => new Set(prev).add(key))
     } catch (e) {
       console.error('Save failed:', e)
       setPlanError(e instanceof Error ? e.message : 'Failed to save recipe')
     } finally {
-      setPlanSavingFor(null)
-      setPlanNutritionFor(null)
+      setPlanSavingFor(previous => previous === key ? null : previous)
+      setPlanNutritionFor(previous => previous === key ? null : previous)
     }
   }
 
@@ -835,17 +1012,19 @@ export default function DiscoverPage() {
               {/* Currently planned banner */}
               <div className="text-xs font-body text-faint">
                 {planCurrentRecipes.length > 0 ? (
-                  <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.title).join(', ')}</span></>
-                ) : (
+                  <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.context.title).join(', ')}</span></>
+                ) : !currentWeekPlan || catalogLoading ? (
+                  'Loading recipes for this week…'
+                ) : !planError ? (
                   'No recipes planned for this week'
-                )}
+                ) : null}
               </div>
 
               {planError && <p className="text-red-400 text-sm font-body">{planError}</p>}
 
               <button
                 onClick={handlePlanSuggest}
-                disabled={planSuggesting || planCurrentRecipes.length === 0}
+                disabled={planSuggesting || !planContext}
                 className="btn-primary flex items-center gap-2"
               >
                 {planSuggesting ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
@@ -864,19 +1043,19 @@ export default function DiscoverPage() {
                       {reason && <p className="text-faint text-xs font-body italic px-1">&ldquo;{reason}&rdquo;</p>}
                       <button
                         onClick={() => handlePlanAddToWeek(recipe.id)}
-                        disabled={planAddingRecipeId === recipe.id || planAddedRecipeIds.has(recipe.id)}
+                        disabled={planAddingRecipeId === planAddKey(recipe.id) || planAddedRecipeIds.has(planAddKey(recipe.id))}
                         className={`w-full flex items-center justify-center gap-2 text-xs font-body font-semibold px-3 py-2 rounded-lg transition-all ${
-                          planAddedRecipeIds.has(recipe.id)
+                          planAddedRecipeIds.has(planAddKey(recipe.id))
                             ? 'bg-green-500/10 text-green-400 border border-green-400/30'
                             : 'bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20'
                         }`}
                       >
-                        {planAddingRecipeId === recipe.id
+                        {planAddingRecipeId === planAddKey(recipe.id)
                           ? <Loader2 size={12} className="animate-spin" />
-                          : planAddedRecipeIds.has(recipe.id)
+                          : planAddedRecipeIds.has(planAddKey(recipe.id))
                           ? <Check size={12} />
                           : <CalendarPlus size={12} />}
-                        {planAddedRecipeIds.has(recipe.id) ? 'Added!' : 'Add to plan'}
+                        {planAddedRecipeIds.has(planAddKey(recipe.id)) ? 'Added!' : 'Add to plan'}
                       </button>
                     </div>
                   ))}
@@ -890,10 +1069,11 @@ export default function DiscoverPage() {
                 <h3 className="font-display text-xl text-cream font-light mb-3">New recipe ideas</h3>
                 <div className="space-y-3">
                   {planSuggestions.new.map(s => {
-                    const gen = planGeneratedRecipes[s.title]
-                    const generating = planGeneratingFor === s.title
-                    const saving = planSavingFor === s.title
-                    const saved = planSavedFor.has(s.title)
+                    const key = planDraftKey(s.title)
+                    const gen = planGeneratedRecipes[key]
+                    const generating = planGeneratingFor === key
+                    const saving = planSavingFor === key
+                    const saved = planSavedFor.has(key)
                     return (
                       <div key={s.title} className="bg-card border border-border rounded-2xl p-4">
                         <div className="flex items-start justify-between gap-3 mb-2">
@@ -911,7 +1091,7 @@ export default function DiscoverPage() {
                         )}
                         {gen && !saved && <CookingMethodPicker {...draftCookingMethods(gen)} disabled={saving}
                           onChange={cookingMethods => setPlanGeneratedRecipes(current => ({
-                            ...current, [s.title]: { ...current[s.title], cookingMethods },
+                            ...current, [key]: { ...current[key], cookingMethods },
                           }))} />}
                         <div className="flex items-center gap-2 flex-wrap">
                           {!gen && (
@@ -931,7 +1111,7 @@ export default function DiscoverPage() {
                               className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg bg-amber text-ink font-semibold hover:bg-amber-glow transition-colors"
                             >
                               {saving ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />}
-                              {planNutritionFor === s.title ? 'Nutrition…' : saving ? 'Saving...' : 'Save to my recipes'}
+                              {planNutritionFor === key ? 'Nutrition…' : saving ? 'Saving...' : 'Save to my recipes'}
                             </button>
                           )}
                           {saved && (
@@ -948,8 +1128,14 @@ export default function DiscoverPage() {
             )}
 
             {/* Empty state after suggesting */}
-            {!planSuggesting && planSuggestions.existing.length === 0 && planSuggestions.new.length === 0 && planCurrentRecipes.length > 0 && (
-              <p className="text-faint text-xs font-body mt-4">Click &ldquo;Suggest recipes&rdquo; to get ideas.</p>
+            {!planSuggesting && !planError && planContext && planSuggestions.existing.length === 0 && planSuggestions.new.length === 0 && (
+              <p className="text-faint text-xs font-body mt-4">
+                {cachedPlanSuggestions
+                  ? planMode === 'existing' && planContext.shortlist.length === 0
+                    ? 'No other recipes in your collection are available for this week.'
+                    : 'No recipe suggestions found for this week.'
+                  : <>Click &ldquo;Suggest recipes&rdquo; to get ideas.</>}
+              </p>
             )}
           </>
         )}

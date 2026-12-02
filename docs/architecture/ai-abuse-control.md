@@ -80,7 +80,7 @@ malformed persisted state fails closed with a sanitized denial.
 | `/api/ai-ingest` | generation | exactly one for the selected parse/generate mode | 2 MB body; one active mode; URL/HTML/text/generate and output schema limits |
 | `/api/grocery-cleanup` | generation or interactive | one cleanup or one single-line parse | 256 KB; 100 items; bounded fields/output |
 | `/api/new-recipe-suggestions` | generation | one | 256 KB; 500 bounded strings per input list; six outputs |
-| `/api/plan-suggestions` | generation | one | 256 KB; 21 planned recipes; 500 existing titles; three outputs per bucket |
+| `/api/plan-suggestions` | generation | one when suggestions are requested; zero for an empty Existing shortlist | Schema v2; 256,000 UTF-8 bytes; 21 planned recipes; 40 ranked candidates; 500 catalog titles; three outputs per bucket |
 | `/api/recommendations` | generation | one | 256 KB; 500 recipes/map entries; four outputs per bucket |
 | `/api/recipe-assistant` | assistant | one | 256 KB; 40 messages; 64,000 history chars; 200 ingredients; 150 instructions; 16,000 recipe-context chars |
 | `/api/nutrition-lookup` | nutrition | food: at most one; recipe: at most one per unresolved parsed ingredient | 32 KB; 500-char food name; 200 ingredient lines; 120 s route ceiling |
@@ -88,6 +88,13 @@ malformed persisted state fails closed with a sanitized denial.
 | `/api/nutrition-canonical-dryrun` | admin-batch | sequential canonical-on/off unresolved fallbacks, each separately charged; first denial aborts | 50 recipes; 200 ingredient lines each; 280 s route ceiling; apply requires admin |
 | `/api/cooking-step-map` | interactive | zero when deterministic, otherwise one | 128 KB; 64,000 content chars; 200 ingredients; 150 instructions; 4,000 chars/line |
 | `/api/mapping/generate` | admin-batch | zero on reusable proposal; otherwise two reviewer slots with at most two logical attempts each | admin only; 2 KB body; bounded recipe source/output; 280 s route ceiling |
+
+Discover scores the available collection in the browser using loaded shared recipes and owner
+metadata. Scoring has no Firestore queries or model invocations. The existing selected-week
+document is observed through one owner-scoped subscription. The route uses submitted evidence
+as untrusted recommendation context and performs no recipe lookups. Only the verified uid
+reaches the centralized generation lease. The plan-suggestions prompt uses structured
+ingredient evidence and leaves the configured language model and usage classification intact.
 
 The nutrition batch routes cannot turn their large theoretical input product into unbounded spend:
 they execute sequentially, every fallback acquires a lease, the admin-batch 80-call window applies,
