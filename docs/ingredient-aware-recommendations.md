@@ -8,7 +8,7 @@ perishables over pantry staples.
 |---|---|---|
 | 1 | Deterministic ingredient matching and scoring engine | **Done (2026-12-02)** |
 | 2 | Recommendation pipeline and AI integration | **Done (2026-12-02)** |
-| 3 | Recommendation explanations and user experience | Not started |
+| 3 | Recommendation explanations and user experience | **Done (2026-12-02)** |
 | 4 | Independent end-to-end validation | Not started |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
@@ -328,32 +328,64 @@ has its own abort controller and current-context guard for token resolution, res
 and cleanup. An old request cannot clear a newer request's spinner. Returning to an identical
 context can restore its in-memory cache without automatically running AI.
 
-## 10. Prompt 3 handoff
+## 10. Prompt 3 implementation
 
-In `app/discover/page.tsx`, the “Existing matches” grid maps
-`planSuggestions.existing: { recipe: Recipe; reason: string; overlap: RecipeIngredientOverlapResult }[]`.
-The existing `RecipeCard`, reason line and Add to plan button are the points to extend.
+Discover passes cached `planSuggestions.existing[].overlap` and the selected plan’s
+`planHasMeaningfulIngredients` flag to `components/PlanSuggestionIngredientEvidence.tsx`.
+The component is presentation-only. It consumes the complete
+`RecipeIngredientOverlapResult` with `{ overlap, planHasMeaningfulIngredients }`.
+The same exact recipe IDs and model order drive the grid. Discover passes the effective
+title and cuisine to the existing `RecipeCard`, which continues to receive personal
+metadata for its image, category and other card behavior.
 
-- Read verified shared names from `overlap.sharedIngredients[].name`. Each item also carries
-  `identity`, grocery `category` and `weight`. Use `additionalIngredients[].name` for meaningful
-  ingredients whose identities are absent from the planned recipes. These are recipe-list
-  comparisons.
-- Use `sharedIngredientCount` and `additionalIngredients.length`; their sum is the meaningful
-  candidate ingredient count. `weightedOverlapScore` and `weightedCoverage` are available,
-  with coverage defined as the share of the candidate's total positive ingredient weight
-  found in the plan. Keep AI `reason` as a culinary explanation separate from these facts.
-- A positive additional count with zero shared ingredients represents a candidate with zero
-  overlap. If both arrays are empty, the candidate has no usable positive-weight profile.
-  Planned profile availability is available from `planCurrentRecipes[].profile.ingredients`.
-  An empty plan profile makes comparison evidence unavailable. Distinguish it from a recipe
-  that has usable ingredients but no overlap. Treat ordinary zero-overlap picks as possible
-  variety choices.
-- In the “New ideas” branch, `planSuggestions.new` has `title`, `cuisine`, `category` and
-  `reason`. Its ingredients are hypothetical, including those in the separately generated
-  draft. Label them accordingly. Keep the generate, review, queue and save paths and avoid
-  inferring stock, quantity, savings or expiration.
+| Condition | Display |
+|---|---|
+| Plan has a matchable ingredient and candidate has positive overlap | “1 shared ingredient” or “N shared ingredients.” Up to six literal names are visible, and a counted disclosure shows every other name. |
+| Candidate has meaningful ingredients but zero overlap | “No shared non-staple ingredients found.” The additional ingredient disclosure remains available. |
+| Candidate has no meaningful ingredient evidence | “No matchable non-staple ingredients found for this recipe.” |
+| Plan has no meaningful ingredient evidence | “Ingredient comparison unavailable for this week’s plan.” This state takes precedence and hides ingredient comparisons. |
+| Only part of the plan has meaningful evidence | One note above the collection results explains that matches use the available evidence. |
 
-Prompt 3 owns evidence presentation and copy. Prompt 4 owns independent end-to-end validation.
+“Shared” means the same normalized identity appears in both recipe lists. “Additional”
+means a positive-weight candidate identity is absent from the planned recipe lists.
+The page explains the recipe-list comparison and common-staple exclusions once above the
+collection results. The “1 additional ingredient” or “N additional ingredients” disclosure
+starts collapsed and includes every name. A candidate with positive overlap and no additional
+ingredients shows “No additional matched ingredients outside your plan.”
+
+Ingredient tags use each item’s exact display name and stable identity as its React key.
+Raw identity keys, ranking, weights, scores and weighted coverage are internal. The
+coverage ratio measures weighted recipe overlap and gives no information about pantry stock.
+The review uses the established Warm Pantry surfaces, font, borders and focus treatment.
+The grid remains one column on phones, two from `sm`, and three from `lg`.
+Tags and long names wrap. Native summaries use the browser's keyboard and expanded-state
+semantics. The component adds no motion.
+
+The reason remains attributed as “AI suggestion” below the deterministic evidence. A model
+reason can still contain unsupported claims despite the route’s instructions. Discover uses
+the existing reason text and derives every ingredient statement from the deterministic result.
+The New Ideas card shows “AI idea — ingredient overlap not yet verified.” A generated draft
+shows “Generated recipe draft — ingredient overlap not verified.” Existing draft counts,
+cooking methods and save actions remain available. Comparing generated drafts is deferred.
+
+### Verification
+
+Node 24.19.0 baseline with `VITEST_MAX_WORKERS=1 npm test` passed 2,180 tests with one skip
+(2,181 total). Prompt 3 adds 33 tests without replacing or removing coverage.
+The focused run passed 228 tests across 13 files, including the evidence component,
+Discover cache and publication regressions, the scoring and route boundaries, and real
+`RecipeCard` plan actions in `tests/weekPlanState.test.tsx`.
+
+Before and after screenshots were captured with Chromium using the real Discover page,
+RecipeCard and styles. The loopback preview substituted synthetic authentication, catalog
+and plan fixtures, and intercepted AI responses. At 375, 390, 768, 1280 and 1440 pixels,
+both collapsed and expanded layouts passed the viewport and ingredient overflow checks.
+Keyboard Enter and Space operated the disclosures, focus was visible, and an unbroken
+ingredient name wrapped with the full text intact. The browser exercised partial and
+unavailable evidence, zero overlap, new ideas, generated drafts, Both results and loading,
+empty and error states. The browser made no external requests. The existing RecipeCard
+bookmark can overlap long card text in a narrow desktop column, as visible in the
+before captures. The evidence panels and shared RecipeCard behavior remain independent.
 
 ## 11. Prompt 2 verification
 
@@ -371,3 +403,25 @@ plan and candidate ingredient overrides, shared and effective titles outside a 5
 index, and late responses across user, week and mode changes. Route tests mock AI and verify
 the call count, API bounds and quota handling. Production AI quality, live Firestore sync and
 performance at a production catalog size were outside automated verification.
+
+## 12. Prompt 4 independent validation handoff
+
+- **Browser and cache:** `app/discover/page.tsx` owns the user/week scope, effective catalog,
+  confirmed results and in-memory context key. Validate additions, removals, content edits,
+  private overrides and late responses against real catalog behavior. Check interaction and
+  readability on desktop and mobile. The “Existing matches” and “New ideas” branches are the
+  entry points. `PlanSuggestionIngredientEvidence` takes
+  `{ overlap: RecipeIngredientOverlapResult, planHasMeaningfulIngredients: boolean }`.
+- **Matching quality:** `lib/recipeIngredientOverlap.ts` builds and ranks effective profiles.
+  Review exact-identity matches from the real catalog, false negatives from preparation
+  descriptors, category-derived weights and the supported staple list. Use
+  `lib/planSuggestionCandidates.ts` to audit selection relevance and culinary variety.
+- **Live AI and authorization:** `lib/planSuggestionsSchema.ts` and
+  `app/api/plan-suggestions/route.ts` own the version 2 evidence contract and exact-ID
+  filtering. Independently verify live culinary reasons for relevance, variety and unsupported
+  stock or ingredient claims, and verify authorization, request bounds, one logical AI call
+  and abuse limits. Exact normalized-title checks can miss semantically similar dishes.
+- **Production verification:** Confirm the deployed commit, test live performance and cache
+  behavior at production catalog size, and review Firestore and AI usage. The synthetic
+  browser run covers presentation and client behavior. Live recommendations, Firebase
+  latency, real-device browsers and deployment still require independent verification.

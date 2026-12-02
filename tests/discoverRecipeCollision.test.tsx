@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PlanSuggestionsRequest, PlanSuggestionsResponse } from '@/lib/planSuggestionsSchema'
@@ -206,6 +206,8 @@ describe('Discover recipe title collision', () => {
     await waitFor(() => expect(suggest.disabled).toBe(false))
     fireEvent.click(suggest)
     fireEvent.click(await screen.findByRole('button', { name: 'Generate full recipe' }))
+    expect(await screen.findByText('Generated recipe draft — ingredient overlap not verified.')).toBeTruthy()
+    expect(screen.getByText('1 ingredient · 1 step')).toBeTruthy()
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Air Fryer' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save to my recipes' }))
     await waitFor(() => expect(mocks.createRecipe.mock.calls[0][0].cookingMethods).toEqual([]))
@@ -540,5 +542,176 @@ describe('Discover weekly plan suggestions', () => {
     await suggest()
     expect(await screen.findByText(/this plan is too large/i)).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+const comparisonNote = 'Ingredient matches compare recipe lists, not your available pantry stock. Common staples are excluded.'
+const partialNote = 'Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.'
+const newIdeaLabel = 'AI idea — ingredient overlap not yet verified.'
+const generatedLabel = 'Generated recipe draft — ingredient overlap not verified.'
+
+describe('Discover plan ingredient evidence presentation', () => {
+  beforeEach(() => {
+    usePlan(['planned'])
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish')]
+    vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: [pick('candidate')], new: [] }))
+  })
+
+  it('attaches the correct deterministic evidence to each exact ID with duplicate display titles', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 lime\n1 avocado'),
+      recipe('a', 'Duplicate dish', '1 avocado'), recipe('b', 'Duplicate dish', '1 lime')]
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('b'), pick('a')], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    const cards = await screen.findAllByRole('link', { name: 'Duplicate dish' })
+    expect(cards.map(card => card.getAttribute('href'))).toEqual(['/recipes/b', '/recipes/a'])
+    expect(within(cards[0].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
+    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('avocado')
+    expect(cards[0].querySelector('summary, ul')).toBeNull()
+  })
+
+  it('shows evidence from personal content overrides and the effective recipe title', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 cup rice'), recipe('candidate', 'Shared title', '1 cup beans')]
+    mocks.metas = {
+      planned: { overrides: { content: recipe('p', 'p', '1 lime').content } },
+      candidate: { overrides: { title: 'My personal recipe', content: recipe('c', 'c', '1 lime\n1 avocado').content } },
+    }
+    render(<DiscoverPage />)
+    await suggest()
+    expect((await screen.findByRole('link', { name: 'My personal recipe' })).getAttribute('href')).toBe('/recipes/candidate')
+    expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
+    const additional = screen.getByText('1 additional ingredient', { selector: 'summary' })
+    fireEvent.click(additional)
+    expect(screen.getByRole('list', { name: 'Additional ingredients' }).textContent).toBe('avocado')
+  })
+
+  it('keeps the AI explanation after deterministic evidence and avoids deriving tags from AI text', async () => {
+    const reason = 'Use the leftover saffron already in your pantry.'
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate', reason)], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    const card = await screen.findByRole('link', { name: 'Candidate Dish' })
+    const evidence = screen.getByRole('list', { name: 'Shared ingredients' })
+    const aiReason = screen.getByText(reason)
+    expect(evidence.textContent).toBe('lime')
+    expect(aiReason.previousElementSibling?.textContent).toBe('AI suggestion')
+    expect(evidence.parentElement?.previousElementSibling).toBe(card)
+    expect(evidence.parentElement?.nextElementSibling).toBe(aiReason.parentElement)
+    expect(within(card.parentElement!).getByRole('button', { name: 'Add to plan' })).toBeTruthy()
+  })
+
+  it('shows a single comparison note and a single partial-plan note for multiple results', async () => {
+    usePlan(['planned', 'staples'])
+    mocks.recipes = [...mocks.recipes, recipe('another', 'Another dish'), recipe('staples', 'Staples only', '1 tsp sea salt')]
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate'), pick('another')], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findAllByText('1 shared ingredient')).toHaveLength(2)
+    expect(screen.getAllByText(comparisonNote)).toHaveLength(1)
+    expect(screen.getAllByText(partialNote)).toHaveLength(1)
+  })
+
+  it('uses plan-unavailable copy when the selected plan contains only staples', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 tsp sea salt\n1 cup water'), recipe('candidate', 'Candidate Dish')]
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText('Ingredient comparison unavailable for this week’s plan.')).toBeTruthy()
+    expect(screen.queryByText(/additional ingredient|no shared non-staple/i)).toBeNull()
+    expect(screen.queryByText(partialNote)).toBeNull()
+  })
+
+  it.each([
+    { control: 'From my recipes', hasExisting: true, hasNew: false },
+    { control: 'New recipes', hasExisting: false, hasNew: true },
+    { control: 'Both', hasExisting: true, hasNew: true },
+  ])('presents only the $control mode buckets and relevant evidence', async ({ control, hasExisting, hasNew }) => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({
+      existing: hasExisting ? [pick('candidate')] : [],
+      new: hasNew ? [newIdea('Ginger soup')] : [],
+    }))
+    render(<DiscoverPage />)
+    fireEvent.click(screen.getByRole('button', { name: control }))
+    await suggest()
+    if (hasExisting) expect(await screen.findByRole('list', { name: 'Shared ingredients' })).toBeTruthy()
+    if (hasNew) expect(await screen.findByText(newIdeaLabel)).toBeTruthy()
+    expect(!!screen.queryByText(comparisonNote)).toBe(hasExisting)
+    expect(!!screen.queryByText('1 shared ingredient')).toBe(hasExisting)
+    expect(!!screen.queryByText(newIdeaLabel)).toBe(hasNew)
+    expect(screen.queryByText(partialNote)).toBeNull()
+  })
+
+  it('labels generated drafts unverified and retains the ingredient and step counts', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('Ginger soup')] }))
+      .mockResolvedValueOnce(Response.json({
+        title: 'Ginger soup', category: 'Sides', cuisine: 'Greek', ingredients: ['1 lime', '1 carrot', '1 cup broth'],
+        instructions: ['Simmer until tender.', 'Blend until smooth.'],
+      }))
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText(newIdeaLabel)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Generate full recipe' }))
+    expect(await screen.findByText(generatedLabel)).toBeTruthy()
+    expect(screen.getByText('3 ingredients · 2 steps')).toBeTruthy()
+    expect(screen.queryByText(newIdeaLabel)).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Save to my recipes' })).toBeTruthy()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(mocks.createRecipe).not.toHaveBeenCalled()
+  })
+
+  it('does not request AI, subscribe again, or refresh data when opening disclosures', async () => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish', '1 lime\n1 cup beans')]
+    render(<DiscoverPage />)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+    await suggest()
+    const summary = await screen.findByText('1 additional ingredient', { selector: 'summary' })
+    fireEvent.click(summary)
+    expect(screen.getByRole('list', { name: 'Additional ingredients' })).toBeTruthy()
+    fireEvent.click(summary)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+    expect(mocks.refetchRecipes).not.toHaveBeenCalled()
+    expect(mocks.refetchCookingHistory).not.toHaveBeenCalled()
+  })
+
+  it('restores exact ingredient evidence on a same-context cache hit', async () => {
+    render(<DiscoverPage />)
+    await suggest()
+    expect((await screen.findByRole('list', { name: 'Shared ingredients' })).textContent).toBe('lime')
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('hides retired evidence after the selected plan’s membership changes', async () => {
+    const publish = usePlan(['planned', 'extra'])
+    mocks.recipes = [...mocks.recipes.slice(0, 1), recipe('candidate', 'Candidate Dish', '1 lime\n1 avocado'),
+      recipe('extra', 'Extra Dish', '1 avocado')]
+    render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText('2 shared ingredients')).toBeTruthy()
+    act(() => publish(['planned']))
+    expect(screen.queryByText('2 shared ingredients')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+    await suggest()
+    expect(await screen.findByText('1 shared ingredient')).toBeTruthy()
+  })
+
+  it.each(['user', 'week'])('retires rendered evidence while switching the %s', async scope => {
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    expect(await screen.findByText('1 shared ingredient')).toBeTruthy()
+    if (scope === 'user') {
+      mocks.user = { ...mocks.user, uid: 'another-fixture-user' }
+      rerender(<DiscoverPage />)
+    } else {
+      const week = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Week for plan suggestions' })
+      fireEvent.change(week, { target: { value: week.options[1].value } })
+    }
+    expect(screen.queryByText('1 shared ingredient')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
   })
 })

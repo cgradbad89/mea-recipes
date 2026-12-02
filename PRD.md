@@ -63,7 +63,7 @@ wrapped in a per-route `layout.tsx`.
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions |
+| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with shared and additional ingredient evidence |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
@@ -1757,7 +1757,7 @@ retained as historical data and are not modified or deleted by this app.
     ingredient names. The route checks candidate membership and deduplicates new titles against
     submitted titles, the plan and candidates. Discover additionally checks all available shared
     and effective titles and retains the full deterministic result for each selected exact ID.
-    The complete contract and Prompt 3 handoff are in `docs/ingredient-aware-recommendations.md`.
+    The complete contract and presentation rules are in `docs/ingredient-aware-recommendations.md`.
 
     The in-memory key includes owner, week, mode, planned effective content and metadata, the
     shortlist and its complete overlap evidence, the relevant title index, policy version and
@@ -1765,6 +1765,22 @@ retained as historical data and are not modified or deleted by this app.
     one-time load, and additions and removals change the context. The page scopes plan data by
     owner/week and aborts or ignores retired suggestion attempts. Recipes and metadata must finish
     loading successfully before the button can request suggestions.
+
+    **Recommendation presentation (Prompt 3 of 4).** Discover renders the complete local
+    overlap below each existing `RecipeCard` using `PlanSuggestionIngredientEvidence`.
+    Shared names and counts come from the deterministic result. The first six names are visible,
+    with every other shared name and every additional ingredient available in keyboard-operable
+    disclosures. Additional ingredients are absent from the planned recipe lists. The comparison
+    excludes common staples and gives no information about pantry stock. Dedicated states
+    distinguish zero overlap, unavailable candidate evidence, and unavailable plan evidence.
+    The plan-unavailable state takes precedence. A single note explains partial plan evidence.
+    The section uses the existing Warm Pantry styles and one-, two-, and three-column grid.
+
+    Model reasons appear under “AI suggestion,” separate from the deterministic evidence.
+    New ideas and generated drafts show unverified-overlap labels. Weighted scores, coverage,
+    ranks and identities stay internal because they are ranking inputs. The presentation
+    consumes the existing cached exact-ID results without additional AI or Firestore access.
+    Recipe actions and publication use their established flows.
 
 ---
 
@@ -1810,6 +1826,11 @@ retained as historical data and are not modified or deleted by this app.
 
   Do not "fix" these in the engine with fuzzy or substring logic. Any change belongs in the shared
   grocery parser, with grocery regression review. Expanding the staple list needs approval.
+
+- **An AI suggestion can include an unsupported claim.** Discover attributes the reason
+  to AI and uses deterministic results for every shared or additional ingredient name and
+  count. Prompt 4 still needs to evaluate live reason quality. Generated recipe drafts
+  carry an unverified label until a separate comparison is implemented.
 
 - **Plan suggestion duplicate checks use exact normalized titles.** Case, Unicode composition and
   whitespace are normalized. Semantically similar dishes with different titles can still appear.
@@ -2802,7 +2823,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | FlavorGraph-informed generation | Medium | Done | `getComplementaryIngredients` seeds Discover + plan-suggestions prompts |
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
-| Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Backlog | Show verified shared-ingredient evidence for existing recipes and label new-recipe ingredients as hypothetical. Never claim availability, leftovers, savings or expiration. |
+| Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
 | Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | Backlog | Independent validation of the integrated feature. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |

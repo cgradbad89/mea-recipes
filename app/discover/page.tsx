@@ -14,6 +14,7 @@ import {
 import { addToQueue, buildRecipeContent } from '@/lib/queue'
 import { subscribeWeekPlan, weekIDFromDate, addRecipeToWeekPlan, resolveRecipeRole, plannedRecipeIDList } from '@/lib/userdata'
 import RecipeCard from '@/components/RecipeCard'
+import PlanSuggestionIngredientEvidence from '@/components/PlanSuggestionIngredientEvidence'
 import RecipeImage from '@/components/RecipeImage'
 import { Sparkles, RefreshCw, Loader2, Star, ChefHat, Compass, Clock, Wand2, Search, Plus, Save, Check, CalendarPlus, ListChecks } from 'lucide-react'
 import type { Recipe } from '@/types/recipe'
@@ -289,6 +290,12 @@ export default function DiscoverPage() {
       return planned ? [planned] : []
     })
   }, [catalog, currentWeekPlan])
+  const plansWithMeaningfulIngredients = planCurrentRecipes.filter(({ profile }) =>
+    profile.ingredients.some(ingredient => ingredient.weight > 0),
+  ).length
+  const planHasMeaningfulIngredients = plansWithMeaningfulIngredients > 0
+  const planHasPartialIngredientEvidence = planHasMeaningfulIngredients &&
+    plansWithMeaningfulIngredients < planCurrentRecipes.length
   const missingPlannedRecipe = !!catalog && !!currentWeekPlan && planCurrentRecipes.length !== currentWeekPlan.ids.length
   const planContext = useMemo(() => {
     if (!catalog || !currentWeekPlan || planCurrentRecipes.length === 0 || missingPlannedRecipe) return null
@@ -347,9 +354,12 @@ export default function DiscoverPage() {
     (missingPlannedRecipe ? 'A planned recipe is missing from your collection. Update this week’s plan or refresh Discover.' : '')
   const cachedPlanSuggestions = planCacheKey ? planSuggestionsCache.get(planCacheKey) : undefined
   const planSuggestions: PlanSuggestionResults = cachedPlanSuggestions && catalog ? {
-    existing: cachedPlanSuggestions.existing.map(result => ({
-      ...result, recipe: catalog.byId.get(result.recipe.id)?.recipe ?? result.recipe,
-    })),
+    existing: cachedPlanSuggestions.existing.map(result => {
+      const current = catalog.byId.get(result.recipe.id)
+      if (!current) return result
+      const { title, cuisine } = current.context
+      return { ...result, recipe: { ...current.recipe, title, cuisine } }
+    }),
     // Check the complete current catalog even for a cache hit with the same
     // transport index, which only carries a bounded sample of titles.
     new: cachedPlanSuggestions.new.filter(suggestion => !catalog.titles.has(normalizePlanSuggestionTitle(suggestion.title))),
@@ -965,8 +975,8 @@ export default function DiscoverPage() {
             <ListChecks size={20} className="text-amber" />
             Complete your week plan
           </h2>
-          <p className="text-faint text-xs font-body mt-1">
-            AI analyzes your current plan and suggests recipes that complement it.
+          <p className="mt-1 font-body text-sm leading-relaxed text-muted">
+            Find recipes that share ingredients with your planned meals, with AI suggestions for variety and complementary flavors.
           </p>
         </div>
 
@@ -1036,11 +1046,23 @@ export default function DiscoverPage() {
             {(planMode === 'existing' || planMode === 'both') && planSuggestions.existing.length > 0 && (
               <div className="mt-8">
                 <h3 className="font-display text-xl text-cream font-light mb-3">From your collection</h3>
+                <div className="mb-3 space-y-1 font-body text-sm leading-relaxed text-muted">
+                  <p>Ingredient matches compare recipe lists, not your available pantry stock. Common staples are excluded.</p>
+                  {planHasPartialIngredientEvidence && (
+                    <p>Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.</p>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {planSuggestions.existing.map(({ recipe, reason }) => (
-                    <div key={recipe.id} className="space-y-2">
+                  {planSuggestions.existing.map(({ recipe, reason, overlap }) => (
+                    <div key={recipe.id} className="min-w-0 space-y-2">
                       <RecipeCard recipe={recipe} meta={metas[recipe.id]} />
-                      {reason && <p className="text-faint text-xs font-body italic px-1">&ldquo;{reason}&rdquo;</p>}
+                      <PlanSuggestionIngredientEvidence overlap={overlap} planHasMeaningfulIngredients={planHasMeaningfulIngredients} />
+                      {reason && (
+                        <div className="rounded-lg bg-card px-3 py-2 font-body text-sm leading-snug text-muted [overflow-wrap:anywhere]">
+                          <p className="mb-1 text-xs font-semibold text-cream">AI suggestion</p>
+                          <p>{reason}</p>
+                        </div>
+                      )}
                       <button
                         onClick={() => handlePlanAddToWeek(recipe.id)}
                         disabled={planAddingRecipeId === planAddKey(recipe.id) || planAddedRecipeIds.has(planAddKey(recipe.id))}
@@ -1071,6 +1093,8 @@ export default function DiscoverPage() {
                   {planSuggestions.new.map(s => {
                     const key = planDraftKey(s.title)
                     const gen = planGeneratedRecipes[key]
+                    const ingredientCount = gen?.ingredients?.length ?? 0
+                    const stepCount = gen?.instructions?.length ?? 0
                     const generating = planGeneratingFor === key
                     const saving = planSavingFor === key
                     const saved = planSavedFor.has(key)
@@ -1084,9 +1108,14 @@ export default function DiscoverPage() {
                         </div>
                         {s.category && <p className="text-faint text-xs font-body mb-1">{s.category}</p>}
                         {s.reason && <p className="text-muted text-xs font-body italic mb-3">&ldquo;{s.reason}&rdquo;</p>}
-                        {gen && (gen.ingredients?.length > 0 || gen.instructions?.length > 0) && (
+                        <p className="mb-2 font-body text-sm leading-snug text-muted">
+                          {gen
+                            ? 'Generated recipe draft — ingredient overlap not verified.'
+                            : 'AI idea — ingredient overlap not yet verified.'}
+                        </p>
+                        {gen && (ingredientCount > 0 || stepCount > 0) && (
                           <div className="mb-3 text-xs font-body text-faint">
-                            {gen.ingredients?.length || 0} ingredients · {gen.instructions?.length || 0} steps
+                            {ingredientCount} {ingredientCount === 1 ? 'ingredient' : 'ingredients'} · {stepCount} {stepCount === 1 ? 'step' : 'steps'}
                           </div>
                         )}
                         {gen && !saved && <CookingMethodPicker {...draftCookingMethods(gen)} disabled={saving}
