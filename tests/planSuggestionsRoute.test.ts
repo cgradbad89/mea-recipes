@@ -230,17 +230,24 @@ describe('plan suggestions route', () => {
   })
 
   it('retains sanitized provider and request failure contracts', async () => {
+    const sentinel = 'SYNTHETIC_LOG_SENTINEL'
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      mocks.generateAIObject.mockRejectedValue(new Error('private raw recipe and synthetic credential'))
+      mocks.generateAIObject.mockRejectedValue(new Error(`Provider rejected\n    at ${sentinel} (test.js:1:1)`, {
+        cause: { response: { data: sentinel } },
+      }))
       const failure = await send(request())
       expect(failure.status).toBe(500)
       expect(await failure.json()).toEqual({ error: 'AI request failed or could not parse response' })
-      mocks.verifyAuthToken.mockRejectedValue(new Error('private synthetic token'))
+      mocks.verifyAuthToken.mockRejectedValue({ name: sentinel, message: sentinel, stack: sentinel })
       const unexpected = await send(request())
       expect(unexpected.status).toBe(500)
       expect(await unexpected.json()).toEqual({ error: 'Unable to complete the request.' })
-      expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|credential|synthetic token/)
+      expect(log.mock.calls).toStrictEqual([
+        ['[plan-suggestions] AI request failed', { error: { type: 'Error' } }],
+        ['[plan-suggestions] request failed', { error: { type: 'NonError' } }],
+      ])
+      expect(JSON.stringify(log.mock.calls)).not.toContain(sentinel)
     } finally {
       log.mockRestore()
     }

@@ -851,7 +851,7 @@ retained as historical data and are not modified or deleted by this app.
     ratings), `/api/new-recipe-suggestions` (6 new recipes from taste profile),
     and `/api/plan-suggestions` (complete a week plan with ingredient-aware suggestions, §5.27).
     The first two use `localStorage` (`mea-recommendations-cache`, `mea-new-suggestions-cache`).
-    Weekly plan suggestions use an in-memory context cache. All three run on explicit button
+    Weekly plan suggestions keep up to ten exact contexts in memory for the current owner. All three run on explicit button
     presses to control AI usage.
 14. **Week navigation memory** — Plan page remembers the last-viewed week in `sessionStorage`
     `mea_plan_last_week`. Valid calendar-date values are canonicalized locally to Monday and
@@ -1789,10 +1789,13 @@ retained as historical data and are not modified or deleted by this app.
     shortlist and its complete overlap evidence, the relevant title index, policy version and
     centralized model/cache identity. Prompt 4B advances the policy to `ingredient-overlap-v3`,
     which also versions the existing server generation call. The API schema stays at version 2.
-    A single selected-week subscription replaces the former
-    one-time load, and additions and removals change the context. The page scopes plan data by
-    owner/week and aborts or ignores retired suggestion attempts. Recipes and metadata must finish
-    loading successfully before the button can request suggestions.
+    Exact cache hits update recency. An owner change or sign-out clears the cache. A single
+    selected-week listener watches `users/{uid}/pantry/root/weekPlans/{weekID}`. Additions and
+    removals change the recommendation context. On failure, **Retry** replaces the listener for
+    that owner and week. Discover ignores retired listener callbacks and aborts or ignores retired
+    suggestion requests. One polite status region announces weekly plan recovery and suggestion
+    progress and outcomes. A valid plan, recipe catalog and metadata must load before the button
+    can request suggestions.
 
     **Recommendation presentation (Prompt 3 of 4).** Discover renders the complete local
     overlap below each existing `RecipeCard` using `PlanSuggestionIngredientEvidence`.
@@ -2859,7 +2862,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
-| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-02) | The audit identified one major product-form defect plus remaining matching, quality and operational findings. Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 passed the local release gates on December 3, 2026. Operational and culinary-quality work remain for 4C–4E; the initiative stays open. See `audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md`. See [the Prompt 4A verification report](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |

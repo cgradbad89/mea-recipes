@@ -21,20 +21,8 @@ export class ApiRequestError extends Error {
 
 export function safeErrorLogDetails(error: unknown): {
   type: 'Error' | 'NonError'
-  stack?: string
 } {
-  if (!(error instanceof Error)) return { type: 'NonError' }
-
-  const stack = error.stack
-    ?.split('\n')
-    .filter(line => /^\s*at\s/.test(line))
-    .slice(0, 12)
-    .join('\n')
-
-  return {
-    type: 'Error',
-    ...(stack ? { stack } : {}),
-  }
+  return { type: error instanceof Error ? 'Error' : 'NonError' }
 }
 
 function invalidJson(): ApiRequestError {

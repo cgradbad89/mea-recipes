@@ -549,6 +549,136 @@ was fetched and no paid live AI was called. Deterministic changes do not establi
 culinary recommendations; that belongs to Prompt 4D.
 
 D03 (unrecognized `pinches`), and held-out preparation for carrot, cucumber, turnip and zucchini
-remain deferred. No new grammar was added for these. Prompts 4C–4E remain open: IR-05 cache/CPU,
-IR-06 async announcements, IR-07 shared logging and IR-09 retry recovery are scoped in the report;
-IR-08 shared RecipeCard layout is separate. No Prompt 4C fixes are implemented here.
+remain deferred. Prompt 4B added no grammar for these. Prompt 4C addresses IR-05, IR-06, IR-07 and
+IR-09 below. IR-08 shared RecipeCard layout is separate.
+
+## 15. Prompt 4C operational remediation (December 3, 2026)
+
+Local HEAD, `main`, the tracked `origin/main` and GitHub `main` matched
+`bda95783d2d29d0836562130fb16c6ca644c3030` at baseline. On Node 24.19.0 with one Vitest worker
+and local Firestore emulator loopback, the fresh baseline passed **2,314 tests** with **one
+intentional skip**. Prompt 4C covers IR-05, IR-06, IR-07 and IR-09. The ingredient-overlap policy
+remains `ingredient-overlap-v3` and the plan-suggestions API remains schema v2.
+
+- **IR-05.** Discover retains at most ten exact contexts in an in-memory least-recently-used
+  cache for the current owner. A cache hit updates recency without generation. Switching owner
+  or signing out clears results, and an evicted context requires an explicit Suggest recipes
+  action. The key still includes full effective planned content and shortlisted overlaps.
+  Cache hits still check new titles against the complete current catalog.
+- **IR-06.** One mounted, polite, atomic status announces current weekly plan loading and
+  recovery plus suggestion loading, displayed result counts, empty results and fixed failure
+  copy. Restored cached results remain present without a generation announcement. Suggest recipes
+  is `aria-disabled` and action-guarded during generation so the focused button stays in place.
+- **IR-09.** Discover uses the existing `subscribeWeekPlan` on
+  `users/{uid}/pantry/root/weekPlans/{weekID}`. Retry replaces one failed listener for the same
+  owner and week. A failed or retired attempt cannot publish a late snapshot or error. Retry
+  returns keyboard focus to the week selector if the Retry button held focus. Recovery can incur
+  a new Firestore document read. The browser and integration tests used synthetic subscriptions.
+- **IR-07.** `safeErrorLogDetails` classifies an unknown failure as `Error` or `NonError`.
+  Its result contains one `type` property. Synthetic tests cover ordinary and multiline messages,
+  fabricated frames, assigned stacks, causes, custom names, non-error and provider-shaped objects,
+  and a throwing stack getter. Captured plan API logs contain just the fixed event and type.
+
+### Shared logging caller review
+
+The inventory covers 36 call sites in 21 production files. Each logs a fixed event and an `error`
+field. The table lists additional fields, execution boundaries, existing failure responses and
+associated tests. Every caller passes the helper result directly to `console.error`. Stack data has
+no consumer outside the log sink. Test names are relative to `tests/`.
+
+| Repository path | Execution boundary | Other logged fields | Existing failure responses | Associated tests |
+|---|---|---|---|---|
+| `app/api/plan-suggestions/route.ts` | Authenticated recommendation POST, provider and outer request catches | — | 400/401/413 validation/auth, 429 limiter, fixed 500s | `planSuggestionsRoute.test.ts` |
+| `app/api/ai-ingest/route.ts` | Authenticated import/generation POST, extraction, source fetch and outer catches | `mode`, `contentLength`, `urlLength` | Bounded 400/413, 401, source or filter 422, 429, fixed 500s | `aiIngestRoute.test.ts` |
+| `app/api/grocery-cleanup/route.ts` | Authenticated grocery POST, cleanup provider and outer catches | `mode`, `itemCount` | 400/401/413, filter 422, 429, fixed 500/502/503 | `groceryCleanupRoute.test.ts` |
+| `app/api/cooking-step-map/route.ts` | Authenticated mapping POST, optional provider and outer catches | `contentLength`, `ingredientCount`, `instructionCount` | 400/401/413, 429, deterministic 200 fallback or fixed 500 | `cookingStepMapRoute.test.ts` |
+| `app/api/new-recipe-suggestions/route.ts` | Authenticated discovery POST, provider and outer catches | `topCuisineCount`, `topCategoryCount`, `recentTitleCount` | 400/401/413, 429, fixed 500s | `newRecipeSuggestionsRoute.test.ts` |
+| `app/api/recommendations/route.ts` | Authenticated discovery POST, provider and outer catches | `recipeCount`, `cookCountEntries`, `ratingEntries`, `favoriteCount` | 400/401/413, 429, fixed 500s | `recommendationsRoute.test.ts` |
+| `app/api/recipe-assistant/route.ts` | Authenticated assistant POST, provider and outer catches | `messageCount`, `historyLength`, `recipeContextLength` | 400/401/413, 429, fixed 500s | `recipeAssistantRoute.test.ts` |
+| `app/api/calendar/push/route.ts` | Authenticated Calendar POST, request parsing catch | — | 400/401/413, fixed parse 500, existing per-operation outcomes | `calendarPushRoute.test.ts` |
+| `app/api/barcode-lookup/route.ts` | Authenticated barcode POST, outer catch | — | 400/401/413, fixed 500, existing lookup outcomes | Helper coverage in `apiRequest.test.ts`, no direct route test found |
+| `app/api/nutrition-lookup/route.ts` | Authenticated nutrition lookup POST, outer catch | — | 400/401/404/413, 429, fixed 500 | `aiAbuseCoverage.test.ts`, `nutritionEngine.test.ts` |
+| `app/api/nutrition-canonical-dryrun/route.ts` | Authenticated dry run or admin apply POST, per-recipe and outer catches | `recipeId` in per-recipe catch | 400/401/403, 429, fixed per-recipe report or fixed 500 | `aiAbuseCoverage.test.ts`, `nutritionEngine.test.ts` |
+| `app/api/nutrition-revalidate/route.ts` | Authenticated dry run or admin apply POST, per-recipe and outer catches | `recipeId` in per-recipe catch | 400/401/403, 429, fixed per-recipe report or fixed 500 | `aiAbuseCoverage.test.ts`, `nutritionEngine.test.ts` |
+| `app/api/mapping/generate/route.ts` | Admin mapping generation POST, outer catch | — | 400/401/404/409/413, 429, fixed 500 or sanitized 200 mapping outcome | `mappingGenerateRoute.test.ts` |
+| `app/api/mapping-review/queue/route.ts` | Admin review queue GET | — | 401 or fixed 500 | `mappingReviewQueueRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/route.ts` | Admin review detail GET | — | 401/404 or fixed 500 | `mappingReviewDetailRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/candidates/[candidateId]/history/route.ts` | Admin review history GET | — | 400/401 or fixed 500 | `mappingReviewHistoryRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/decisions/route.ts` | Admin review decision POST | — | 400/401/409/413 or fixed 500 | `mappingReviewDecisionsRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/relationships/route.ts` | Admin relationship POST and DELETE | — | 400/401/404/409/413 or fixed 500 for add/remove | `mappingReviewRelationshipsRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/attestation/route.ts` | Admin review attestation POST | — | 400/401/409/413 or fixed 500 | `mappingReviewAttestationRoute.test.ts` |
+| `app/api/mapping-review/[recipeId]/approve/route.ts` | Admin review approval POST | — | 400/401/404/409/413 or fixed 500 | `mappingReviewApproveRoute.test.ts` |
+| `lib/cookingModeMappingIngestion.ts` | Server mapping proposal orchestration behind admin generation | `event`, `recipeId`, and when available `recipeRevision`, `proposalId` | Fixed `FAILED` outcomes carried by generation response, 429 denial propagates | `cookingModeMappingIngestion.test.ts`, `cookingModeMappingIngestionQueueIntegration.test.ts` |
+
+Separate existing log paths surfaced in review. `app/api/nutrition-revalidate/route.ts` logs
+recipe titles, IDs and unresolved recipe ingredient lines in its batch summary. The nutrition
+and mapping callers that include recipe or proposal identifiers retain their existing operational
+metadata. `lib/aiAbuseControl.ts` logs `Error.name` if lease release fails. These calls sit outside
+the changed helper and warrant separate log review. The code review establishes potential exposure
+of these fields in logs. It provides no evidence that private data was logged in production.
+
+### Catalog and cache measurement
+
+Apple M5 MacBook Pro, 10 cores, 24 GiB RAM, macOS 26.6.2, Node 24.19.0. The Node harness used the
+November 30 read-only owner-effective snapshot (288 recipes) and the independent audit's
+synthetic catalog recipe generator (8–21 ingredient rows and seven instruction lines per recipe).
+It used eight planned recipes, five warm-ups, 30 timed builds per size, and 60 distinct contexts
+per cache policy. Cache restoration was measured 50 times by rebuilding the full exact key and
+then looking it up and touching recency. The operation columns report milliseconds as median / p95.
+
+| Catalog | Build profiles | Rank + shortlist | Exact key construction | Repeated context derivation | Rebuild + bounded restore | Bounded vs. prior insertion | Bounded vs. prior hit only |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 288 historical | 66.87 / 68.67 | 0.352 / 0.525 | 0.207 / 0.241 | 0.492 / 0.546 | 0.480 / 0.551 | 0.0008 / 0.0030 vs. 0.0013 / 0.0038 | 0.0153 / 0.0173 vs. 0.0058 / 0.0066 |
+| 500 synthetic | 68.74 / 99.05 | 0.563 / 1.281 | 0.129 / 0.234 | 0.673 / 0.914 | 0.652 / 1.015 | 0.0007 / 0.0014 vs. 0.0010 / 0.0024 | 0.0090 / 0.0100 vs. 0.0034 / 0.0040 |
+| 1,000 synthetic | 137.48 / 138.33 | 1.071 / 1.194 | 0.129 / 0.151 | 1.218 / 1.579 | 1.199 / 1.513 | 0.0008 / 0.0011 vs. 0.0013 / 0.0027 | 0.0093 / 0.0102 vs. 0.0035 / 0.0038 |
+| 2,500 synthetic | 347.78 / 359.11 | 3.077 / 3.807 | 0.179 / 0.194 | 2.946 / 3.501 | 2.951 / 3.548 | 0.0011 / 0.0016 vs. 0.0020 / 0.0040 | 0.0100 / 0.0116 vs. 0.0035 / 0.0039 |
+| 5,000 synthetic | 705.67 / 761.30 | 6.512 / 7.486 | 0.177 / 0.192 | 6.107 / 7.138 | 6.074 / 7.106 | 0.0017 / 0.0022 vs. 0.0029 / 0.0062 | 0.0105 / 0.0152 vs. 0.0037 / 0.0042 |
+
+Results used up to three shortlisted recipe records with full overlap evidence and one synthetic
+new suggestion per context. Each cache size below is the UTF-8 byte length of the JSON-encoded
+entries, including escaping. Key and value medians report raw UTF-8 key size and JSON-encoded
+value size. Serialized bytes estimate data volume and cannot establish retained JavaScript heap.
+
+| Catalog | Median key bytes | Median value bytes | Bounded, 10 entries | Prior, 60 entries |
+|---|---:|---:|---:|---:|
+| 288 historical | 110,933 | 16,111 | 1,397,402 | 8,266,337 |
+| 500 synthetic | 128,947 | 11,557 | 1,561,841 | 9,394,503 |
+| 1,000 synthetic | 130,371 | 11,557 | 1,581,398 | 9,507,088 |
+| 2,500 synthetic | 131,831 | 11,607 | 1,605,190 | 9,613,835 |
+| 5,000 synthetic | 132,588 | 11,579 | 1,611,995 | 9,658,249 |
+
+### Chromium verification and follow-up
+
+Chromium 159.0.8154.6 ran the Discover page with actual Warm Pantry styles and card components,
+synthetic authentication and week listeners, and intercepted suggestion responses. At 390 px and
+1,440 px, the accessibility tree showed the same polite, atomic status node throughout loading,
+failure, retry, recovery, displayed results, cache restore, empty results and request failure.
+Keyboard Retry displayed a 3 px focus outline and returned focus to the week selector. Space
+activated Suggest recipes and the same button kept focus during and after generation. Each
+viewport made three suggestion calls for three explicit actions and had one current week
+listener at a time. No production writes or paid AI requests were made.
+
+Browser timing used stable fixture catalog and metadata references, seven measured reloads per
+size and 12 switches in each direction between New and Both. Catalog timing covers a single
+memoized profiles-and-title-index computation. Switch and restore measure from dispatching a
+mode click through the observed DOM commit and forced layout. Startup long tasks include
+development hydration and React Strict Mode repeat work. Values are median / p95 milliseconds.
+
+| Catalog | Profile and title index | Startup long tasks | Switch to New + layout | Restore Both + layout |
+|---|---:|---:|---:|---:|
+| 288 historical | 61.3 / 62.2 | 99 / 121 | 3.6 / 4.4 | 7.5 / 8.3 |
+| 500 synthetic | 56.7 / 60.0 | 104 / 117 | 3.5 / 4.4 | 8.3 / 9.2 |
+| 1,000 synthetic | 103.8 / 107.0 | 100 / 211 | 3.6 / 4.4 | 8.8 / 10.0 |
+| 2,500 synthetic | 247.2 / 252.1 | 107 / 495 | 3.6 / 4.5 | 11.6 / 13.2 |
+| 5,000 synthetic | 477.3 / 500.8 | 98 / 987 | 3.6 / 4.3 | 17.1 / 18.9 |
+
+Initial profile construction is the dominant CPU cost. In the historical-size sample, parsing
+and normalizing 288 effective recipes synchronously exceeded 50 ms on desktop Chromium even
+though warm context restoration took under 9 ms at p95. Discover's catalog memo builds profiles
+and the title index together whenever its recipe or metadata inputs change. A separately scoped
+performance investigation should trace production-build cold starts and actual metadata refreshes
+on desktop and a representative mobile device. If the traces confirm recurring blocks at the
+current catalog size, evaluate reusing profiles by exact recipe identity, effective content and
+scoring inputs. Keep the frozen matching and context invalidation cases as acceptance gates.
+Prompt 4C preserves the existing memoization. The fixture measurements leave production device
+performance, actual screen-reader behavior, live AI quality and catalog-wide accuracy unverified.

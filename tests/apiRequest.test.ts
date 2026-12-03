@@ -1,6 +1,32 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { ApiRequestError, readBoundedJson } from '@/lib/apiRequest'
+import { ApiRequestError, readBoundedJson, safeErrorLogDetails } from '@/lib/apiRequest'
+
+describe('safeErrorLogDetails', () => {
+  const sentinel = 'SYNTHETIC_LOG_SENTINEL'
+
+  it.each([
+    ['ordinary error', new Error(sentinel), 'Error'],
+    ['multiline error', new Error(`Request failed\n${sentinel}`), 'Error'],
+    ['message with a fabricated frame', new Error(`Request failed\n    at ${sentinel} (test.js:1:1)`), 'Error'],
+    ['assigned stack', Object.assign(new Error(), { stack: `    at ${sentinel} (test.js:1:1)` }), 'Error'],
+    ['error cause', new Error('Request failed', { cause: { nested: sentinel } }), 'Error'],
+    ['custom error name', Object.assign(new Error(), { name: sentinel }), 'Error'],
+    ['string', sentinel, 'NonError'],
+    ['object', { private: sentinel }, 'NonError'],
+    ['provider object', { name: sentinel, response: { data: sentinel }, stack: sentinel }, 'NonError'],
+  ])('retains only the classification for %s', (_label, input, type) => {
+    expect(safeErrorLogDetails(input)).toStrictEqual({ type })
+  })
+
+  it('does not access a throwing stack getter', () => {
+    const readStack = vi.fn(() => { throw new Error(sentinel) })
+    const error = Object.defineProperty(new Error(), 'stack', { get: readStack })
+
+    expect(safeErrorLogDetails(error)).toStrictEqual({ type: 'Error' })
+    expect(readStack).not.toHaveBeenCalled()
+  })
+})
 
 function expectApiRequestError(
   error: unknown,

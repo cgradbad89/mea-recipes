@@ -30,6 +30,7 @@ import {
   type RecipeIngredientOverlapResult,
 } from '@/lib/recipeIngredientOverlap'
 import { PLAN_SUGGESTION_POLICY_VERSION, selectPlanSuggestionCandidates } from '@/lib/planSuggestionCandidates'
+import { setPlanSuggestionCacheEntry, touchPlanSuggestionCacheEntry } from '@/lib/planSuggestionCache'
 import {
   MAX_EXISTING_RECIPE_TITLES,
   MAX_INGREDIENT_NAME_LENGTH,
@@ -66,6 +67,7 @@ interface PlanSuggestionResults {
 
 const EMPTY_PLAN_SUGGESTIONS: PlanSuggestionResults = { existing: [], new: [] }
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+const WEEK_SUBSCRIPTION_ERROR = 'Could not load this week’s plan. Try again.'
 
 function ingredientEvidenceNames(items: readonly IngredientOverlapItem[], limit: number): string[] {
   return items.filter(item => item.weight > 0 && item.identity.length <= MAX_INGREDIENT_NAME_LENGTH)
@@ -207,13 +209,21 @@ export default function DiscoverPage() {
   const [planWeek, setPlanWeek] = useState<string>(() => weekIDFromDate(new Date()))
   const [planMode, setPlanMode] = useState<PlanSuggestionMode>('both')
   const planOwner = authLoading ? null : user?.uid ?? null
-  const weekScope = useMemo(() => ({ owner: planOwner, week: planWeek }), [planOwner, planWeek])
-  const [weekPlan, setWeekPlan] = useState<{
-    scope: typeof weekScope
-    ids: string[]
-    error?: string
-  } | null>(null)
-  const [planSuggestionsCache, setPlanSuggestionsCache] = useState(() => new Map<string, PlanSuggestionResults>())
+  const ownerScope = useMemo(() => ({ owner: planOwner }), [planOwner])
+  const weekScope = useMemo(() => ({ ...ownerScope, week: planWeek }), [ownerScope, planWeek])
+  const [weekRetry, setWeekRetry] = useState({ scope: weekScope, generation: 0 })
+  const retryGeneration = weekRetry.generation
+  const isWeekRetry = retryGeneration > 0 && weekRetry.scope === weekScope
+  const subscriptionScope = useMemo(() => ({ weekScope, retryGeneration }), [weekScope, retryGeneration])
+  const [weekPlan, setWeekPlan] = useState<({ scope: typeof subscriptionScope } & (
+    { status: 'loading' | 'error' } | { status: 'ready'; ids: string[] }
+  )) | null>(null)
+  const weekSelectRef = useRef<HTMLSelectElement>(null)
+  const activePlanRequest = useRef<AbortController | null>(null)
+  const [planSuggestionsCache, setPlanSuggestionsCache] = useState(() => ({
+    scope: ownerScope,
+    entries: new Map<string, PlanSuggestionResults>(),
+  }))
   const [planAddingRecipeId, setPlanAddingRecipeId] = useState<string | null>(null)
   const [planAddedRecipeIds, setPlanAddedRecipeIds] = useState<Set<string>>(new Set())
   const [planGeneratingFor, setPlanGeneratingFor] = useState<string | null>(null)
@@ -226,24 +236,45 @@ export default function DiscoverPage() {
   const newSuggestionsCacheKey = aiCacheKey(NEW_CACHE_BASE, user?.uid || 'signed-out')
   // Use the existing selected-week document as the sole plan source. Live
   // updates invalidate context when an addition or removal occurs elsewhere.
-  useEffect(() => {
-    if (!weekScope.owner) return
+  useLayoutEffect(() => {
+    const { owner, week } = subscriptionScope.weekScope
+    if (!owner) return
+    setWeekPlan({ scope: subscriptionScope, status: 'loading' })
     let active = true
-    const unsubscribe = subscribeWeekPlan(weekScope.owner, weekScope.week, plan => {
+    let unsubscribe: (() => void) | undefined
+    const retire = () => {
       if (!active) return
-      const ids = [...new Set(plannedRecipeIDList(plan?.plannedRecipeIDs))]
-      setWeekPlan(previous => {
-        if (previous?.scope === weekScope && !previous.error && previous.ids.length === ids.length &&
-            ids.every((id, index) => id === previous.ids[index])) return previous
-        return { scope: weekScope, ids }
-      })
-    }, () => {
-      if (active) setWeekPlan({ scope: weekScope, ids: [], error: 'Could not load this week’s plan. Select the week again or refresh Discover.' })
-    })
-    return () => { active = false; unsubscribe() }
-  }, [weekScope])
+      active = false
+      unsubscribe?.()
+    }
+    const fail = () => {
+      if (!active) return
+      retire()
+      activePlanRequest.current?.abort()
+      activePlanRequest.current = null
+      setWeekPlan({ scope: subscriptionScope, status: 'error' })
+    }
+    try {
+      unsubscribe = subscribeWeekPlan(owner, week, plan => {
+        if (!active) return
+        const ids = [...new Set(plannedRecipeIDList(plan?.plannedRecipeIDs))]
+        setWeekPlan(previous => {
+          if (previous?.scope === subscriptionScope && previous.status === 'ready' && previous.ids.length === ids.length &&
+              ids.every((id, index) => id === previous.ids[index])) return previous
+          return { scope: subscriptionScope, status: 'ready', ids }
+        })
+      }, fail)
+      if (!active) unsubscribe()
+    } catch {
+      fail()
+    }
+    return retire
+  }, [subscriptionScope])
 
-  const currentWeekPlan = weekPlan?.scope === weekScope ? weekPlan : null
+  const currentWeek = weekPlan?.scope === subscriptionScope ? weekPlan : null
+  const currentWeekPlan = currentWeek?.status === 'ready' ? currentWeek : null
+  const weekSubscriptionFailed = currentWeek?.status === 'error'
+  const weekPlanLoading = !currentWeek || currentWeek.status === 'loading'
   const catalogLoading = authLoading || recipesLoading || metasLoading
   const catalogError = recipesError || metasError ? 'Could not load your recipe collection. Refresh Discover to try again.' : ''
   const catalog = useMemo(() => {
@@ -335,10 +366,17 @@ export default function DiscoverPage() {
   }, [catalog, currentWeekPlan, missingPlannedRecipe, planCurrentRecipes, planMode, weekScope])
 
   const planCacheKey = planContext?.cacheKey
-  const attemptScope = useMemo(() => ({ key: planCacheKey }), [planCacheKey])
-  const activePlanRequest = useRef<AbortController | null>(null)
+  // Keep attempt identity separate from the retained key and its recipe evidence.
+  const attemptScope = useMemo(() => planCacheKey === undefined ? null : Symbol(), [planCacheKey])
   const activeAttemptScope = useRef<typeof attemptScope | null>(null)
-  const [planAttempt, setPlanAttempt] = useState<{ scope: typeof attemptScope; pending: boolean; error?: string } | null>(null)
+  const [planAttempt, setPlanAttempt] = useState<({ scope: typeof attemptScope; subscription: typeof subscriptionScope } & (
+    { status: 'pending' | 'complete' } | { status: 'error'; error: string }
+  )) | null>(null)
+  useLayoutEffect(() => {
+    setPlanSuggestionsCache(previous => previous.scope === ownerScope ? previous : { scope: ownerScope, entries: new Map() })
+    setPlanAttempt(null)
+  }, [ownerScope])
+
   useLayoutEffect(() => {
     activeAttemptScope.current = attemptScope
     return () => {
@@ -349,10 +387,21 @@ export default function DiscoverPage() {
   }, [attemptScope])
 
   const currentAttempt = planAttempt?.scope === attemptScope ? planAttempt : null
-  const planSuggesting = currentAttempt?.pending ?? false
-  const planError = currentAttempt?.error || catalogError || currentWeekPlan?.error ||
+  const planSuggesting = currentAttempt?.status === 'pending'
+  const planError = (weekSubscriptionFailed ? WEEK_SUBSCRIPTION_ERROR : '') || catalogError ||
+    (currentAttempt?.status === 'error' ? currentAttempt.error : '') ||
     (missingPlannedRecipe ? 'A planned recipe is missing from your collection. Update this week’s plan or refresh Discover.' : '')
-  const cachedPlanSuggestions = planCacheKey ? planSuggestionsCache.get(planCacheKey) : undefined
+  const cachedPlanSuggestions = planCacheKey && planSuggestionsCache.scope === ownerScope
+    ? planSuggestionsCache.entries.get(planCacheKey) : undefined
+  useEffect(() => {
+    if (!planCacheKey) return
+    setPlanSuggestionsCache(previous => {
+      if (previous.scope !== ownerScope) return previous
+      const entries = touchPlanSuggestionCacheEntry(previous.entries, planCacheKey)
+      return entries === previous.entries ? previous : { ...previous, entries }
+    })
+  }, [ownerScope, planCacheKey])
+
   const planSuggestions: PlanSuggestionResults = cachedPlanSuggestions && catalog ? {
     existing: cachedPlanSuggestions.existing.map(result => {
       const current = catalog.byId.get(result.recipe.id)
@@ -365,9 +414,22 @@ export default function DiscoverPage() {
     new: cachedPlanSuggestions.new.filter(suggestion => !catalog.titles.has(normalizePlanSuggestionTitle(suggestion.title))),
   } : EMPTY_PLAN_SUGGESTIONS
 
+  const displayedSuggestionCount = planSuggestions.existing.length + planSuggestions.new.length
+  let planAnnouncement = ''
+  if (weekSubscriptionFailed) planAnnouncement = 'Could not load this week’s plan. Retry is available.'
+  else if (planOwner && weekPlanLoading) planAnnouncement = isWeekRetry ? 'Retrying this week’s plan.' : 'Loading this week’s plan.'
+  else if (planSuggesting) planAnnouncement = 'Finding recipe suggestions.'
+  else if (currentAttempt?.status === 'error') planAnnouncement = 'Could not get recipe suggestions. Try again.'
+  else if (currentAttempt?.status === 'complete') {
+    planAnnouncement = displayedSuggestionCount === 0 ? 'No recipe suggestions found for this week.' :
+      displayedSuggestionCount === 1 ? '1 recipe suggestion found.' : `${displayedSuggestionCount} recipe suggestions found.`
+  } else if (currentWeekPlan && isWeekRetry && planAttempt?.subscription !== subscriptionScope) {
+    planAnnouncement = 'This week’s plan is ready.'
+  }
+
   const setPlanError = (error: string) => {
     if (activeAttemptScope.current !== attemptScope) return
-    setPlanAttempt({ scope: attemptScope, pending: !!activePlanRequest.current, error })
+    setPlanAttempt({ scope: attemptScope, subscription: subscriptionScope, status: 'error', error })
   }
 
   const planWeekOptions = (() => {
@@ -385,8 +447,14 @@ export default function DiscoverPage() {
   const handlePlanSuggest = async () => {
     if (!user || !catalog || !planContext || activePlanRequest.current || activeAttemptScope.current !== attemptScope) return
     const { cacheKey, request, shortlist } = planContext
+    const storeResults = (results: PlanSuggestionResults) => {
+      setPlanSuggestionsCache(previous => previous.scope === ownerScope
+        ? { ...previous, entries: setPlanSuggestionCacheEntry(previous.entries, cacheKey, results) }
+        : previous)
+      setPlanAttempt({ scope: attemptScope, subscription: subscriptionScope, status: 'complete' })
+    }
     if (request.mode === 'existing' && shortlist.length === 0) {
-      setPlanSuggestionsCache(prev => new Map(prev).set(cacheKey, EMPTY_PLAN_SUGGESTIONS))
+      storeResults(EMPTY_PLAN_SUGGESTIONS)
       return
     }
     if (!PLAN_SUGGESTIONS_REQUEST_SCHEMA.safeParse(request).success) {
@@ -404,7 +472,7 @@ export default function DiscoverPage() {
     const controller = new AbortController()
     activePlanRequest.current = controller
     const isCurrent = () => activeAttemptScope.current === attemptScope && activePlanRequest.current === controller
-    setPlanAttempt({ scope: attemptScope, pending: true })
+    setPlanAttempt({ scope: attemptScope, subscription: subscriptionScope, status: 'pending' })
     try {
       const token = await user.getIdToken()
       if (!isCurrent()) return
@@ -433,16 +501,13 @@ export default function DiscoverPage() {
         return [{ recipe, reason, overlap }]
       })
       const next = { existing, new: request.mode === 'existing' ? [] : parsed.data.new }
-      setPlanSuggestionsCache(prev => new Map(prev).set(cacheKey, next))
+      storeResults(next)
     } catch (e) {
       if (isCurrent()) {
-        setPlanAttempt({ scope: attemptScope, pending: false, error: e instanceof Error ? e.message : 'Failed to get suggestions' })
+        setPlanError(e instanceof Error ? e.message : 'Failed to get suggestions')
       }
     } finally {
-      if (isCurrent()) {
-        activePlanRequest.current = null
-        setPlanAttempt(previous => previous?.scope === attemptScope ? { ...previous, pending: false } : previous)
-      }
+      if (isCurrent()) activePlanRequest.current = null
     }
   }
 
@@ -463,7 +528,7 @@ export default function DiscoverPage() {
         ) ?? (metas[r.id]?.overrides?.category ?? r.category),
       }))
       setWeekPlan(previous => {
-        if (previous?.scope !== weekScope || previous.error || previous.ids.includes(recipeID)) return previous
+        if (previous?.scope.weekScope !== weekScope || previous.status !== 'ready' || previous.ids.includes(recipeID)) return previous
         return { ...previous, ids: [...previous.ids, recipeID] }
       })
       await refetchCookingHistory()
@@ -979,6 +1044,7 @@ export default function DiscoverPage() {
             Find recipes that share ingredients with your planned meals, with AI suggestions for variety and complementary flavors.
           </p>
         </div>
+        <p role="status" aria-atomic="true" className="sr-only">{planAnnouncement}</p>
 
         {!user ? (
           <p className="text-faint text-sm font-body">Sign in to use AI plan suggestions.</p>
@@ -989,6 +1055,7 @@ export default function DiscoverPage() {
               <div className="flex flex-col md:flex-row gap-3 md:items-center">
                 <select
                   aria-label="Week for plan suggestions"
+                  ref={weekSelectRef}
                   value={planWeek}
                   onChange={e => setPlanWeek(e.target.value)}
                   className="input-field md:w-56"
@@ -1023,7 +1090,7 @@ export default function DiscoverPage() {
               <div className="text-xs font-body text-faint">
                 {planCurrentRecipes.length > 0 ? (
                   <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.context.title).join(', ')}</span></>
-                ) : !currentWeekPlan || catalogLoading ? (
+                ) : !planError && (weekPlanLoading || catalogLoading) ? (
                   'Loading recipes for this week…'
                 ) : !planError ? (
                   'No recipes planned for this week'
@@ -1031,11 +1098,26 @@ export default function DiscoverPage() {
               </div>
 
               {planError && <p className="text-red-400 text-sm font-body">{planError}</p>}
+              {weekSubscriptionFailed && (
+                <button
+                  type="button"
+                  onClick={event => {
+                    if (document.activeElement === event.currentTarget) weekSelectRef.current?.focus({ preventScroll: true })
+                    setWeekRetry(previous => previous.generation === retryGeneration
+                      ? { scope: weekScope, generation: retryGeneration + 1 }
+                      : previous)
+                  }}
+                  className="btn-ghost text-xs"
+                >
+                  Retry
+                </button>
+              )}
 
               <button
                 onClick={handlePlanSuggest}
-                disabled={planSuggesting || !planContext}
-                className="btn-primary flex items-center gap-2"
+                disabled={!planContext}
+                aria-disabled={planSuggesting || undefined}
+                className={`btn-primary flex items-center gap-2${planSuggesting ? ' opacity-[.65]' : ''}`}
               >
                 {planSuggesting ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
                 {planSuggesting ? 'Suggesting...' : 'Suggest recipes'}

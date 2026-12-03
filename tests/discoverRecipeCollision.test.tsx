@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as aiConfig from '@/lib/aiConfig'
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   subscribeWeekPlan: vi.fn(),
   addRecipeToWeekPlan: vi.fn(),
   authLoading: false,
+  signedOut: false,
   recipesLoading: false,
   metasLoading: false,
   recipesError: null as string | null,
@@ -32,7 +34,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/AuthContext', () => ({
-  useAuth: () => ({ user: mocks.user, loading: mocks.authLoading }),
+  useAuth: () => ({ user: mocks.signedOut ? null : mocks.user, loading: mocks.authLoading }),
 }))
 
 vi.mock('@/components/AppDataProvider', () => ({
@@ -113,6 +115,7 @@ beforeEach(() => {
   mocks.addRecipeToWeekPlan.mockReset().mockResolvedValue(undefined)
   mocks.user.uid = 'user-1'
   mocks.authLoading = false
+  mocks.signedOut = false
   mocks.recipesLoading = false
   mocks.metasLoading = false
   mocks.recipesError = null
@@ -262,6 +265,335 @@ function deferredResponse() {
 
 const pick = (recipeId: string, reason = 'A bright side') => ({ recipeId, reason })
 const newIdea = (title: string) => ({ title, category: 'Sides' as const, cuisine: 'Greek', reason: 'Adds variety.' })
+
+function observeWeekSubscriptions() {
+  const attempts: Array<{
+    owner: string
+    week: string
+    publish: (ids: string[]) => void
+    fail: () => void
+    unsubscribe: ReturnType<typeof vi.fn>
+  }> = []
+  mocks.subscribeWeekPlan.mockImplementation((owner, week, onData, onError) => {
+    expect(attempts.every(attempt => attempt.unsubscribe.mock.calls.length === 1)).toBe(true)
+    const unsubscribe = vi.fn()
+    attempts.push({
+      owner, week, unsubscribe,
+      publish: ids => onData({ plannedRecipeIDs: ids }),
+      fail: () => onError(new Error('SYNTHETIC_SUBSCRIPTION_SENTINEL')),
+    })
+    return unsubscribe
+  })
+  return attempts
+}
+
+describe('Discover weekly recovery and announcements', () => {
+  beforeEach(() => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish'), recipe('other', 'Other Dish')]
+    usePlan(['planned'])
+  })
+
+  it('retires failed attempts, retries the same week once per action, and reconciles recovered snapshots', async () => {
+    const attempts = observeWeekSubscriptions()
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+      .mockResolvedValueOnce(planResponse({ existing: [pick('planned')], new: [] }))
+    const { unmount } = render(<DiscoverPage />)
+    const status = screen.getByRole('status')
+    const selector = screen.getByRole('combobox', { name: 'Week for plan suggestions' })
+    expect(status.textContent).toBe('Loading this week’s plan.')
+    expect(suggestButton().disabled).toBe(true)
+    expect(fetch).not.toHaveBeenCalled()
+    act(() => attempts[0].publish(['planned']))
+    await suggest()
+    await screen.findByRole('list', { name: 'Shared ingredients' })
+
+    act(() => attempts[0].fail())
+    expect(attempts[0].unsubscribe).toHaveBeenCalledOnce()
+    expect(status.textContent).toBe('Could not load this week’s plan. Retry is available.')
+    expect(screen.getByText('Could not load this week’s plan. Try again.')).toBeTruthy()
+    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    const retry = screen.getByRole('button', { name: 'Retry' })
+    retry.focus()
+    act(() => { retry.click(); retry.click() })
+    expect(document.activeElement).toBe(selector)
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(status.textContent).toBe('Retrying this week’s plan.')
+    expect(suggestButton().disabled).toBe(true)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toMatchObject({ owner: attempts[0].owner, week: attempts[0].week })
+    act(() => { attempts[0].publish(['planned']); attempts[0].fail() })
+    expect(status.textContent).toBe('Retrying this week’s plan.')
+    expect(suggestButton().disabled).toBe(true)
+
+    act(() => attempts[1].fail())
+    expect(status.textContent).toBe('Could not load this week’s plan. Retry is available.')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    act(() => attempts[2].publish(['other']))
+    expect(screen.getByRole('status')).toBe(status)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(status.textContent).toBe('This week’s plan is ready.')
+    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.getByText('Other Dish')).toBeTruthy()
+    expect(fetch).toHaveBeenCalledOnce()
+
+    await suggest()
+    await screen.findByRole('link', { name: 'Planned Dish' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Planned Dish' })).toBeNull())
+    expect(mocks.addRecipeToWeekPlan).toHaveBeenCalledExactlyOnceWith(attempts[2].owner, attempts[2].week, 'planned', 'main')
+    act(() => attempts[2].publish(['other', 'planned', 'planned']))
+    expect(screen.getByText('Other Dish, Planned Dish')).toBeTruthy()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    unmount()
+    expect(attempts.every(attempt => attempt.unsubscribe.mock.calls.length === 1)).toBe(true)
+    act(() => { attempts[2].publish(['candidate']); attempts[2].fail() })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['week', 'owner', 'sign-out', 'auth loading'])('retires a pending retry on %s change', context => {
+    const attempts = observeWeekSubscriptions()
+    const { rerender, unmount } = render(<DiscoverPage />)
+    act(() => attempts[0].fail())
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.getByRole('status').textContent).toBe('Retrying this week’s plan.')
+    const selector = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Week for plan suggestions' })
+    if (context === 'week') fireEvent.change(selector, { target: { value: selector.options[1].value } })
+    else if (context === 'owner') mocks.user = { ...mocks.user, uid: 'user-2' }
+    else if (context === 'sign-out') mocks.signedOut = true
+    else mocks.authLoading = true
+    rerender(<DiscoverPage />)
+
+    expect(attempts[1].unsubscribe).toHaveBeenCalledOnce()
+    act(() => { attempts[1].publish(['planned']); attempts[1].fail() })
+    expect(screen.queryByText('Planned Dish')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(screen.queryByText('Retrying this week’s plan.')).toBeNull()
+    if (context === 'week' || context === 'owner') {
+      expect(attempts).toHaveLength(3)
+      expect(screen.getByRole('status').textContent).toBe('Loading this week’s plan.')
+      act(() => attempts[2].publish(['other']))
+      expect(screen.getByText('Other Dish')).toBeTruthy()
+    } else {
+      expect(attempts).toHaveLength(2)
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    unmount()
+    expect(attempts.every(attempt => attempt.unsubscribe.mock.calls.length === 1)).toBe(true)
+  })
+
+  it('keeps a single current listener across Strict Mode setup and cleanup', () => {
+    const attempts = observeWeekSubscriptions()
+    const { unmount } = render(<StrictMode><DiscoverPage /></StrictMode>)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[0].unsubscribe).toHaveBeenCalledOnce()
+    act(() => { attempts[0].publish(['planned']); attempts[0].fail() })
+    expect(screen.getByRole('status').textContent).toBe('Loading this week’s plan.')
+    act(() => attempts[1].publish(['other']))
+    expect(screen.getByText('Other Dish')).toBeTruthy()
+    unmount()
+    expect(attempts[1].unsubscribe).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('retires a synchronously failing listener before the user retries', () => {
+    const attempts = observeWeekSubscriptions()
+    const unsubscribe = vi.fn()
+    mocks.subscribeWeekPlan.mockImplementationOnce((_owner, _week, _onData, onError) => {
+      onError(new Error('SYNTHETIC_SUBSCRIPTION_SENTINEL'))
+      return unsubscribe
+    })
+    render(<DiscoverPage />)
+    expect(unsubscribe).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    act(() => attempts[0].publish(['planned']))
+    expect(suggestButton().disabled).toBe(false)
+    expect(screen.getByRole('status').textContent).toBe('This week’s plan is ready.')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('aborts an in-flight request on subscription failure and restores only prior completed results after exact recovery', async () => {
+    const attempts = observeWeekSubscriptions()
+    const pending = deferredResponse()
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+      .mockReturnValueOnce(pending.promise)
+    render(<DiscoverPage />)
+    act(() => attempts[0].publish(['planned']))
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    const [, init] = vi.mocked(fetch).mock.calls[1]
+    await act(async () => {
+      attempts[0].fail()
+      pending.resolve(planResponse({ existing: [], new: [newIdea('Late result')] }))
+    })
+    expect(init?.signal?.aborted).toBe(true)
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    act(() => attempts[1].publish(['planned']))
+    expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+    expect(screen.queryByText('Late result')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('This week’s plan is ready.')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('reconciles a successful plan addition that finishes after the same week recovers', async () => {
+    const attempts = observeWeekSubscriptions()
+    let finishAddition!: () => void
+    mocks.addRecipeToWeekPlan.mockReturnValueOnce(new Promise<void>(resolve => { finishAddition = resolve }))
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+    render(<DiscoverPage />)
+    act(() => attempts[0].publish(['planned']))
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }))
+    act(() => attempts[0].fail())
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    act(() => attempts[1].publish(['planned']))
+    expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+
+    await act(async () => finishAddition())
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    expect(screen.getByText('Planned Dish, Candidate Dish')).toBeTruthy()
+    act(() => attempts[1].publish(['planned', 'candidate']))
+    expect(screen.getByText('Planned Dish, Candidate Dish')).toBeTruthy()
+    expect(mocks.addRecipeToWeekPlan).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('announces displayed results once and preserves focus during explicit generation', async () => {
+    const pending = deferredResponse()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    render(<DiscoverPage />)
+    const status = screen.getByRole('status')
+    expect(status.getAttribute('aria-atomic')).toBe('true')
+    expect(status.textContent).toBe('')
+    expect(fetch).not.toHaveBeenCalled()
+    const button = suggestButton()
+    button.focus()
+    await suggest()
+    expect(status.textContent).toBe('Finding recipe suggestions.')
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(button)
+    fireEvent.click(button)
+    expect(fetch).toHaveBeenCalledOnce()
+    await act(async () => pending.resolve(planResponse({
+      existing: [pick('candidate'), pick('candidate'), pick('planned')],
+      new: [newIdea('Candidate Dish'), newIdea('New side')],
+    })))
+    expect(document.activeElement).toBe(button)
+    expect(button.hasAttribute('aria-disabled')).toBe(false)
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('2 recipe suggestions found.')
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    expect(status.textContent).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+    expect(status.textContent).toBe('')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['one', '1 recipe suggestion found.'],
+    ['empty', 'No recipe suggestions found for this week.'],
+    ['error', 'Could not get recipe suggestions. Try again.'],
+  ])('announces the %s outcome in the same region', async (outcome, message) => {
+    const pending = deferredResponse()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    render(<DiscoverPage />)
+    const status = screen.getByRole('status')
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    await suggest()
+    expect(status.textContent).toBe('Finding recipe suggestions.')
+    await act(async () => {
+      if (outcome === 'error') pending.reject(new Error('SYNTHETIC_PROVIDER_SENTINEL'))
+      else pending.resolve(planResponse({ existing: [pick('candidate')], new: outcome === 'one' ? [newIdea('New side')] : [] }))
+    })
+    expect(screen.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe(message)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it.each(['success', 'error'])('discards a retired %s even after the exact context returns', async outcome => {
+    const pending = deferredResponse()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    render(<DiscoverPage />)
+    const status = screen.getByRole('status')
+    await suggest()
+    expect(status.textContent).toBe('Finding recipe suggestions.')
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    expect(status.textContent).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    await act(async () => {
+      if (outcome === 'success') pending.resolve(planResponse({ existing: [], new: [newIdea('Retired idea')] }))
+      else pending.reject(new Error('Retired provider failure'))
+    })
+    expect(status.textContent).toBe('')
+    expect(screen.queryByText(/retired idea|retired provider failure/i)).toBeNull()
+    expect(screen.getByText(/click .suggest recipes. to get ideas/i)).toBeTruthy()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Discover weekly cache retention', () => {
+  beforeEach(() => {
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish')]
+    usePlan(['planned'])
+    vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: [pick('candidate')], new: [] }))
+  })
+
+  it('retains a recently restored exact context and requires explicit generation after LRU eviction', async () => {
+    const { rerender } = render(<DiscoverPage />)
+    const selectContext = (i: number) => {
+      mocks.metas = { planned: { overrides: { content: recipe('planned', 'Planned Dish').content + `\nContext ${i}` } } }
+      rerender(<DiscoverPage />)
+    }
+    for (let i = 0; i < 10; i++) {
+      selectContext(i)
+      expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+      await suggest()
+      await screen.findByRole('link', { name: 'Candidate Dish' })
+    }
+    selectContext(0)
+    expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('')
+    selectContext(10)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    selectContext(0)
+    expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
+    selectContext(1)
+    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.getByText(/click .suggest recipes. to get ideas/i)).toBeTruthy()
+    expect(fetch).toHaveBeenCalledTimes(11)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    expect(fetch).toHaveBeenCalledTimes(12)
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+    expect(mocks.refetchRecipes).not.toHaveBeenCalled()
+  })
+
+  it('clears retained results and ignores late responses when the same owner signs back in', async () => {
+    const pending = deferredResponse()
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate')], new: [] }))
+      .mockReturnValueOnce(pending.promise)
+    const { rerender } = render(<DiscoverPage />)
+    await suggest()
+    await screen.findByRole('link', { name: 'Candidate Dish' })
+    await suggest()
+    mocks.signedOut = true
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    mocks.signedOut = false
+    rerender(<DiscoverPage />)
+    await act(async () => pending.resolve(planResponse({ existing: [], new: [newIdea('Signed-out response')] })))
+    expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
+    expect(screen.queryByText('Signed-out response')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('Discover weekly plan suggestions', () => {
   beforeEach(() => {
@@ -470,6 +802,10 @@ describe('Discover weekly plan suggestions', () => {
     await act(async () => old.resolve(planResponse({ existing: [], new: [newIdea('First account late')] })))
     expect(screen.queryByText('First account late')).toBeNull()
     expect(mocks.subscribeWeekPlan).toHaveBeenLastCalledWith('user-2', expect.any(String), expect.any(Function), expect.any(Function))
+    mocks.user = { ...mocks.user, uid: 'user-1' }
+    rerender(<DiscoverPage />)
+    expect(screen.queryByText('First account cached')).toBeNull()
+    expect(screen.queryByText('First account late')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
@@ -481,6 +817,7 @@ describe('Discover weekly plan suggestions', () => {
     mocks.recipesError = 'PRIVATE catalog error'
     rerender(<DiscoverPage />)
     expect(screen.getByText(/could not load your recipe collection/i)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.queryByText('PRIVATE catalog error')).toBeNull()
     mocks.recipesError = null
     mocks.recipes = [recipe('candidate', 'Candidate Dish')]
@@ -509,7 +846,11 @@ describe('Discover weekly plan suggestions', () => {
     expect(screen.queryByText('zz Effective Dish')).toBeNull()
     mocks.recipes = [...mocks.recipes, recipe('recent', 'ZZ initially visible idea')]
     rerender(<DiscoverPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
     expect(screen.queryByText('ZZ initially visible idea')).toBeNull()
+    expect(screen.getByText('No recipe suggestions found for this week.')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('')
     expect(fetch).toHaveBeenCalledOnce()
   })
 
