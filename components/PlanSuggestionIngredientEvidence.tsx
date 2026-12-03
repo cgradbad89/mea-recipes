@@ -61,16 +61,16 @@ export default function PlanSuggestionIngredientEvidence({
       )}
       {additionalIngredients.length > 0 ? (
         <details className="min-w-0 border-t border-border">
-          <summary className={summaryClass}>{ingredientCount(additionalIngredients.length, 'additional')}</summary>
-          <p className="pb-2 pt-1.5">These ingredients aren’t listed in your planned recipes.</p>
-          <ul role="list" aria-label="Additional ingredients" className="list-disc space-y-1 pl-5">
+          <summary className={summaryClass}>{ingredientCount(additionalIngredients.length, 'unmatched')}</summary>
+          <p className="pb-2 pt-1.5">No matching ingredient was identified in your planned recipes.</p>
+          <ul role="list" aria-label="Unmatched ingredients" className="list-disc space-y-1 pl-5">
             {additionalIngredients.map(({ identity, name }) => (
               <li key={identity} className="[overflow-wrap:anywhere]">{name}</li>
             ))}
           </ul>
         </details>
       ) : (
-        <p>No additional matched ingredients outside your plan.</p>
+        <p>All matchable non-staple ingredients have a match in your plan.</p>
       )}
     </div>
   )

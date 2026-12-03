@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { buildRecipeIngredientProfile, rankRecipesByIngredientOverlap } from '@/lib/recipeIngredientOverlap'
 import development from './fixtures/ingredient-recommendations/development-v1.json'
 import holdout from './fixtures/ingredient-recommendations/holdout-v1.json'
+import holdoutV2 from './fixtures/ingredient-recommendations/holdout-v2.json'
 
 interface IngredientMatchEvaluationCase {
   id: string
@@ -62,20 +63,54 @@ function unorderedPairKey({ left, right }: { left: string; right: string }) {
   return [left, right].map(line => line.trim().toLowerCase()).sort().join('\0')
 }
 
+const newProtected: IngredientMatchEvaluationCase[] = [
+  ['can fresh sweet corn', 'fresh sweet corn'],
+  ['can fresh sweet corn', 'canned sweet corn'],
+  ['1 can fresh black beans', 'canned black beans'],
+  ['1 can dried chickpeas', 'dried chickpeas'],
+  ['fresh frozen basil', 'fresh basil'],
+  ['dried fresh oregano', 'fresh oregano'],
+  ['1 jar garlic', '2 cloves garlic'],
+  ['pre-grated Parmesan', 'Parmesan, grated'],
+  ['minced garlic', '2 cloves garlic, minced'],
+  ['canned chickpeas or black beans', 'canned chickpeas'],
+  ['boneless skinless chicken breast, cubed', 'boneless skin-on chicken breast'],
+  ['fresh lemon juice', 'juice of 1 lemon'],
+].map(([left, right], index) => ({
+  id: `B${String(index + 1).padStart(2, '0')}`, left, right, expected: 'no-match',
+  stratum: 'normalization-protection', rationale: 'Preserve explicit product form or abstain on conflicting/alternative evidence.',
+  protectedDistinction: true, source: 'synthetic',
+}))
+
 const datasets = {
   historical: development.historicalChallenge,
   development: development.development,
   holdout: holdout.cases,
   protected: development.protected,
+  holdoutV2: holdoutV2.cases,
+  newProtected,
 } as Record<string, readonly IngredientMatchEvaluationCase[]>
 
 describe('frozen ingredient-match evaluation', () => {
   it('retains the fixture versions and the pre-implementation holdout fingerprint', () => {
     const fixture = new URL('./fixtures/ingredient-recommendations/holdout-v1.json', import.meta.url)
+    expect(createHash('sha256').update(readFileSync(new URL('./fixtures/ingredient-recommendations/development-v1.json', import.meta.url))).digest('hex'))
+      .toBe('bb0d1b868fbeca4e70cc35a7921096255908f499073750446b73c29fdbb586f8')
     expect(development.version).toBe('development-v1')
     expect(holdout.version).toBe('holdout-v1')
     expect(createHash('sha256').update(readFileSync(fixture)).digest('hex'))
       .toBe('236e31e1ed8e11d4aa3bb2119f28c178f54cf7cc7282867414cf437bf04de237')
+  })
+
+  it('freezes holdout v2 before normalization without claiming blinding', () => {
+    expect(holdoutV2.version).toBe('holdout-v2')
+    expect(holdoutV2.cases).toHaveLength(120)
+    expect(createHash('sha256').update(readFileSync(new URL('./fixtures/ingredient-recommendations/holdout-v2.json', import.meta.url))).digest('hex'))
+      .toBe('6005c2f055189540f2fab6550fd97ec36c406ca5b94712996fd3504087875225')
+    const reference = new Set([...datasets.historical, ...datasets.development, ...datasets.holdout, ...datasets.protected].map(unorderedPairKey))
+    const keys = datasets.holdoutV2.map(unorderedPairKey)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(keys.filter(key => reference.has(key))).toEqual([])
   })
 
   it('keeps holdout pairs distinct from one another and the reference pairs in either direction', () => {
@@ -94,7 +129,7 @@ describe('frozen ingredient-match evaluation', () => {
     expect(metrics.tp + metrics.fp + metrics.tn + metrics.fn + metrics.excluded).toBe(cases.length)
     if (process.env.MEA_INGREDIENT_EVALUATION_REPORT === '1') {
       console.info('INGREDIENT_EVALUATION', JSON.stringify({
-        dataset, metrics, matchedIds: rows.filter(row => row.matched).map(row => row.id),
+        dataset, metrics, rows: rows.map(({ id, stratum, expected, matched, reversed }) => ({ id, stratum, expected, matched, reversed })), matchedIds: rows.filter(row => row.matched).map(row => row.id),
       }))
     }
   })

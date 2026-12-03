@@ -1,0 +1,1207 @@
+{
+  "version": "holdout-v2",
+  "sourceRevision": "d6e69eaf92a06922ba3fc6dd7b6bd89755c26f19",
+  "methodology": "Author-created synthetic excerpts; 10 per stratum. Labels frozen before implementation; not blinded. Reserved families include turnip, cucumber, zucchini, edamame, marjoram, apricot, cod and lamb. No tuning against results.",
+  "cases": [
+    {
+      "id": "V001",
+      "left": "2 white onions, diced",
+      "right": "3 white onions",
+      "expected": "match",
+      "stratum": "preparation",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V002",
+      "left": "2 carrots, peeled and sliced",
+      "right": "3 carrots",
+      "expected": "match",
+      "stratum": "preparation",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V003",
+      "left": "1 cucumber, halved",
+      "right": "2 cucumbers",
+      "expected": "match",
+      "stratum": "preparation",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V004",
+      "left": "2 turnips, scrubbed",
+      "right": "3 turnips",
+      "expected": "match",
+      "stratum": "preparation",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V005",
+      "left": "1 zucchini, cubed",
+      "right": "2 zucchini",
+      "expected": "match",
+      "stratum": "preparation",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V006",
+      "left": "pickled white onions",
+      "right": "2 white onions, diced",
+      "expected": "no-match",
+      "stratum": "preparation",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V007",
+      "left": "dried carrots",
+      "right": "2 carrots, peeled",
+      "expected": "no-match",
+      "stratum": "preparation",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V008",
+      "left": "frozen diced turnips",
+      "right": "2 turnips, diced",
+      "expected": "no-match",
+      "stratum": "preparation",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V009",
+      "left": "cucumber relish",
+      "right": "1 cucumber, sliced",
+      "expected": "no-match",
+      "stratum": "preparation",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V010",
+      "left": "zucchini noodles",
+      "right": "2 zucchini, cubed",
+      "expected": "no-match",
+      "stratum": "preparation",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V011",
+      "left": "7 garlic cloves, peeled",
+      "right": "1 clove garlic",
+      "expected": "match",
+      "stratum": "whole-product",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V012",
+      "left": "1 head garlic, separated and grated",
+      "right": "5 cloves garlic",
+      "expected": "match",
+      "stratum": "whole-product",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V013",
+      "left": "3 whole eggs, lightly beaten",
+      "right": "2 large eggs",
+      "expected": "match",
+      "stratum": "whole-product",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V014",
+      "left": "2 avocados, peeled and halved",
+      "right": "3 avocados",
+      "expected": "match",
+      "stratum": "whole-product",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V015",
+      "left": "2 celery stalks, thinly sliced",
+      "right": "3 celery stalks",
+      "expected": "match",
+      "stratum": "whole-product",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V016",
+      "left": "roasted garlic paste",
+      "right": "7 garlic cloves, peeled",
+      "expected": "no-match",
+      "stratum": "whole-product",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V017",
+      "left": "carton liquid egg whites",
+      "right": "3 whole eggs, beaten",
+      "expected": "no-match",
+      "stratum": "whole-product",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V018",
+      "left": "2 duck eggs",
+      "right": "3 large eggs, beaten",
+      "expected": "no-match",
+      "stratum": "whole-product",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V019",
+      "left": "pickled avocado",
+      "right": "2 avocados, halved",
+      "expected": "no-match",
+      "stratum": "whole-product",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V020",
+      "left": "celery salt",
+      "right": "3 celery stalks, chopped",
+      "expected": "no-match",
+      "stratum": "whole-product",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V021",
+      "left": "4 green onions, finely chopped",
+      "right": "5 scallions",
+      "expected": "match",
+      "stratum": "naming",
+      "rationale": "Approved scallion/green onion alias or explicit preparation of named fresh basil/cilantro.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V022",
+      "left": "GREEN ONIONS",
+      "right": "SCALLIONS",
+      "expected": "match",
+      "stratum": "naming",
+      "rationale": "Approved scallion/green onion alias or explicit preparation of named fresh basil/cilantro.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V023",
+      "left": "2 scallions; thinly sliced",
+      "right": "3 green onions, chopped",
+      "expected": "match",
+      "stratum": "naming",
+      "rationale": "Approved scallion/green onion alias or explicit preparation of named fresh basil/cilantro.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V024",
+      "left": "1 cup fresh basil leaves, chopped",
+      "right": "2 cups fresh basil",
+      "expected": "match",
+      "stratum": "naming",
+      "rationale": "Approved scallion/green onion alias or explicit preparation of named fresh basil/cilantro.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V025",
+      "left": "2 tbsp cilantro, finely chopped",
+      "right": "3 tbsp cilantro",
+      "expected": "match",
+      "stratum": "naming",
+      "rationale": "Approved scallion/green onion alias or explicit preparation of named fresh basil/cilantro.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V026",
+      "left": "spring onion bulbs",
+      "right": "4 scallions",
+      "expected": "no-match",
+      "stratum": "naming",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V027",
+      "left": "green onion powder",
+      "right": "5 scallions, chopped",
+      "expected": "no-match",
+      "stratum": "naming",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V028",
+      "left": "1 cup basil",
+      "right": "1 cup fresh basil leaves",
+      "expected": "no-match",
+      "stratum": "naming",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V029",
+      "left": "frozen basil leaves",
+      "right": "fresh basil, chopped",
+      "expected": "no-match",
+      "stratum": "naming",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V030",
+      "left": "cilantro paste",
+      "right": "cilantro, chopped",
+      "expected": "no-match",
+      "stratum": "naming",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V031",
+      "left": "juice of 3 limes",
+      "right": "4 limes",
+      "expected": "match",
+      "stratum": "citrus",
+      "rationale": "Whole lemon/lime source explicitly named; no remaining-quantity inference.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V032",
+      "left": "zest of 3 lemons",
+      "right": "4 lemons",
+      "expected": "match",
+      "stratum": "citrus",
+      "rationale": "Whole lemon/lime source explicitly named; no remaining-quantity inference.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V033",
+      "left": "2 lemons, zested",
+      "right": "3 lemons",
+      "expected": "match",
+      "stratum": "citrus",
+      "rationale": "Whole lemon/lime source explicitly named; no remaining-quantity inference.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V034",
+      "left": "3 tbsp fresh lime juice (from 2 limes)",
+      "right": "4 limes",
+      "expected": "match",
+      "stratum": "citrus",
+      "rationale": "Whole lemon/lime source explicitly named; no remaining-quantity inference.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V035",
+      "left": "1 lemon, zested and juiced",
+      "right": "3 lemons",
+      "expected": "match",
+      "stratum": "citrus",
+      "rationale": "Whole lemon/lime source explicitly named; no remaining-quantity inference.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V036",
+      "left": "lime juice concentrate",
+      "right": "juice of 3 limes",
+      "expected": "no-match",
+      "stratum": "citrus",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V037",
+      "left": "purchased lemon zest",
+      "right": "zest of 3 lemons",
+      "expected": "no-match",
+      "stratum": "citrus",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V038",
+      "left": "3 tbsp bottled lime juice",
+      "right": "4 limes",
+      "expected": "no-match",
+      "stratum": "citrus",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V039",
+      "left": "lemon extract",
+      "right": "2 lemons, juiced",
+      "expected": "no-match",
+      "stratum": "citrus",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V040",
+      "left": "fresh lime juice",
+      "right": "4 limes",
+      "expected": "ambiguous",
+      "stratum": "citrus",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V041",
+      "left": "2 tbsp Parmesan cheese, freshly grated",
+      "right": "50 g Parmesan",
+      "expected": "match",
+      "stratum": "cheese",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V042",
+      "left": "3 tbsp grated Parmesan cheese",
+      "right": "70 g Parmesan cheese",
+      "expected": "match",
+      "stratum": "cheese",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V043",
+      "left": "100 g halloumi, cubed",
+      "right": "120 g halloumi",
+      "expected": "match",
+      "stratum": "cheese",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V044",
+      "left": "pre-grated Parmesan",
+      "right": "3 tbsp Parmesan, grated",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V045",
+      "left": "powdered Parmesan cheese",
+      "right": "50 g Parmesan",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V046",
+      "left": "smoked Parmesan",
+      "right": "Parmesan, freshly grated",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V047",
+      "left": "low-fat Parmesan",
+      "right": "Parmesan cheese",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V048",
+      "left": "shredded mozzarella",
+      "right": "whole mozzarella",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V049",
+      "left": "Parmesan rind",
+      "right": "2 tbsp Parmesan cheese, grated",
+      "expected": "no-match",
+      "stratum": "cheese",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V050",
+      "left": "crumbled feta",
+      "right": "feta block",
+      "expected": "ambiguous",
+      "stratum": "cheese",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V051",
+      "left": "150 g frozen edamame",
+      "right": "2 cups frozen edamame",
+      "expected": "match",
+      "stratum": "storage-form",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V052",
+      "left": "2 tsp dried marjoram",
+      "right": "1 tbsp dried marjoram",
+      "expected": "match",
+      "stratum": "storage-form",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V053",
+      "left": "100 g dried apricots",
+      "right": "200 g dried apricots",
+      "expected": "match",
+      "stratum": "storage-form",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V054",
+      "left": "fresh edamame",
+      "right": "frozen edamame",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V055",
+      "left": "\u2022 fresh marjoram",
+      "right": "dried marjoram",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V056",
+      "left": "fresh apricots",
+      "right": "dried apricots",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V057",
+      "left": "preserved lemons",
+      "right": "3 lemons, sliced",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V058",
+      "left": "sun-dried tomatoes",
+      "right": "2 tomatoes, diced",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V059",
+      "left": "smoked salmon",
+      "right": "fresh salmon",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V060",
+      "left": "freeze-dried raspberries",
+      "right": "fresh raspberries",
+      "expected": "no-match",
+      "stratum": "storage-form",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V061",
+      "left": "2 (300 g) packages button mushrooms",
+      "right": "150 g button mushrooms",
+      "expected": "match",
+      "stratum": "package-size",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V062",
+      "left": "2 (12 oz) blocks sharp cheddar",
+      "right": "300 g sharp cheddar",
+      "expected": "match",
+      "stratum": "package-size",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V063",
+      "left": "2 (500 g) bags frozen corn kernels",
+      "right": "3 cups frozen corn kernels",
+      "expected": "match",
+      "stratum": "package-size",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V064",
+      "left": "2 (28 oz) cans crushed tomatoes",
+      "right": "3 cans crushed tomatoes",
+      "expected": "match",
+      "stratum": "package-size",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V065",
+      "left": "2 400 g cans black beans",
+      "right": "3 cans black beans",
+      "expected": "match",
+      "stratum": "package-size",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V066",
+      "left": "1 (200 g) jar button mushrooms",
+      "right": "200 g button mushrooms",
+      "expected": "no-match",
+      "stratum": "package-size",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V067",
+      "left": "1 (8 oz) block smoked cheddar",
+      "right": "200 g sharp cheddar",
+      "expected": "no-match",
+      "stratum": "package-size",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V068",
+      "left": "1 (24 oz) bag dried corn kernels",
+      "right": "1 cup frozen corn kernels",
+      "expected": "no-match",
+      "stratum": "package-size",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V069",
+      "left": "1 can tomato puree",
+      "right": "1 can crushed tomatoes",
+      "expected": "no-match",
+      "stratum": "package-size",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V070",
+      "left": "1 (large) package button mushrooms",
+      "right": "200 g button mushrooms",
+      "expected": "ambiguous",
+      "stratum": "package-size",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V071",
+      "left": "3 cans chickpeas, drained",
+      "right": "2 cans chickpeas, rinsed",
+      "expected": "match",
+      "stratum": "canned",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V072",
+      "left": "2 (13.5 oz) cans coconut milk",
+      "right": "canned coconut milk",
+      "expected": "match",
+      "stratum": "canned",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V073",
+      "left": "3 15-ounce cans black beans, rinsed",
+      "right": "canned black beans",
+      "expected": "match",
+      "stratum": "canned",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V074",
+      "left": "2 cans of diced tomatoes",
+      "right": "3 (400 g) cans diced tomatoes",
+      "expected": "match",
+      "stratum": "canned",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V075",
+      "left": "canned black beans, drained and rinsed",
+      "right": "3 cans black beans",
+      "expected": "match",
+      "stratum": "canned",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V076",
+      "left": "dry black beans",
+      "right": "3 cans black beans, drained",
+      "expected": "no-match",
+      "stratum": "canned",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V077",
+      "left": "dried chickpeas",
+      "right": "3 cans chickpeas, rinsed",
+      "expected": "no-match",
+      "stratum": "canned",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V078",
+      "left": "light coconut milk",
+      "right": "2 cans coconut milk",
+      "expected": "no-match",
+      "stratum": "canned",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V079",
+      "left": "coconut cream",
+      "right": "canned coconut milk",
+      "expected": "no-match",
+      "stratum": "canned",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V080",
+      "left": "refried black beans",
+      "right": "canned black beans",
+      "expected": "no-match",
+      "stratum": "canned",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V081",
+      "left": "2 lb boneless skinless chicken breast, sliced",
+      "right": "1 lb boneless skinless chicken breast",
+      "expected": "match",
+      "stratum": "meat",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V082",
+      "left": "500 g skin-on salmon fillet, cubed",
+      "right": "600 g skin-on salmon fillet",
+      "expected": "match",
+      "stratum": "meat",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V083",
+      "left": "500 g pork tenderloin, thinly sliced",
+      "right": "400 g pork tenderloin",
+      "expected": "match",
+      "stratum": "meat",
+      "rationale": "Same explicitly identified purchased ingredient; preparation or quantity alone differs.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V084",
+      "left": "boneless skinless chicken breast",
+      "right": "bone-in skinless chicken breast",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V085",
+      "left": "boneless skin-on chicken thigh",
+      "right": "boneless skinless chicken thigh",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V086",
+      "left": "90% lean ground beef",
+      "right": "80% lean ground beef",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V087",
+      "left": "raw chicken breast",
+      "right": "cooked chicken breast",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V088",
+      "left": "fresh cod fillet",
+      "right": "frozen cod fillet",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V089",
+      "left": "cured pork loin",
+      "right": "pork loin, cubed",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V090",
+      "left": "ground lamb",
+      "right": "lamb shoulder, diced",
+      "expected": "no-match",
+      "stratum": "meat",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V091",
+      "left": "garlic butter",
+      "right": "garlic, grated",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V092",
+      "left": "basil pesto",
+      "right": "fresh basil leaves, torn",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V093",
+      "left": "egg salad",
+      "right": "2 whole eggs",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V094",
+      "left": "lemon pepper seasoning",
+      "right": "zest of 1 lemon",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V095",
+      "left": "onion soup mix",
+      "right": "1 yellow onion, chopped",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V096",
+      "left": "Parmesan sauce",
+      "right": "Parmesan, grated",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V097",
+      "left": "chicken thigh curry",
+      "right": "chicken thighs, cubed",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V098",
+      "left": "canned black bean soup",
+      "right": "canned black beans",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V099",
+      "left": "tomato and garlic sauce",
+      "right": "1 can tomatoes",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V100",
+      "left": "garlic infused oil",
+      "right": "2 garlic cloves, sliced",
+      "expected": "no-match",
+      "stratum": "compound",
+      "rationale": "Different explicit purchase form, ingredient, species, cut, storage state, or unapproved naming equivalence. Preserve distinction.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "V101",
+      "left": "fresh basil or cilantro, chopped",
+      "right": "fresh basil",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V102",
+      "left": "2 lemons or limes, juiced",
+      "right": "2 lemons",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V103",
+      "left": "Parmesan or pecorino, grated",
+      "right": "Parmesan",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V104",
+      "left": "chicken breast or thigh, cubed",
+      "right": "chicken breast",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V105",
+      "left": "canned chickpeas or black beans, rinsed",
+      "right": "canned chickpeas",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V106",
+      "left": "fresh or frozen spinach",
+      "right": "fresh spinach",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V107",
+      "left": "1 egg (or liquid egg substitute)",
+      "right": "1 whole egg",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V108",
+      "left": "scallions and/or chives",
+      "right": "green onions",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V109",
+      "left": "garlic, optional, or garlic paste",
+      "right": "2 garlic cloves",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V110",
+      "left": "canned diced or crushed tomatoes",
+      "right": "canned diced tomatoes",
+      "expected": "ambiguous",
+      "stratum": "alternatives",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V111",
+      "left": "2 cans fresh corn kernels",
+      "right": "fresh corn kernels",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V112",
+      "left": "1 can dried chickpeas",
+      "right": "dried chickpeas",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V113",
+      "left": "canned fresh basil",
+      "right": "fresh basil",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V114",
+      "left": "1 can frozen peas",
+      "right": "frozen peas",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V115",
+      "left": "frozen fresh cilantro",
+      "right": "fresh cilantro",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V116",
+      "left": "dried fresh oregano",
+      "right": "fresh oregano",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V117",
+      "left": "1 (15 oz) can fresh tomatoes",
+      "right": "canned tomatoes",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V118",
+      "left": "1 can fresh black beans",
+      "right": "canned black beans",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V119",
+      "left": "fresh dried apricots",
+      "right": "dried apricots",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "V120",
+      "left": "1 can fresh coconut milk",
+      "right": "canned coconut milk",
+      "expected": "ambiguous",
+      "stratum": "contradiction",
+      "rationale": "Source, alternative selection, purchase form, or conflicting explicit state is unresolved; exclude from binary metrics.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ perishables over pantry staples.
 | 3 | Recommendation explanations and user experience | **Done (2026-12-02)** |
 | 4 | Independent end-to-end validation | **PARTIAL (2026-12-02)** |
 | 4A | Frozen evaluation and canned tomato product-form correction | Implemented (2026-12-02) |
-| 4B | Preparation, package notation, safe equivalence and additional-ingredient wording | Open |
+| 4B | Conservative preparation/package equivalence and unmatched-ingredient wording | Local release gates passed in Prompt 4B.1 (2026-12-03) |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
 
@@ -53,7 +53,7 @@ full overlap results for existing selections. The existing cards and actions rem
 ## 2. Ingredient extraction pipeline
 
 `lib/recipeIngredientOverlap.ts` reuses the shared grocery preparation pipeline and applies a
-recommendation-specific projection for verified canned tomato products. Matching uses exact
+recommendation-specific projection for verified preparation equivalence and explicit product forms (Prompt 4B; §14). Matching uses exact
 recommendation identities:
 
 1. `parseRecipeContent(content).ingredients` (`lib/recipeContent.ts`): only the ingredient span, so
@@ -71,11 +71,17 @@ recommendation identities:
      `isKnownUnit`, with at least one numeric token (e.g. `2 cups` → `2 cup`, which `parseIngredient`
      keeps verbatim with high confidence because it has no noun). The spice `1 tsp cloves` → `clove`
      is kept.
-4. Project trusted canned tomato evidence from `can`/`cans`, explicit `canned`, or a can count
-   with a recognized parenthesized measurement. The recommendation identity and display name keep
-   the form. Conflicting or unrecognized tomato forms keep distinct text. See §13.
-5. Deduplication by identity within a recipe. The **first occurrence** keeps its name, category and
-   weight; order follows the recipe's ingredient order.
+4. Preserve explicit product forms before removing preparation wording. Contradictory canned/fresh,
+   canned/dried, canned/frozen, fresh/frozen, fresh/dried and frozen/dried descriptions abstain.
+   Recognize only verified package shapes using shared quantity/unit utilities. A recognized measured
+   can may be re-prepared through the same pipeline to resolve an otherwise doubled-quantity guard;
+   unrelated low-confidence lines remain excluded.
+5. Apply bounded preparation rules, the scallion alias and source-explicit citrus equivalence.
+   Keep compounds, alternatives and unverified forms distinct. Preserve authored display wording,
+   adding explicit canned evidence when the source establishes it. Canonical equivalent identities
+   receive consistent recommendation categories before weighting. See §14.
+6. Deduplicate complete recommendation identities. The **first occurrence** supplies the display
+   name; order follows the recipe's ingredient order. Category and weight do not depend on wording order.
 
 The default recommendation identity is the prepared item's `normalizedName`. Grocery merging
 continues to use that key for every ingredient.
@@ -203,21 +209,17 @@ More examples:
 
 ## 8. Known limitations (inherited from existing normalization; shared parser NOT changed)
 
-1. **Prep descriptors stay in the identity**, so these pairs do not match (false negatives):
-   - `2 cloves garlic, minced` → `garlic minced` vs `garlic`
-   - `chopped fresh basil` vs `fresh basil`
-   - `boneless skinless chicken thigh` vs `chicken thigh`
-   - `grated parmesan` vs `parmesan`
-   - `large egg` vs `egg`
-   - `lemon juiced` / `zest of 1 lemon` vs `lemon`
+1. **Preparation is evidence-bound.** The verified 4B families converge (§14), while unapproved
+   food families and product forms remain conservative. Bare `minced garlic` is not assumed to be
+   prepared fresh cloves; unspecified basil is not fresh basil; an unspecified chicken thigh is not
+   boneless/skinless chicken thigh. General cheese shredding and unmarked juice remain distinct.
 2. **Hyphens are preserved.** `extra-virgin olive oil` ≠ `extra virgin olive oil`, so the hyphenated
    spelling is **weight 1, not a staple**. Likewise `freshly ground black pepper` and
    `salt and pepper to taste` are weight-1 Spices, not staples. Expanding the staple list needs
    human approval.
-3. **Unresolved packaging text can enter the identity.** A supported line such as
-   `1 (14 oz) can diced tomatoes` produces `canned diced tomato`. Broader forms remain open.
-   `1 15 oz can diced tomatoes` still hits the shared low-confidence guard, and countable units
-   can still lose purchase evidence outside the tomato scope, as in `1 can black beans`.
+3. **Unresolved package shapes stay conservative.** Verified cans, measured mushroom packages,
+   sharp-cheddar blocks and frozen-corn bags converge (§14). Unrecognized measurements, containers,
+   products and word-number counts other than the verified `one` remain unnormalized.
 4. **Category quirks are inherited.**
    - `garlic salt` → Produce (a one-token tie resolved by rule order), so weight 3.
    - Bare `oregano` → Produce (3), but `dried oregano` → Spices (1).
@@ -246,7 +248,7 @@ More examples:
 - In Existing or Both, the unchanged engine ranks every available recipe against the union
   of positive-weight plan ingredients. Already-planned IDs are excluded. The first candidate
   occurrence wins when an ID repeats, and zero-overlap candidates remain eligible.
-- Policy `ingredient-overlap-v2` selects the first 30 eligible ranked candidates and
+- Policy `ingredient-overlap-v3` selects the first 30 eligible ranked candidates and
   up to 10 more. Each extra candidate gains one point for a known, unrepresented cuisine and
   one for a canonical, unrepresented category. Compare cuisines by case and collapsed
   whitespace. Blank, unknown, other, unspecified, n/a, none and null provide no new variety
@@ -349,17 +351,19 @@ metadata for its image, category and other card behavior.
 | Condition | Display |
 |---|---|
 | Plan has a matchable ingredient and candidate has positive overlap | “1 shared ingredient” or “N shared ingredients.” Up to six literal names are visible, and a counted disclosure shows every other name. |
-| Candidate has meaningful ingredients but zero overlap | “No shared non-staple ingredients found.” The additional ingredient disclosure remains available. |
+| Candidate has meaningful ingredients but zero overlap | “No shared non-staple ingredients found.” The unmatched ingredient disclosure remains available. |
 | Candidate has no meaningful ingredient evidence | “No matchable non-staple ingredients found for this recipe.” |
 | Plan has no meaningful ingredient evidence | “Ingredient comparison unavailable for this week’s plan.” This state takes precedence and hides ingredient comparisons. |
 | Only part of the plan has meaningful evidence | One note above the collection results explains that matches use the available evidence. |
 
-“Shared” means the same normalized identity appears in both recipe lists. “Additional”
-means a positive-weight candidate identity is absent from the planned recipe lists.
-The page explains the recipe-list comparison and common-staple exclusions once above the
-collection results. The “1 additional ingredient” or “N additional ingredients” disclosure
-starts collapsed and includes every name. A candidate with positive overlap and no additional
-ingredients shows “No additional matched ingredients outside your plan.”
+“Shared” means the same recommendation identity appears in both recipe lists. The internal
+`additionalIngredients` property contains positive-weight candidate identities without an identified
+plan match. Prompt 4B presents these as “unmatched ingredients,” reflecting comparison uncertainty.
+The page explains recipe-list comparison, common-staple exclusions and preparation/packaging
+limitations once above the collection results. The “1 unmatched ingredient” or “N unmatched
+ingredients” disclosure starts collapsed and includes every name, with “No matching ingredient was
+identified in your planned recipes.” A candidate with positive overlap and none unmatched shows
+“All matchable non-staple ingredients have a match in your plan.”
 
 Ingredient tags use each item’s exact display name and stable identity as its React key.
 Raw identity keys, ranking, weights, scores and weighted coverage are internal. The
@@ -468,3 +472,83 @@ effective recipes with no rank or shortlist movement. Additional evidence change
 Prompt 4B owns conservative preparation equivalence, explicitly bounded package notation,
 safe equivalence and additional-ingredient wording. Use the remaining cases listed in the
 verification report, and freeze new held-out pairs before tuning. Keep the initiative open.
+
+
+## 14. Prompt 4B normalization and verification (December 2, 2026)
+
+**Status: PASS for local release verification (December 3, 2026).** Prompt 4B.1 preserved the
+implementation and resolved the build and Firestore loopback restrictions. The production build
+passed, the complete suite passed with 2,314 tests and one intentional skip, and Chromium verified
+the existing Discover experience at 390 px and 1440 px with synthetic recipes and mocked responses.
+The broader initiative remains open.
+See [the complete remediation report](../audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md)
+for fixtures, per-stratum metrics, replay, exact remaining cases and Prompt 4C scope.
+
+### Recommendation-specific policy
+
+- Ordinary cloves/garlic-clove spelling and explicit trailing preparation converge to `garlic`.
+  Explicitly peeled/grated heads are supported. Generic `minced garlic`, jarred/paste/powder/salt,
+  black/roasted garlic and compounds do not become fresh cloves.
+- Explicit fresh basil leaves/chopping/tearing converge to `fresh basil`. Cilantro with an explicit
+  trailing preparation keeps its original fresh/unspecified marker. Fresh is never removed globally.
+- Ordinary whole/large chicken eggs and beaten/lightly beaten wording converge to `egg`. Whites,
+  yolks, liquid/powder products and other species stay distinct.
+- Parmesan, Parmesan cheese and ordinary grated/freshly grated preparation converge to `parmesan`.
+  Pre-grated/powdered, smoked, different fat, rind and other cheese varieties stay distinct. Explicit
+  halloumi cubing preserves halloumi with Dairy & Eggs priority; this is not a general cheese-form rule.
+- A whole trailing preparation clause (comma/semicolon; or a verified produce suffix without comma)
+  is removable only for the explicit allium/avocado/radish/potato/fennel/celery/chard/parsnip/kumquat
+  families in the engine, and exact supported meat/citrus/cheese/herb products. The sole name alias
+  is `green onion` → `scallion`. No fuzzy, substring, substitution or general synonym system exists.
+- Supported chicken cuts, pork cuts and salmon/cod fillets retain the complete bone/skin, cut,
+  fresh/frozen/raw/cooked qualifiers. Leading numeric fat percentages and ground-meat ratios are
+  restored from source because the grocery quantity parser can otherwise remove them.
+- `juice/zest of <positive quantity> lemon/lime`, explicit whole-fruit juicing/zesting, and fresh
+  juice explicitly sourced from the same whole fruit converge to that fruit. Generic/bottled juice,
+  purchased zest, extract and concentrate do not. No remaining-quantity claim is made.
+- Explicit plain/measured cans of chickpeas, black beans, coconut milk and the existing 4A tomato
+  products converge per product; drained/rinsed preparation may be ignored. Measurements must be
+  recognized by the shared utilities. Numeric can counts and the verified word `one` are supported.
+  Canned categories are Canned & Jarred/1; unknown can forms retain their form markers.
+- Only measured package/button-mushroom, block/sharp-cheddar and bag/frozen-corn-kernel pairs are
+  quantity-only extensions. Jar/bottle/box is not a general quantity alias. Frozen corn keeps its
+  current Produce priority; no global perishability or staple policy changes.
+- Contradictory storage forms are excluded from matchable profiles. Alternatives and compounds
+  cannot pass the whole-product whitelist. Source ingredient text and shared grocery keys never change.
+- Equivalent identities receive a fixed verified category before the existing 0/1/3 weight policy.
+  The first equivalent occurrence preserves its accurate display name; canned names retain explicit
+  canned wording. This prevents line order and plan/candidate direction from changing the score.
+
+Policy version is `ingredient-overlap-v3`, invalidating old in-memory contexts through the existing
+cache key. API schema remains **2**, full-catalog ranking and the 30+10 allocation are unchanged.
+There are no added Firestore reads, listeners, AI calls, dependencies or persistence contracts.
+
+### Evidence wording
+
+The disclosure says **1 unmatched ingredient / N unmatched ingredients**, with list label
+**Unmatched ingredients** and explanation **No matching ingredient was identified in your planned
+recipes.** With none unmatched it says **All matchable non-staple ingredients have a match in your
+plan.** Once per existing-results section: **Ingredient matches compare recipe lists, not your
+available pantry stock. Common staples are excluded. Preparation and packaging differences can
+affect matches.** Internal `additionalIngredients` and component props are unchanged.
+
+### Verification and remaining work
+
+Historical challenge TP/FN: **25/39 → 64/0**; development **6/7 → 12/1**; known holdout v1
+**28/13 → 41/0**. The new author-created, frozen 120-case holdout v2 has **35 TP / 0 FP / 58 TN /
+4 FN / 23 ambiguous**, recall **89.7%**. It is not blinded or a catalog-wide accuracy estimate.
+No valid evaluated matches were lost. Original protected 14/14 and new protected 12/12 remain
+non-matches. All ambiguous evaluation pairs are unmatched after 4B, including H103.
+
+The same 288-recipe snapshot and 12 scenarios remain usable at 286 profiles. Unique identities
+fall 2,217 → 2,111. Full replay measures score/evidence and shortlist movement; 11/12 scenarios
+change top-three membership. Source checking found and repaired one punctuation-asymmetric red-onion
+match; a separate line-level audit then found zero lost prior shared relationships. Shared grocery
+preparation remains byte-equivalent across **3,834 rows** (3,739 non-null). No new production data
+was fetched and no paid live AI was called. Deterministic changes do not establish improved live
+culinary recommendations; that belongs to Prompt 4D.
+
+D03 (unrecognized `pinches`), and held-out preparation for carrot, cucumber, turnip and zucchini
+remain deferred. No new grammar was added for these. Prompts 4C–4E remain open: IR-05 cache/CPU,
+IR-06 async announcements, IR-07 shared logging and IR-09 retry recovery are scoped in the report;
+IR-08 shared RecipeCard layout is separate. No Prompt 4C fixes are implemented here.

@@ -206,7 +206,8 @@ describe('ingredient identity — purchase distinctions are preserved', () => {
 
   it('never matches by substring', () => {
     expect(sharedBetween(['1 onion', 'pepper', 'oil', '1 cup cheese'], ['1 red onion', '1 bell pepper', 'sesame oil', '1 cup cream cheese'])).toEqual([])
-    expect(sharedBetween(['2 cloves garlic, minced'], ['3 cloves garlic'])).toEqual([])
+    // Prompt 4B: explicit preparation now shares the verified garlic identity.
+    expect(sharedBetween(['2 cloves garlic, minced'], ['3 cloves garlic'])).toEqual(['garlic'])
   })
 
   it('identifies staples by exact normalized identity only', () => {
@@ -280,7 +281,7 @@ describe('rankRecipesByIngredientOverlap — scoring', () => {
   })
 
   it('reports exact additional ingredient evidence, excluding staples', () => {
-    expect(ids(bowl.additionalIngredients)).toEqual(['rice', 'black bean'])
+    expect(ids(bowl.additionalIngredients)).toEqual(['rice', 'canned black bean'])
     expect(bowl.additionalIngredients.every(i => i.weight > 0)).toBe(true)
   })
 
@@ -383,7 +384,7 @@ describe('rankRecipesByIngredientOverlap — ranking', () => {
     const results = rankRecipesByIngredientOverlap([], [CUMIN_RICE, BURRITO_BOWL, AGLIO_OLIO])
     expect(results.map(r => r.recipeId)).toEqual(['aglio-olio', 'burrito-bowl', 'cumin-rice'])
     expect(results.every(r => r.weightedOverlapScore === 0 && r.sharedIngredients.length === 0)).toBe(true)
-    expect(ids(results[1].additionalIngredients)).toEqual(['chicken thigh', 'rice', 'black bean', 'cilantro', 'lime'])
+    expect(ids(results[1].additionalIngredients)).toEqual(['chicken thigh', 'rice', 'canned black bean', 'cilantro', 'lime'])
   })
 
   it('handles an empty candidate list', () => {
@@ -523,6 +524,12 @@ describe('recommendation canned tomato forms', () => {
   ])('retains the distinguishing text in %s', (left, right) => {
     const a = profile('plan', [left])
     const b = profile('candidate', [right])
+    // Prompt 4B abstains on contradictory source evidence, preserving 4A safety.
+    if (/\bfresh\b/.test(left)) {
+      expect(a.ingredients).toEqual([])
+      expect(rankRecipesByIngredientOverlap([a], [b])[0].sharedIngredientCount).toBe(0)
+      return
+    }
     expect(a.ingredients).toHaveLength(1)
     expect(a.ingredients[0].identity).toContain('can')
     expect(a.ingredients[0].identity).not.toBe(b.ingredients[0].identity)
@@ -568,4 +575,123 @@ describe('recommendation canned tomato forms', () => {
       { identity: 'chicken breast', name: 'chicken breasts', category: 'Meat & Seafood', weight: 3 },
     ])
   })
+})
+
+// Prompt 4B development cases: each positive family has adjacent negative controls.
+describe('recommendation-only conservative normalization', () => {
+  const positivePairs = [
+    ['4 cloves garlic', '2 garlic cloves, finely chopped'],
+    ['4 cloves garlic', '1 head garlic, grated'],
+    ['4 cloves garlic', '½ head of garlic, peeled'],
+    ['4 cloves garlic', '1 tablespoon garlic; grated'],
+    ['fresh basil', '1 cup fresh basil leaves, torn'],
+    ['fresh basil', 'Chopped fresh basil, for serving'],
+    ['cilantro', '¼ cup cilantro, chopped'],
+    ['1 egg', '2 large eggs, lightly beaten'],
+    ['1 egg', '2 whole eggs, beaten'],
+    ['Parmesan', '½ cup freshly grated Parmesan cheese'],
+    ['Parmesan', '1 cup Parmesan, grated'],
+    ['1 lemon', 'juice of 1 lemon'],
+    ['2 lemons', '2 tablespoons fresh lemon juice (from about ½ lemon)'],
+    ['2 limes', '1 lime, zested and juiced'],
+    ['2 scallions', '3 green onions, thinly sliced'],
+    ['1 red onion', '½ red onion, finely diced'],
+    ['2 avocados', '1 avocado, sliced'],
+    ['1 lb boneless, skinless chicken breasts', '2 lb boneless skinless chicken breasts, cubed'],
+    ['canned chickpeas', 'one 14-ounce can chickpeas, drained'],
+    ['1 can black beans', '1 15 oz can black beans, rinsed and drained'],
+    ['canned coconut milk', '1 14 ounce can coconut milk'],
+    ['canned diced tomatoes', '1 15 oz can diced tomatoes'],
+    ['200 g button mushrooms', '1 (250 g) package button mushrooms'],
+    ['200 g sharp cheddar\n1 cup frozen corn kernels', '1 (8 oz) block sharp cheddar\n1 (24 oz) bag frozen corn kernels'],
+  ]
+  it.each(positivePairs)('safely shares %s with %s in both directions', (left, right) => {
+    const a = profile('a', left.split('\n')), b = profile('b', right.split('\n'))
+    const forward = rankRecipesByIngredientOverlap([a], [b])[0]
+    const reverse = rankRecipesByIngredientOverlap([b], [a])[0]
+    expect(forward.sharedIngredientCount).toBeGreaterThan(0)
+    expect(forward.weightedOverlapScore).toBe(reverse.weightedOverlapScore)
+    expect(ids(forward.sharedIngredients)).toEqual(ids(reverse.sharedIngredients))
+    for (const item of forward.sharedIngredients) {
+      expect(a.ingredients.find(row => row.identity === item.identity)).toMatchObject({ category: item.category, weight: item.weight })
+    }
+  })
+
+  it.each([
+    ['2 garlic cloves, minced', 'minced garlic'],
+    ['2 garlic cloves', 'jarred minced garlic'],
+    ['2 garlic cloves', 'garlic paste\ngarlic powder\ngarlic salt\nblack garlic\nroasted garlic'],
+    ['fresh basil, chopped', 'basil\nfrozen basil\ndried basil\nbasil pesto'],
+    ['cilantro, chopped', 'fresh cilantro\ncilantro paste'],
+    ['eggs, beaten', 'egg whites\negg yolks\nliquid eggs\npowdered eggs\nduck eggs'],
+    ['Parmesan, grated', 'pre-grated Parmesan\npowdered Parmesan\nsmoked Parmesan\nlow-fat Parmesan\nParmesan rind'],
+    ['sharp cheddar', 'shredded sharp cheddar'],
+    ['1 yellow onion, diced', 'red onion\npickled yellow onion\nfrozen diced yellow onion'],
+    ['1 lemon, juiced', 'lemon juice\nbottled lemon juice\npurchased lemon zest\nlemon extract\nlemon concentrate'],
+    ['1 lime, juiced', '1 lemon, juiced'],
+    ['boneless skinless chicken thighs, cubed', 'bone-in skinless chicken thighs\nboneless skin-on chicken thighs\nboneless skinless chicken breasts'],
+    ['90% lean ground beef\n90/10 ground beef', '80% lean ground beef\n80/20 ground beef\nbeef steak'],
+    ['fresh salmon fillet, cubed', 'frozen salmon fillet\nsmoked salmon fillet\ncooked salmon fillet'],
+    ['1 can black beans, rinsed', 'dried black beans\nrefried black beans\nfresh black beans'],
+    ['canned coconut milk', 'light canned coconut milk\ncoconut cream\nfresh coconut milk'],
+    ['1 (250 g) package button mushrooms', '1 (250 g) jar button mushrooms'],
+    ['1 can tomatoes', '1 can whole tomatoes\n1 can diced tomatoes\n1 can tomato sauce'],
+  ])('protects %s from %s', (left, right) => {
+    const a = profile('a', left.split('\n')), b = profile('b', right.split('\n'))
+    expect(rankRecipesByIngredientOverlap([a], [b])[0].sharedIngredientCount).toBe(0)
+    expect(rankRecipesByIngredientOverlap([b], [a])[0].sharedIngredientCount).toBe(0)
+  })
+
+  it('abstains on contradictory can/fresh, can/dried and fresh/frozen descriptions', () => {
+    expect(profile('a', ['1 can fresh sweet corn', '1 can fresh tomatoes', '1 can dried chickpeas', 'fresh frozen basil']).ingredients).toEqual([])
+    const a = profile('a', ['1 can fresh sweet corn'])
+    for (const line of ['fresh sweet corn', 'canned sweet corn', '1 can sweet corn']) {
+      expect(rankRecipesByIngredientOverlap([a], [profile('b', [line])])[0].sharedIngredientCount).toBe(0)
+    }
+  })
+  it('keeps compound ingredients and optional alternatives out of whole-food equivalence', () => {
+    const a = profile('a', ['garlic butter', 'fresh basil or cilantro, chopped', 'eggs or egg whites', '1 can diced or crushed tomatoes'])
+    const b = profile('b', ['garlic', 'fresh basil', 'egg', 'canned diced tomatoes'])
+    expect(rankRecipesByIngredientOverlap([a], [b])[0].sharedIngredientCount).toBe(0)
+  })
+  it('deduplicates normalized aliases after identity construction, preserving first display wording', () => {
+    const p = profile('a', ['2 garlic cloves, minced', '3 cloves garlic', '1 head garlic, grated'])
+    expect(p.ingredients).toEqual([{ identity: 'garlic', name: 'garlic cloves, minced', category: 'Produce', weight: 3 }])
+  })
+  it('keeps alias triples transitive without collapsing different purchase forms', () => {
+    const p = profile('a', ['Parmesan', 'grated Parmesan', 'Parmesan cheese, grated', 'pre-grated Parmesan'])
+    expect(identities(p)).toEqual(['parmesan', 'pre-grated parmesan'])
+    const herbs = profile('b', ['scallions', 'green onions', 'green onions, chopped', 'green onion powder'])
+    expect(identities(herbs)).toEqual(['scallion', 'green onion powder'])
+  })
+  it('keeps score, coverage and categories independent of equivalent line order', () => {
+    const lines = ['1 head garlic, grated', '2 cloves garlic', 'grated Parmesan', 'Parmesan cheese', 'rice']
+    const planned = profile('p', ['garlic', 'Parmesan'])
+    const first = rankRecipesByIngredientOverlap([planned], [profile('a', lines)])[0]
+    const reversed = rankRecipesByIngredientOverlap([planned], [profile('a', lines.toReversed())])[0]
+    for (const r of [first, reversed]) expect(r).toMatchObject({ sharedIngredientCount: 2, weightedOverlapScore: 6, weightedCoverage: 6 / 7 })
+  })
+  it('preserves accurate source display while correcting explicit package display', () => {
+    const p = profile('a', ['1 lemon, juiced', '1 (15 oz) can black beans, rinsed'])
+    expect(p.ingredients.map(i => i.name)).toEqual(['lemon, juiced', 'canned black beans, rinsed'])
+  })
+  it('retains artifact, measurement-only and unrelated low-confidence guards', () => {
+    expect(identities(profile('a', ['For the sauce:', 'https://example.com/food', '2 cups', '6 4 ears corn', '2 cloves garlic']))).toEqual(['garlic'])
+  })
+  it('remains deterministic and immutable with source-aware package and preparation evidence', () => {
+    const input = deepFreeze({ recipeId: 'a', title: 'A', content: recipeContent(['1 15 oz can black beans', '2 garlic cloves, minced']) })
+    const before = JSON.stringify(input)
+    expect(buildRecipeIngredientProfile(input)).toEqual(buildRecipeIngredientProfile(input))
+    expect(JSON.stringify(input)).toBe(before)
+  })
+})
+
+
+it('preserves a historical red-onion match across preparation punctuation variants', () => {
+  const lines = ['½ red onion, thinly sliced', '1/4 cup red onion thinly sliced', '1 red onion; thinly sliced']
+  for (const left of lines) for (const right of lines) {
+    const result = rankRecipesByIngredientOverlap([profile('a', [left])], [profile('b', [right])])[0]
+    expect(result).toMatchObject({ sharedIngredientCount: 1, weightedOverlapScore: 3, weightedCoverage: 1 })
+    expect(ids(result.sharedIngredients)).toEqual(['red onion'])
+  }
 })

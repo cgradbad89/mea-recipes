@@ -3,7 +3,7 @@
 // See docs/ingredient-aware-recommendations.md and PRD §5.27.
 //
 // Discover supplies effective recipe content. The engine uses shared grocery
-// preparation and preserves verified canned tomato forms in recommendation
+// preparation and projects verified preparation and product forms into recommendation
 // evidence. "Shared ingredient" means the same exact recommendation identity
 // appears in both recipes. AI handles culinary judgment separately.
 
@@ -108,39 +108,142 @@ function isMeasurementOnlyIdentity(identity: string): boolean {
 }
 
 const TOMATO_PRODUCT = /^(?:(?:diced|crushed|whole(?: peeled)?(?: plum)?|fire[- ]roasted(?: diced| crushed)?|(?:diced|crushed) fire[- ]roasted) )?tomato$/
-const PARENTHESIZED_CAN = /^\s*(?:[-*•·]+\s*)?[1-9]\d*\s*\((\d+(?:\.\d+)?)\s*(?:[-–]\s*)?([a-z]+\.?)\)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i
+// Package SHAPES only. Quantity/unit meaning stays with ingredientParser.
+const MEASURED_PACKAGE = /^\s*(?:[-*•·]+\s*)?(\d+|one)\s*(?:\((\d+(?:\.\d+)?)\s*[-–]?\s*([a-z]+\.?)\)|(\d+(?:\.\d+)?)\s*[-–]?\s*([a-z]+\.?))\s+(cans?|packages?|pkgs?|blocks?|bags?)\s+(?:of\s+)?(.+)$/i
 
-/** Recognize a can count followed by one explicit package measurement. */
-function parenthesizedCanContents(raw: string): string | undefined {
-  const match = raw.match(PARENTHESIZED_CAN)
+function measuredPackage(raw: string): { container: string; contents: string } | undefined {
+  const match = raw.match(MEASURED_PACKAGE)
   if (!match) return undefined
-  const [, size, measure, container, contents] = match
-  const quantity = parseQuantityNumber(size)
-  if (!quantity || !measurementDimension(measure) || unitCanonical(container) !== 'C:can') return undefined
-  return contents
+  const [, count, parentSize, parentUnit, size, measure, container, contents] = match
+  if (!(parseQuantityNumber(count.toLowerCase() === 'one' ? '1' : count)! > 0) ||
+      !(parseQuantityNumber(parentSize ?? size)! > 0) || !measurementDimension(parentUnit ?? measure)) return undefined
+  return { container: container.toLowerCase().replace(/s$/, ''), contents }
+}
+
+const PREPARATION = '(?:(?:finely|thinly|roughly|lightly|freshly) )?(?:chopped|diced|sliced|minced|peeled|cubed|rinsed|scrubbed|halved|grated|torn|beaten|juiced|zested|separated)'
+const PRODUCE_PREPARATION_SUFFIX = new RegExp(`^(.+?)\\s+${PREPARATION}(?:(?:\\s+and\\s+|,\\s*)${PREPARATION})*\\.?$`, 'i')
+const PREPARATION_CLAUSE = new RegExp(`^(.+?)[,;]\\s*${PREPARATION}(?:(?:\\s+and\\s+|,\\s*)${PREPARATION})*\\.?$`, 'i')
+const PRODUCE_PRODUCT = /^(?:(?:yellow|red|white) onion|onion|avocado|scallion|green onion|shallot|(?:large )?leek|radish|(?:russet |sweet )?potato|fennel(?: bulb)?|celery(?: stalk)?|swiss chard|parsnip|kumquat)$/
+const MEAT_PRODUCT = /^(?:(?:boneless|bone-in|skinless|skin-on|raw|cooked|fresh|frozen) )*(?:chicken (?:breast|thigh)|pork (?:shoulder|loin|tenderloin)|(?:salmon|cod) fillet)$/
+
+/** Strip an entire verified preparation clause, never arbitrary modifier words. */
+function preparationNoun(name: string): { noun: string; prepared: boolean } {
+  const match = name.match(PREPARATION_CLAUSE)
+  const suffix = !match ? name.match(PRODUCE_PREPARATION_SUFFIX) : null
+  const verifiedSuffix = suffix && PRODUCE_PRODUCT.test(normalizeNoun(suffix[1])) ? suffix : null
+  return { noun: normalizeNoun(match?.[1] ?? verifiedSuffix?.[1] ?? name), prepared: !!(match || verifiedSuffix) }
+}
+
+function hasConflictingForms(text: string, canned: boolean): boolean {
+  const fresh = /\bfresh\b/.test(text)
+  const frozen = /\bfrozen\b/.test(text)
+  const dried = /\b(?:dried|dry|dehydrated|powdered)\b/.test(text)
+  return (canned && (fresh || frozen || dried)) || (fresh && (frozen || dried)) || (frozen && dried)
+}
+
+function cannedProduct(contents: string): string | undefined {
+  const noun = normalizeNoun(contents.replace(/^canned\s+/i, ''))
+    .replace(/ (?:drained and rinsed|rinsed and drained|drained|rinsed)$/, '')
+  if (TOMATO_PRODUCT.test(noun) || /^(?:chickpea|black bean|coconut milk)$/.test(noun)) return noun
+  return undefined
 }
 
 function recommendationIngredient(
   raw: string,
   { unit, normalizedName, name, category }: PreparedGroceryItem,
-): Omit<IngredientOverlapItem, 'weight'> {
-  const prepared = { identity: normalizedName, name, category }
-  if (!/\btomato\b/.test(normalizedName)) return prepared
+): Omit<IngredientOverlapItem, 'weight'> | null {
+  const original = { identity: normalizedName, name, category }
+  // A leading fat percentage/ratio can be parsed as a quantity. Restore this
+  // purchase evidence locally; never alter shared grocery quantity parsing.
+  const sourceText = raw.replace(/^\s*[-*•·]+\s*/, '').trim()
+  const percent = sourceText.match(/^(\d+(?:\.\d+)?)\s*(?:%|percent)\s+(.+)$/i)
+  if (percent && parseQuantityNumber(percent[1]) !== null) {
+    return { ...original, identity: `${percent[1]}% ${normalizeNoun(percent[2])}`, name: sourceText }
+  }
+  const ratio = sourceText.match(/^(\d+)\s*\/\s*(\d+)\s+((?:lean )?ground (?:beef|pork|turkey|chicken))$/i)
+  if (ratio) return { ...original, identity: `${ratio[1]}/${ratio[2]} ${normalizeNoun(ratio[3])}`, name: sourceText }
 
+  const pack = measuredPackage(raw)
   const plainCan = unitCanonical(unit) === 'C:can'
-  const contents = plainCan ? name : parenthesizedCanContents(raw)
-  if (!contents && !/^canned\s+/i.test(name)) return prepared
-
-  const productName = (contents ?? name).replace(/^canned\s+/i, '')
-  const productIdentity = normalizeNoun(productName)
-  if (TOMATO_PRODUCT.test(productIdentity)) {
-    return { identity: `canned ${productIdentity}`, name: `canned ${productName}`, category: 'Canned & Jarred' }
+  const explicitCanned = /^canned\s+/i.test(name)
+  const canned = plainCan || pack?.container === 'can' || explicitCanned
+  const text = raw.toLowerCase()
+  // Do not guess which conflicting storage form or alternative was intended.
+  if (hasConflictingForms(text, canned)) return null
+  if (/\b(?:or|and\/or)\b|\//.test(name)) {
+    return canned ? { ...original, identity: `can ${normalizedName}`, name: `${unit || 'can'} ${name}` } : original
   }
 
-  // A parsed can can carry conflicting descriptors or alternatives. Keep its
-  // container in the exact identity so it cannot match an unmarked tomato line.
-  if (plainCan) return { ...prepared, identity: `can ${normalizedName}`, name: `${unit} ${name}` }
-  return prepared
+  if (canned) {
+    const contents = pack?.container === 'can' ? pack.contents : name
+    const product = cannedProduct(contents)
+    if (product) {
+      // Preserve authored wording, but make the actual can evidence visible.
+      const display = contents.replace(/^canned\s+/i, '')
+      return { identity: `canned ${product}`, name: `canned ${display}`, category: 'Canned & Jarred' }
+    }
+    // Unknown canned forms retain their form; no cross-form aliasing.
+    return { ...original, identity: `can ${normalizedName}`, name: plainCan ? `${unit} ${name}` : name }
+  }
+
+  // Measured non-can containers are quantity-only for these three verified pairs.
+  if (pack) {
+    const noun = normalizeNoun(pack.contents)
+    const verified = (pack.container === 'package' || pack.container === 'pkg') && noun === 'button mushroom'
+      || pack.container === 'block' && noun === 'sharp cheddar'
+      || pack.container === 'bag' && noun === 'frozen corn kernel'
+    if (!verified) return original
+    return { identity: noun, name: pack.contents, category: noun === 'sharp cheddar' ? 'Dairy & Eggs' : 'Produce' }
+  }
+
+  // Containers cannot turn a preserved garlic/herb/meat/produce purchase into
+  // an unmarked fresh product. Ordinary package/bunch/head/clove units survive
+  // the shared preparation contract. Do not change mustard's existing jar use.
+  if (['C:jar', 'C:bottle', 'C:box'].includes(unitCanonical(unit) ?? '') &&
+      /\b(?:garlic|basil|cilantro|onion|chicken|tomato|mushroom)\b/.test(normalizedName)) {
+    return { ...original, identity: `${unitCanonical(unit)!.slice(2)} ${normalizedName}`, name: `${unit} ${name}` }
+  }
+
+  // Whole-fruit source evidence is required for extracted citrus parts.
+  const source = name.match(/^(?:juice|zest) of (.+?) (lemons?|limes?)$/i)
+  if (source && parseQuantityNumber(source[1])! > 0) {
+    return { identity: normalizeNoun(source[2]), name, category: 'Produce' }
+  }
+  const juiceSource = name.match(/^fresh (lemon|lime) juice \(from (?:about )?(.+?) (lemons?|limes?)\)$/i)
+  if (juiceSource && normalizeNoun(juiceSource[1]) === normalizeNoun(juiceSource[3]) && parseQuantityNumber(juiceSource[2])! > 0) {
+    return { identity: normalizeNoun(juiceSource[1]), name, category: 'Produce' }
+  }
+
+  const { noun, prepared: explicitPreparation } = preparationNoun(name)
+  // Head garlic needs explicit preparation. Bare "minced garlic" can be a
+  // purchased product and deliberately has no prefix-removal rule.
+  if (/^garlic(?: clove)?$/.test(noun) &&
+      (unitCanonical(unit) !== 'C:head' || explicitPreparation)) {
+    return { identity: 'garlic', name, category: 'Produce' }
+  }
+  if (/^(?:whole |large )?egg$/.test(noun)) {
+    return { identity: 'egg', name, category: 'Dairy & Eggs' }
+  }
+  if (/^(?:(?:freshly )?grated )?parmesan(?: cheese)?$/.test(noun)) {
+    return { identity: 'parmesan', name, category: 'Dairy & Eggs' }
+  }
+  // Basil requires the explicit fresh marker. Unspecified cilantro remains
+  // its own identity; fresh cilantro never collapses into it.
+  const herb = noun.replace(/^(?:chopped|torn) /, '').replace(/ for serving$/, '')
+  if (/^fresh basil(?: leaf)?$/.test(herb)) {
+    return { identity: 'fresh basil', name, category: 'Produce' }
+  }
+  if (/^(?:fresh )?cilantro$/.test(noun)) {
+    return { identity: noun, name, category: 'Produce' }
+  }
+  if (PRODUCE_PRODUCT.test(noun)) {
+    const identity = noun === 'green onion' ? 'scallion' : noun
+    return { identity, name, category: 'Produce' }
+  }
+  if (/^(?:lemon|lime)$/.test(noun)) return { identity: noun, name, category: 'Produce' }
+  if (noun === 'halloumi') return { identity: noun, name, category: 'Dairy & Eggs' }
+  if (MEAT_PRODUCT.test(noun)) return { identity: noun, name, category: 'Meat & Seafood' }
+  return original
 }
 
 /**
@@ -152,8 +255,8 @@ function recommendationIngredient(
  * ingredient span is read), lines the parser resolves with 'low' confidence,
  * and measurement-only lines. Nothing is inferred from the title or method.
  *
- * Deduplication: first occurrence of each normalized identity wins (its name,
- * category and weight are kept); later lines with the same identity are
+ * Deduplication: first occurrence of each recommendation identity supplies its
+ * display name; canonical category and weight are consistent. Later lines are
  * dropped. Order follows the recipe's ingredient order.
  */
 export function buildRecipeIngredientProfile(
@@ -170,10 +273,17 @@ export function buildRecipeIngredientProfile(
   const seen = new Set<string>()
   const ingredients: IngredientOverlapItem[] = []
   for (const raw of lines) {
-    const prepared = prepareGroceryItem({ raw, rejectContentArtifacts: true })
+    let prepared = prepareGroceryItem({ raw, rejectContentArtifacts: true })
+    // Recover only a verified measured-can shape before applying the existing
+    // confidence guard; unrelated doubled quantities remain excluded.
+    const pack = measuredPackage(raw)
+    if (prepared?.confidence === 'low' && pack?.container === 'can' && cannedProduct(pack.contents)) {
+      prepared = prepareGroceryItem({ raw: `1 can ${pack.contents}`, rejectContentArtifacts: true })
+    }
     if (!prepared || prepared.confidence !== 'high') continue
     if (!prepared.normalizedName || isMeasurementOnlyIdentity(prepared.normalizedName)) continue
     const item = recommendationIngredient(raw, prepared)
+    if (!item) continue
     const { identity, category } = item
     if (seen.has(identity)) continue
     seen.add(identity)

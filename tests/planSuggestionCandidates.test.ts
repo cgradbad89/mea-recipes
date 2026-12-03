@@ -31,7 +31,7 @@ const ids = (selected: readonly RankedPlanSuggestionCandidate[]) => selected.map
 
 describe('selectPlanSuggestionCandidates', () => {
   it('advances the scoring policy version with the version 2 transport contract', () => {
-    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v2')
+    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v3')
     expect(PLAN_SUGGESTIONS_VERSION).toBe(2)
   })
 
@@ -148,4 +148,12 @@ describe('selectPlanSuggestionCandidates', () => {
     expect(selectPlanSuggestionCandidates(ranked, planned)).toEqual(selectPlanSuggestionCandidates(ranked, planned))
     expect(JSON.stringify([ranked, planned])).toBe(before)
   })
+})
+
+it('changes cache keys from v2 while preserving the exact transport version and shortlist allocation', async () => {
+  const { aiCacheKey } = await import('@/lib/aiConfig')
+  const context = ['owner', 'week', { schemaVersion: PLAN_SUGGESTIONS_VERSION }]
+  expect(aiCacheKey('plan-suggestions', JSON.stringify([PLAN_SUGGESTION_POLICY_VERSION, ...context])))
+    .not.toBe(aiCacheKey('plan-suggestions', JSON.stringify(['ingredient-overlap-v2', ...context])))
+  expect([MAX_OVERLAP_CANDIDATES, MAX_VARIETY_CANDIDATES, PLAN_SUGGESTIONS_VERSION]).toEqual([30, 10, 2])
 })

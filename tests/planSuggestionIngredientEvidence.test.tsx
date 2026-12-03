@@ -75,40 +75,40 @@ describe('PlanSuggestionIngredientEvidence', () => {
     expect(remaining.details.open).toBe(true)
     expect(within(screen.getByRole('list', { name: 'More shared ingredients' })).getAllByRole('listitem')
       .map(item => item.textContent)).toEqual(['Zucchini', 'Corn tortillas'])
-    expect(disclosure('1 additional ingredient').details.open).toBe(false)
+    expect(disclosure('1 unmatched ingredient').details.open).toBe(false)
   })
 
   it('uses a singular additional count and starts collapsed', () => {
     show(overlap([lime], [pepper]))
-    expect(disclosure('1 additional ingredient').details.open).toBe(false)
+    expect(disclosure('1 unmatched ingredient').details.open).toBe(false)
   })
 
   it('uses a plural additional count and shows every name when expanded', () => {
     show(overlap([lime], [basil, pepper]))
-    const additional = disclosure('2 additional ingredients')
+    const additional = disclosure('2 unmatched ingredients')
     fireEvent.click(additional.summary)
     expect(additional.details.open).toBe(true)
-    expect(within(screen.getByRole('list', { name: 'Additional ingredients' })).getAllByRole('listitem')
+    expect(within(screen.getByRole('list', { name: 'Unmatched ingredients' })).getAllByRole('listitem')
       .map(item => item.textContent)).toEqual(['Thai Basil', 'red bell peppers, sliced'])
   })
 
-  it('defines additional ingredients in terms of the plan’s recipe lists', () => {
+  it('defines unmatched ingredients in terms of the plan’s recipe lists', () => {
     show(overlap([lime], [basil]))
-    fireEvent.click(disclosure('1 additional ingredient').summary)
-    expect(screen.getByText('These ingredients aren’t listed in your planned recipes.')).toBeTruthy()
+    fireEvent.click(disclosure('1 unmatched ingredient').summary)
+    expect(screen.getByText('No matching ingredient was identified in your planned recipes.')).toBeTruthy()
   })
 
-  it('describes a positive match with no additional ingredients', () => {
+  it('describes a positive match with no unmatched ingredients', () => {
     const { container } = show(overlap([lime]))
-    expect(screen.getByText('No additional matched ingredients outside your plan.')).toBeTruthy()
+    expect(screen.getByText('All matchable non-staple ingredients have a match in your plan.')).toBeTruthy()
     expect(container.querySelector('details')).toBeNull()
   })
 
-  it('distinguishes a valid zero-overlap comparison and keeps additional ingredients available', () => {
+  it('distinguishes a valid zero-overlap comparison and keeps unmatched ingredients available', () => {
     show(overlap([], [lime]))
     expect(screen.getByText('No shared non-staple ingredients found.')).toBeTruthy()
-    fireEvent.click(disclosure('1 additional ingredient').summary)
-    expect(within(screen.getByRole('list', { name: 'Additional ingredients' })).getByText('Lime')).toBeTruthy()
+    fireEvent.click(disclosure('1 unmatched ingredient').summary)
+    expect(within(screen.getByRole('list', { name: 'Unmatched ingredients' })).getByText('Lime')).toBeTruthy()
   })
 
   it('shows only unavailable candidate evidence for two empty lists', () => {
@@ -136,7 +136,7 @@ describe('PlanSuggestionIngredientEvidence', () => {
     const longName = 'longunbrokeningredient'.repeat(12)
     const additionalName = longName + ' alternative'
     show(overlap([ingredient(longName)], [ingredient(additionalName)]))
-    fireEvent.click(disclosure('1 additional ingredient').summary)
+    fireEvent.click(disclosure('1 unmatched ingredient').summary)
     for (const name of [longName, additionalName]) {
       const item = screen.getByText(name, { exact: true })
       expect(item.textContent).toBe(name)
@@ -156,7 +156,7 @@ describe('PlanSuggestionIngredientEvidence', () => {
 
   it('exposes one focusable native summary per disclosure without duplicate ARIA state', () => {
     show(overlap(moreThanSix, [pepper]))
-    for (const label of ['2 more shared ingredients', '1 additional ingredient']) {
+    for (const label of ['2 more shared ingredients', '1 unmatched ingredient']) {
       const { summary, details } = disclosure(label)
       expect(details.firstElementChild).toBe(summary)
       summary.focus()
@@ -169,4 +169,10 @@ describe('PlanSuggestionIngredientEvidence', () => {
     const { container } = show(overlap([ingredient('Lime', 'private-identity')]))
     expect(container.textContent).not.toMatch(/347|0\.625|62\.5%|score|coverage|private-identity|recipe-fixture-id/i)
   })
+})
+
+it('describes complete recipe-list matching without implying pantry availability or a purchase', () => {
+  show(overlap([lime]))
+  expect(screen.getByText('All matchable non-staple ingredients have a match in your plan.')).toBeTruthy()
+  expect(screen.queryByText(/additional ingredient|need to buy|available in your pantry/i)).toBeNull()
 })

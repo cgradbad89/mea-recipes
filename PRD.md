@@ -63,7 +63,7 @@ wrapped in a per-route `layout.tsx`.
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with shared and additional ingredient evidence |
+| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with shared and unmatched ingredient evidence |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
@@ -1723,6 +1723,26 @@ retained as historical data and are not modified or deleted by this app.
     subheaders, URLs, empty lines and identities, instructions/description text, `low`-confidence
     lines, and measurement-only lines such as `2 cups`. Identities are deduplicated per recipe,
     first occurrence wins, and nothing is inferred from titles.
+    **Prompt 4B (December 2, 2026; release verification December 3):** the recommendation-only
+    projection recognizes verified garlic, fresh basil/cilantro, whole-egg, Parmesan, explicit
+    vegetable/meat preparation, green-onion/scallion and whole-source lemon/lime equivalence.
+    Explicit cans extend to chickpeas, black beans and coconut milk; measured package/button
+    mushrooms, block/sharp cheddar and bag/frozen corn are quantity-only whitelist pairs.
+    Product/cut/bone/skin/fat and fresh/frozen/dried/preserved distinctions remain protected;
+    leading percentages/ground-meat ratios are retained from source. Contradictory explicit storage
+    forms abstain, and compounds/alternatives do not gain unsupported aliases. Unknown forms keep
+    conservative identities. Equivalent categories/weights are consistent before deduplication,
+    while accurate first-occurrence display wording survives. Shared grocery preparation and
+    persistence identities are unchanged. Policy version advances to `ingredient-overlap-v3`
+    through the existing context key; API schema stays 2, shortlist stays 30+10.
+    UI terminology is “unmatched ingredients,” not purchase requirements; the section note
+    explicitly mentions preparation/packaging uncertainty and excludes pantry-stock claims.
+    Historical recall is 100%; new frozen author-created holdout recall is 89.7%, with zero
+    definitive FP/protected failures. Shared grocery output is unchanged across 3,834 historical
+    rows. Prompt 4B.1 cleared the local release gates: production build, 2,314 passing tests with
+    one intentional skip, and Discover browser checks at 390 px and 1440 px.
+    Full rules, evidence and deferred operational scope: `docs/ingredient-aware-recommendations.md`
+    §14 and `audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md`.
     **Weights:**
     - **0:** an exact normalized identity in the 10-item staple list (salt, kosher salt, sea salt,
       black pepper, ground black pepper, olive oil, extra virgin olive oil, vegetable oil, canola
@@ -1767,7 +1787,7 @@ retained as historical data and are not modified or deleted by this app.
 
     The in-memory key includes owner, week, mode, planned effective content and metadata, the
     shortlist and its complete overlap evidence, the relevant title index, policy version and
-    centralized model/cache identity. Prompt 4A advances the policy to `ingredient-overlap-v2`,
+    centralized model/cache identity. Prompt 4B advances the policy to `ingredient-overlap-v3`,
     which also versions the existing server generation call. The API schema stays at version 2.
     A single selected-week subscription replaces the former
     one-time load, and additions and removals change the context. The page scopes plan data by
@@ -1777,10 +1797,11 @@ retained as historical data and are not modified or deleted by this app.
     **Recommendation presentation (Prompt 3 of 4).** Discover renders the complete local
     overlap below each existing `RecipeCard` using `PlanSuggestionIngredientEvidence`.
     Shared names and counts come from the deterministic result. The first six names are visible,
-    with every other shared name and every additional ingredient available in keyboard-operable
-    disclosures. Additional ingredients are candidate identities with no matching plan identity.
-    The current disclosure wording can overstate absence when preparation names differ (§6). The comparison
-    excludes common staples and gives no information about pantry stock. Dedicated states
+    with every other shared name and every unmatched ingredient available in keyboard-operable
+    disclosures. The internal additional ingredients are candidate identities without an identified
+    plan match; Prompt 4B uses uncertainty-aware unmatched wording.
+    The section disclaimer explains that preparation and packaging differences can affect
+    matches. The comparison excludes common staples and gives no information about pantry stock. Dedicated states
     distinguish zero overlap, unavailable candidate evidence, and unavailable plan evidence.
     The plan-unavailable state takes precedence. A single note explains partial plan evidence.
     The section uses the existing Warm Pantry styles and one-, two-, and three-column grid.
@@ -1821,18 +1842,17 @@ retained as historical data and are not modified or deleted by this app.
   preparation. The December 2 audit found that `1 can tomatoes` and `2 tomatoes` both matched the
   default `tomato` identity because the recommendation builder discarded the prepared unit.
   Prompt 4A fixes that collision. Current limitations include:
-  - **Prep descriptors stay in identities**, and these pairs do not match:
-    - `garlic minced` vs `garlic`
-    - `chopped fresh basil` vs `fresh basil`
-    - `boneless skinless chicken thigh` vs `chicken thigh`
-    - `grated parmesan` vs `parmesan`
-    - `large egg` vs `egg`
+  - **Preparation equivalence is conservative.** Verified 4B families converge (§5.27); unknown
+    families and ambiguous purchase wording remain distinct. Bare minced garlic, unspecified
+    versus fresh herbs, unmarked juice, and unspecified versus boneless/skinless meat are not
+    automatically equivalent. The new held-out carrot/cucumber/turnip/zucchini preparation misses
+    and `pinches saffron` unit boundary are deferred.
   - **Hyphens are preserved**, so `extra-virgin olive oil` is a weight-1 ingredient, not a staple.
     The same applies to `freshly ground black pepper` and `salt and pepper to taste`.
-  - **Packaging text can still enter an identity.** Supported canned tomatoes converge across
-    count, explicit form and a recognized parenthesized size. Unparenthesized double quantities
-    such as `1 15 oz can diced tomatoes` may still lose evidence. Unresolved containers and
-    alternatives require separate review.
+  - **Unverified packaging text can still enter an identity.** Supported 4B cans and three
+    exact non-can package/product pairs converge; unknown measurements, containers and products
+    remain conservative. Explicit contradictory canned/fresh (H103), canned/dried/frozen and
+    conflicting storage forms abstain from matching. Grocery parsing is unchanged.
   - **Category quirks carry into weights:** `garlic salt` → Produce (weight 3), and bare `oregano`
     → Produce.
   - **Content with zero, or two or more, top-level INGREDIENTS headings** yields an empty profile.
@@ -2839,7 +2859,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
-| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-02) | The audit identified one major product-form defect plus remaining matching, quality and operational findings. Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Preparation, unresolved packaging and additional-ingredient wording move to Prompt 4B. The initiative remains open. See [the Prompt 4A verification report](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-02) | The audit identified one major product-form defect plus remaining matching, quality and operational findings. Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 passed the local release gates on December 3, 2026. Operational and culinary-quality work remain for 4C–4E; the initiative stays open. See `audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md`. See [the Prompt 4A verification report](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |
