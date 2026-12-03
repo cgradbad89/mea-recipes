@@ -266,11 +266,55 @@ describe('plan suggestions route', () => {
     expect(system).not.toContain(injection)
     const evidence = JSON.parse(prompt)
     expect(evidence.plannedRecipes[0].title).toBe(injection)
-    expect(evidence.rankedCandidates).toEqual(valid.candidates)
+    expect(evidence.rankedCandidates).toEqual(valid.candidates.map(recipe => ({
+      ...recipe, priorityIngredientMatches: 1, supportingIngredientMatches: 0,
+    })))
     expect(evidence.complementaryIngredients.length).toBeGreaterThan(0)
     expect(evidence).not.toHaveProperty('content')
     const unauthorizedSourceFields = { instructions: ['PRIVATE METHOD'], sourceURL: 'https://example.com/private' }
     expect((await send({ ...valid, candidates: [{ ...candidate, ...unauthorizedSourceFields }] })).status).toBe(400)
     expect(mocks.generateAIObject).toHaveBeenCalledOnce()
+  })
+
+  it('instructs the model to prioritize meaningful perishable reuse over pantry and seasoning matches', async () => {
+    await send(request())
+    const { system, promptVersion } = mocks.generateAIObject.mock.calls[0][0]
+    expect(promptVersion).toBe('ingredient-overlap-v4')
+    for (const phrase of [
+      'meaningful perishable ingredient reuse', 'substantial shared ingredients', 'fresh\ningredient reuse',
+      'culinary suitability', 'meal-plan variety', 'Many pantry or seasoning matches are NOT\nequivalent',
+      'priorityIngredientMatches', 'Never claim pantry availability',
+    ]) expect(system).toContain(phrase)
+    expect(system).not.toMatch(/considering weighted overlap and weighted coverage/)
+  })
+
+  it('names the primary priority pool only when at least three candidates carry priority evidence', async () => {
+    const priority = (recipeId: string) => ({ ...candidate, recipeId, sharedIngredientNames: ['lime'] })
+    await send(request({ candidates: ['a', 'b', 'c'].map(priority) }))
+    expect(mocks.generateAIObject.mock.calls[0][0].system).toContain('they are the primary pool for existing suggestions')
+    const seasoning = { ...candidate, recipeId: 'd', sharedIngredientNames: ['soy sauce', 'honey'], sharedIngredientCount: 2,
+      additionalIngredientCount: 0, weightedOverlapScore: 2, weightedCoverage: 1 }
+    await send(request({ candidates: [priority('a'), priority('b'), seasoning] }))
+    expect(mocks.generateAIObject.mock.calls[1][0].system).toContain('supporting-only and zero-overlap candidates may fill')
+    expect(mocks.generateAIObject).toHaveBeenCalledTimes(2)
+  })
+
+  it('adds derived counts only to prompt evidence and omits them for inconsistent submitted evidence', async () => {
+    const mixed = { ...candidate, recipeId: 'mixed', sharedIngredientNames: ['pork shoulder', 'soy sauce'], sharedIngredientCount: 2,
+      additionalIngredientCount: 1, weightedOverlapScore: 4, weightedCoverage: 0.8 }
+    const odd = { ...candidate, recipeId: 'odd', sharedIngredientNames: ['x'], sharedIngredientCount: 1, weightedOverlapScore: 2 }
+    await send(request({ candidates: [mixed, odd] }))
+    const { rankedCandidates } = JSON.parse(mocks.generateAIObject.mock.calls[0][0].prompt)
+    expect(rankedCandidates[0]).toMatchObject({ recipeId: 'mixed', priorityIngredientMatches: 1, supportingIngredientMatches: 1 })
+    expect(rankedCandidates[1]).not.toHaveProperty('priorityIngredientMatches')
+    expect(rankedCandidates[1]).toMatchObject({ recipeId: 'odd', weightedOverlapScore: 2 })
+  })
+
+  it('keeps schema version 2 strict: derived counts are not accepted as request fields', async () => {
+    const withDerived = { ...candidate, sharedIngredientNames: [...candidate.sharedIngredientNames], priorityIngredientMatches: 1, supportingIngredientMatches: 0 }
+    expect(PLAN_SUGGESTIONS_REQUEST_SCHEMA.safeParse(request({ candidates: [withDerived] })).success).toBe(false)
+    expect((await send(request({ candidates: [withDerived] }))).status).toBe(400)
+    expect(PLAN_SUGGESTIONS_REQUEST_SCHEMA.safeParse(request()).success).toBe(true)
+    expect(mocks.generateAIObject).not.toHaveBeenCalled()
   })
 })

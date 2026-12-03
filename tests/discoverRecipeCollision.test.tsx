@@ -219,13 +219,15 @@ describe('Discover recipe title collision', () => {
   })
 })
 
-function recipe(id: string, title: string, ingredient = '1 lime') {
+function recipe(id: string, title: string, ingredient = '1 avocado') {
   return {
     id, title, category: 'Sides', cuisine: 'Mexican',
     content: `PRIVATE DESCRIPTION\nINGREDIENTS\n${ingredient}\n\nINSTRUCTIONS\nPRIVATE METHOD\n\nhttps://example.com/private-source`,
     sourceURL: 'https://example.com/private-source',
   }
 }
+
+const ANY_EVIDENCE_LIST = /^(?:Priority ingredient matches|Other shared ingredients)$/
 
 function planResponse(data: PlanSuggestionsResponse) {
   return Response.json(data, { headers: { 'X-Plan-Suggestions-Version': '2' } })
@@ -305,13 +307,13 @@ describe('Discover weekly recovery and announcements', () => {
     expect(fetch).not.toHaveBeenCalled()
     act(() => attempts[0].publish(['planned']))
     await suggest()
-    await screen.findByRole('list', { name: 'Shared ingredients' })
+    await screen.findByRole('list', { name: 'Priority ingredient matches' })
 
     act(() => attempts[0].fail())
     expect(attempts[0].unsubscribe).toHaveBeenCalledOnce()
     expect(status.textContent).toBe('Could not load this week’s plan. Retry is available.')
     expect(screen.getByText('Could not load this week’s plan. Try again.')).toBeTruthy()
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     const retry = screen.getByRole('button', { name: 'Retry' })
     retry.focus()
     act(() => { retry.click(); retry.click() })
@@ -332,7 +334,7 @@ describe('Discover weekly recovery and announcements', () => {
     expect(screen.getByRole('status')).toBe(status)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(status.textContent).toBe('This week’s plan is ready.')
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     expect(screen.getByText('Other Dish')).toBeTruthy()
     expect(fetch).toHaveBeenCalledOnce()
 
@@ -564,7 +566,7 @@ describe('Discover weekly cache retention', () => {
     selectContext(0)
     expect(screen.getByRole('link', { name: 'Candidate Dish' })).toBeTruthy()
     selectContext(1)
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     expect(screen.getByText(/click .suggest recipes. to get ideas/i)).toBeTruthy()
     expect(fetch).toHaveBeenCalledTimes(11)
     await suggest()
@@ -615,7 +617,7 @@ describe('Discover weekly plan suggestions', () => {
     const payload = planRequest()
     expect(payload.plannedRecipes[0]).toMatchObject({ ingredientNames: ['lime'], ingredientCount: 1 })
     expect(payload.candidates.map(({ recipeId, weightedOverlapScore }) => [recipeId, weightedOverlapScore]))
-      .toEqual([['personal-match', 3], ['shared-match', 0]])
+      .toEqual([['personal-match', 1], ['shared-match', 0]])
     expect(payload.candidates[0].sharedIngredientNames).toEqual(['lime'])
     expect(JSON.stringify(payload)).not.toMatch(/PRIVATE|example\.com/)
   })
@@ -887,7 +889,8 @@ describe('Discover weekly plan suggestions', () => {
   })
 })
 
-const comparisonNote = 'Ingredient matches compare recipe lists, not your available pantry stock. Common staples are excluded. Preparation and packaging differences can affect matches.'
+const comparisonNote = 'Ingredient matches compare recipe lists. Common staples are excluded. Preparation and packaging differences can affect matches.'
+const priorityNote = 'Recommendations prioritize reusing fresh and substantial ingredients, such as meat, vegetables, fresh herbs and dairy, based on ingredient type, not your actual pantry stock. Seasonings and pantry products are shown as other shared ingredients.'
 const partialNote = 'Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.'
 const newIdeaLabel = 'AI idea — ingredient overlap not yet verified.'
 const generatedLabel = 'Generated recipe draft — ingredient overlap not verified.'
@@ -915,7 +918,9 @@ describe('Discover plan ingredient evidence presentation', () => {
     const cards = await screen.findAllByRole('link', { name: 'Tomato side' })
     expect(cards.map(card => card.getAttribute('href'))).toEqual(['/recipes/fresh', '/recipes/canned'])
     expect(within(cards[0].parentElement!).getByText('No shared non-staple ingredients found.')).toBeTruthy()
-    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('canned tomatoes')
+    // Canned tomatoes are a supporting (shelf-stable) match in v4.
+    expect(within(cards[1].parentElement!).getByText('No priority ingredient matches.')).toBeTruthy()
+    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('canned tomatoes')
     expect(planRequest()).toMatchObject({
       schemaVersion: 2,
       plannedRecipes: [{ ingredientNames: ['canned tomato'], ingredientCount: 1 }],
@@ -936,19 +941,19 @@ describe('Discover plan ingredient evidence presentation', () => {
       ]
       const { rerender } = render(<DiscoverPage />)
       await suggest()
-      expect((await screen.findByRole('list', { name: 'Shared ingredients' })).textContent).toBe('canned tomatoes')
+      expect((await screen.findByRole('list', { name: 'Other shared ingredients' })).textContent).toBe('canned tomatoes')
       const initialContext = cacheKey.mock.calls.find(([service]) => service === 'plan-suggestions')?.[1]
-      expect(initialContext).toContain('"ingredient-overlap-v3"')
+      expect(initialContext).toContain('"ingredient-overlap-v4"')
       expect(initialContext).toContain('"identity":"canned tomato"')
 
       fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
       fireEvent.click(screen.getByRole('button', { name: 'Both' }))
-      expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('canned tomatoes')
+      expect(screen.getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('canned tomatoes')
       expect(fetch).toHaveBeenCalledOnce()
 
       mocks.metas = { planned: { overrides: { content: recipe('p', 'p', '2 tomatoes').content } } }
       rerender(<DiscoverPage />)
-      expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+      expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
       expect(fetch).toHaveBeenCalledOnce()
       await suggest()
       const summary = await screen.findByText('1 unmatched ingredient', { selector: 'summary' })
@@ -972,8 +977,8 @@ describe('Discover plan ingredient evidence presentation', () => {
     await suggest()
     const cards = await screen.findAllByRole('link', { name: 'Duplicate dish' })
     expect(cards.map(card => card.getAttribute('href'))).toEqual(['/recipes/b', '/recipes/a'])
-    expect(within(cards[0].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
-    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('avocado')
+    expect(within(cards[0].parentElement!).getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('lime')
+    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Priority ingredient matches' }).textContent).toBe('avocado')
     expect(cards[0].querySelector('summary, ul')).toBeNull()
   })
 
@@ -986,7 +991,7 @@ describe('Discover plan ingredient evidence presentation', () => {
     render(<DiscoverPage />)
     await suggest()
     expect((await screen.findByRole('link', { name: 'My personal recipe' })).getAttribute('href')).toBe('/recipes/candidate')
-    expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
+    expect(screen.getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('lime')
     const additional = screen.getByText('1 unmatched ingredient', { selector: 'summary' })
     fireEvent.click(additional)
     expect(screen.getByRole('list', { name: 'Unmatched ingredients' }).textContent).toBe('avocado')
@@ -998,9 +1003,9 @@ describe('Discover plan ingredient evidence presentation', () => {
     render(<DiscoverPage />)
     await suggest()
     const card = await screen.findByRole('link', { name: 'Candidate Dish' })
-    const evidence = screen.getByRole('list', { name: 'Shared ingredients' })
+    const evidence = screen.getByRole('list', { name: 'Priority ingredient matches' })
     const aiReason = screen.getByText(reason)
-    expect(evidence.textContent).toBe('lime')
+    expect(evidence.textContent).toBe('avocado')
     expect(aiReason.previousElementSibling?.textContent).toBe('AI suggestion')
     expect(evidence.parentElement?.previousElementSibling).toBe(card)
     expect(evidence.parentElement?.nextElementSibling).toBe(aiReason.parentElement)
@@ -1013,8 +1018,9 @@ describe('Discover plan ingredient evidence presentation', () => {
     vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('candidate'), pick('another')], new: [] }))
     render(<DiscoverPage />)
     await suggest()
-    expect(await screen.findAllByText('1 shared ingredient')).toHaveLength(2)
+    expect(await screen.findAllByText('1 priority ingredient match')).toHaveLength(2)
     expect(screen.getAllByText(comparisonNote)).toHaveLength(1)
+    expect(screen.getAllByText(priorityNote)).toHaveLength(1)
     expect(screen.getAllByText(partialNote)).toHaveLength(1)
   })
 
@@ -1039,10 +1045,11 @@ describe('Discover plan ingredient evidence presentation', () => {
     render(<DiscoverPage />)
     fireEvent.click(screen.getByRole('button', { name: control }))
     await suggest()
-    if (hasExisting) expect(await screen.findByRole('list', { name: 'Shared ingredients' })).toBeTruthy()
+    if (hasExisting) expect(await screen.findByRole('list', { name: 'Priority ingredient matches' })).toBeTruthy()
     if (hasNew) expect(await screen.findByText(newIdeaLabel)).toBeTruthy()
     expect(!!screen.queryByText(comparisonNote)).toBe(hasExisting)
-    expect(!!screen.queryByText('1 shared ingredient')).toBe(hasExisting)
+    expect(!!screen.queryByText(priorityNote)).toBe(hasExisting)
+    expect(!!screen.queryByText('1 priority ingredient match')).toBe(hasExisting)
     expect(!!screen.queryByText(newIdeaLabel)).toBe(hasNew)
     expect(screen.queryByText(partialNote)).toBeNull()
   })
@@ -1060,14 +1067,14 @@ describe('Discover plan ingredient evidence presentation', () => {
     expect(await screen.findByText(generatedLabel)).toBeTruthy()
     expect(screen.getByText('3 ingredients · 2 steps')).toBeTruthy()
     expect(screen.queryByText(newIdeaLabel)).toBeNull()
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     expect(screen.getByRole('button', { name: 'Save to my recipes' })).toBeTruthy()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(mocks.createRecipe).not.toHaveBeenCalled()
   })
 
   it('does not request AI, subscribe again, or refresh data when opening disclosures', async () => {
-    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish', '1 lime\n1 cup beans')]
+    mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish', '1 avocado\n1 cup beans')]
     render(<DiscoverPage />)
     expect(fetch).not.toHaveBeenCalled()
     expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
@@ -1085,32 +1092,34 @@ describe('Discover plan ingredient evidence presentation', () => {
   it('restores exact ingredient evidence on a same-context cache hit', async () => {
     render(<DiscoverPage />)
     await suggest()
-    expect((await screen.findByRole('list', { name: 'Shared ingredients' })).textContent).toBe('lime')
+    expect((await screen.findByRole('list', { name: 'Priority ingredient matches' })).textContent).toBe('avocado')
     fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Both' }))
-    expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('lime')
+    expect(screen.getByRole('list', { name: 'Priority ingredient matches' }).textContent).toBe('avocado')
     expect(fetch).toHaveBeenCalledOnce()
   })
 
   it('hides retired evidence after the selected plan’s membership changes', async () => {
     const publish = usePlan(['planned', 'extra'])
-    mocks.recipes = [...mocks.recipes.slice(0, 1), recipe('candidate', 'Candidate Dish', '1 lime\n1 avocado'),
+    mocks.recipes = [recipe('planned', 'Planned Dish', '1 lime'), recipe('candidate', 'Candidate Dish', '1 lime\n1 avocado'),
       recipe('extra', 'Extra Dish', '1 avocado')]
     render(<DiscoverPage />)
     await suggest()
-    expect(await screen.findByText('2 shared ingredients')).toBeTruthy()
+    expect(await screen.findByText('1 priority ingredient match')).toBeTruthy()
+    expect(screen.getByText('1 other shared ingredient', { selector: 'summary' })).toBeTruthy()
     act(() => publish(['planned']))
-    expect(screen.queryByText('2 shared ingredients')).toBeNull()
+    expect(screen.queryByText('1 priority ingredient match')).toBeNull()
     expect(fetch).toHaveBeenCalledOnce()
     await suggest()
-    expect(await screen.findByText('1 shared ingredient')).toBeTruthy()
+    expect(await screen.findByText('No priority ingredient matches.')).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('lime')
   })
 
   it.each(['user', 'week'])('retires rendered evidence while switching the %s', async scope => {
     const { rerender } = render(<DiscoverPage />)
     await suggest()
-    expect(await screen.findByText('1 shared ingredient')).toBeTruthy()
+    expect(await screen.findByText('1 priority ingredient match')).toBeTruthy()
     if (scope === 'user') {
       mocks.user = { ...mocks.user, uid: 'another-fixture-user' }
       rerender(<DiscoverPage />)
@@ -1118,7 +1127,57 @@ describe('Discover plan ingredient evidence presentation', () => {
       const week = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Week for plan suggestions' })
       fireEvent.change(week, { target: { value: week.options[1].value } })
     }
-    expect(screen.queryByText('1 shared ingredient')).toBeNull()
+    expect(screen.queryByText('1 priority ingredient match')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Discover v4 meaningful ingredient reuse', () => {
+  const porkPlan = '2 lb pork shoulder\n1/2 head green cabbage\n3 cloves garlic\n2 tbsp soy sauce\n1 tbsp rice vinegar\n1 tbsp sesame oil\n1 tsp honey\n1 tbsp sesame seeds'
+  const seasoningHeavy = '1 garlic clove, grated\n2 tbsp soy sauce\n1 tbsp rice vinegar\n1 tbsp sesame oil\n1 tsp honey\n1 tbsp sesame seeds\n2 Persian cucumbers'
+  const porkCabbage = '1 lb pork shoulder\n1/2 head green cabbage\n2 tbsp soy sauce\n1 tsp honey\n8 corn tortillas'
+
+  beforeEach(() => {
+    usePlan(['planned'])
+    mocks.recipes = [recipe('planned', 'Spicy Pork Shoulder', porkPlan),
+      recipe('a-bowl', 'Smashed Cucumber Rice Bowl', seasoningHeavy), recipe('b-tacos', 'Pork and Cabbage Tacos', porkCabbage)]
+  })
+
+  it('submits the priority match first with priority names first and unchanged schema-2 fields', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const { candidates } = planRequest()
+    expect(candidates.map(c => c.recipeId)).toEqual(['b-tacos', 'a-bowl'])
+    expect(candidates[0]).toEqual({
+      recipeId: 'b-tacos', title: 'Pork and Cabbage Tacos', cuisine: 'Mexican', category: 'Sides',
+      sharedIngredientNames: ['green cabbage', 'pork shoulder', 'honey', 'soy sauce'],
+      sharedIngredientCount: 4, additionalIngredientCount: 1, weightedOverlapScore: 8, weightedCoverage: 8 / 11,
+    })
+    expect(candidates[1]).toMatchObject({ sharedIngredientCount: 6, weightedOverlapScore: 6 })
+  })
+
+  it('renders mixed and supporting-only evidence beside unchanged AI attribution with one request', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({
+      existing: [pick('b-tacos', 'Reuses the pork shoulder and cabbage.'), pick('a-bowl', 'A cool, crunchy side.')], new: [],
+    }))
+    render(<DiscoverPage />)
+    await suggest()
+    const [tacos, bowl] = await Promise.all([
+      screen.findByRole('link', { name: 'Pork and Cabbage Tacos' }), screen.findByRole('link', { name: 'Smashed Cucumber Rice Bowl' }),
+    ])
+    const tacosPanel = within(tacos.parentElement!)
+    expect(tacosPanel.getByText('2 priority ingredient matches')).toBeTruthy()
+    expect(tacosPanel.getByRole('list', { name: 'Priority ingredient matches' }).textContent).toBe('pork shouldergreen cabbage')
+    fireEvent.click(tacosPanel.getByText('2 other shared ingredients', { selector: 'summary' }))
+    expect(tacosPanel.getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('soy saucehoney')
+    const bowlPanel = within(bowl.parentElement!)
+    expect(bowlPanel.getByText('No priority ingredient matches.')).toBeTruthy()
+    expect(bowlPanel.getByText('6 other shared ingredients')).toBeTruthy()
+    expect(bowlPanel.getByRole('list', { name: 'Other shared ingredients' }).children).toHaveLength(6)
+    expect(screen.getAllByText('AI suggestion')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Add to plan' })).toHaveLength(2)
     expect(fetch).toHaveBeenCalledOnce()
   })
 })
@@ -1135,12 +1194,14 @@ describe('Discover Prompt 4B normalized evidence', () => {
     render(<DiscoverPage />)
     expect(fetch).not.toHaveBeenCalled()
     await suggest()
-    expect((await screen.findByRole('list', { name: 'Shared ingredients' })).textContent).toBe('garlic cloves, mincedgrated Parmesan')
+    expect((await screen.findByRole('list', { name: 'Priority ingredient matches' })).textContent).toBe('grated Parmesan')
+    expect(screen.getByRole('list', { name: 'Other shared ingredients' }).textContent).toBe('garlic cloves, minced')
+    // v4: Parmesan is priority (3); garlic and canned black beans are supporting (1).
     expect(planRequest()).toMatchObject({
       schemaVersion: 2,
-      plannedRecipes: [{ ingredientNames: ['garlic', 'parmesan'], ingredientCount: 2 }],
-      candidates: [{ recipeId: 'candidate', sharedIngredientNames: ['garlic', 'parmesan'], sharedIngredientCount: 2,
-        additionalIngredientCount: 1, weightedOverlapScore: 6, weightedCoverage: 6 / 7 }],
+      plannedRecipes: [{ ingredientNames: ['parmesan', 'garlic'], ingredientCount: 2 }],
+      candidates: [{ recipeId: 'candidate', sharedIngredientNames: ['parmesan', 'garlic'], sharedIngredientCount: 2,
+        additionalIngredientCount: 1, weightedOverlapScore: 4, weightedCoverage: 4 / 5 }],
     })
     fireEvent.click(screen.getByText('1 unmatched ingredient', { selector: 'summary' }))
     expect(screen.getByRole('list', { name: 'Unmatched ingredients' }).textContent).toBe('canned black beans')
@@ -1157,7 +1218,7 @@ describe('Discover Prompt 4B normalized evidence', () => {
     render(<DiscoverPage />)
     await suggest()
     expect(await screen.findByText('Ingredient comparison unavailable for this week’s plan.')).toBeTruthy()
-    expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+    expect(screen.queryByRole('list', { name: ANY_EVIDENCE_LIST })).toBeNull()
     expect(planRequest().plannedRecipes[0]).toMatchObject({ ingredientNames: [], ingredientCount: 0 })
     expect(fetch).toHaveBeenCalledOnce()
   })

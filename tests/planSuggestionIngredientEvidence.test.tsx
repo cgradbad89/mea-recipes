@@ -7,6 +7,8 @@ import type { IngredientOverlapItem, RecipeIngredientOverlapResult } from '@/lib
 
 const ingredient = (name: string, identity = name): IngredientOverlapItem =>
   ({ identity, name, category: 'Produce', weight: 3 })
+const supportingIngredient = (name: string, identity = name): IngredientOverlapItem =>
+  ({ identity, name, category: 'Sauces & Condiments', weight: 1 })
 
 const lime = ingredient('Lime', 'lime')
 const pepper = ingredient('red bell peppers, sliced', 'red bell pepper sliced')
@@ -35,20 +37,26 @@ function disclosure(label: string) {
   return { summary, details }
 }
 
-const initialNames = () => within(screen.getByRole('list', { name: 'Shared ingredients' }))
+const listNames = (name: string) => within(screen.getByRole('list', { name }))
   .getAllByRole('listitem').map(item => item.textContent)
+const initialNames = () => listNames('Priority ingredient matches')
+
+const pork = ingredient('Pork shoulder', 'pork shoulder')
+const cabbage = ingredient('Cabbage', 'cabbage')
+const seasonings = ['Soy sauce', 'Rice vinegar', 'Sesame oil', 'Honey', 'Garlic clove, grated', 'Sesame seeds']
+  .map(name => supportingIngredient(name))
 
 afterEach(cleanup)
 
 describe('PlanSuggestionIngredientEvidence', () => {
-  it('displays a singular shared count', () => {
+  it('displays a singular priority match count', () => {
     show(overlap([lime]))
-    expect(screen.getByText('1 shared ingredient')).toBeTruthy()
+    expect(screen.getByText('1 priority ingredient match')).toBeTruthy()
   })
 
-  it('displays the plural count for multiple shared ingredients', () => {
+  it('displays the plural count for multiple priority matches', () => {
     show(overlap([lime, pepper]))
-    expect(screen.getByText('2 shared ingredients')).toBeTruthy()
+    expect(screen.getByText('2 priority ingredient matches')).toBeTruthy()
   })
 
   it('uses the engine’s literal names in candidate order', () => {
@@ -58,23 +66,22 @@ describe('PlanSuggestionIngredientEvidence', () => {
 
   it('shows the first six tags and a collapsed count for the remaining shared names', () => {
     show(overlap(moreThanSix))
-    expect(screen.getByText('8 shared ingredients')).toBeTruthy()
+    expect(screen.getByText('8 priority ingredient matches')).toBeTruthy()
     expect(initialNames()).toEqual(moreThanSix.slice(0, 6).map(item => item.name))
-    expect(disclosure('2 more shared ingredients').details.open).toBe(false)
+    expect(disclosure('2 more priority ingredients').details.open).toBe(false)
   })
 
   it('uses a singular label for a seventh shared ingredient', () => {
     show(overlap(moreThanSix.slice(0, 7)))
-    expect(disclosure('1 more shared ingredient').details.open).toBe(false)
+    expect(disclosure('1 more priority ingredient').details.open).toBe(false)
   })
 
   it('reveals all remaining shared names in an independent disclosure', () => {
     show(overlap(moreThanSix, [ingredient('Black beans')]))
-    const remaining = disclosure('2 more shared ingredients')
+    const remaining = disclosure('2 more priority ingredients')
     fireEvent.click(remaining.summary)
     expect(remaining.details.open).toBe(true)
-    expect(within(screen.getByRole('list', { name: 'More shared ingredients' })).getAllByRole('listitem')
-      .map(item => item.textContent)).toEqual(['Zucchini', 'Corn tortillas'])
+    expect(listNames('More priority ingredient matches')).toEqual(['Zucchini', 'Corn tortillas'])
     expect(disclosure('1 unmatched ingredient').details.open).toBe(false)
   })
 
@@ -156,12 +163,72 @@ describe('PlanSuggestionIngredientEvidence', () => {
 
   it('exposes one focusable native summary per disclosure without duplicate ARIA state', () => {
     show(overlap(moreThanSix, [pepper]))
-    for (const label of ['2 more shared ingredients', '1 unmatched ingredient']) {
+    for (const label of ['2 more priority ingredients', '1 unmatched ingredient']) {
       const { summary, details } = disclosure(label)
       expect(details.firstElementChild).toBe(summary)
       summary.focus()
       expect(document.activeElement).toBe(summary)
       expect(summary.hasAttribute('aria-expanded')).toBe(false)
+    }
+  })
+
+  it('separates priority matches from other shared ingredients, priority first (owner example)', () => {
+    const { container } = show(overlap([...seasonings.slice(0, 2), pork, ...seasonings.slice(2, 4), cabbage]))
+    expect(screen.getByText('2 priority ingredient matches')).toBeTruthy()
+    expect(initialNames()).toEqual(['Pork shoulder', 'Cabbage'])
+    const other = disclosure('4 other shared ingredients')
+    expect(other.details.open).toBe(false)
+    fireEvent.click(other.summary)
+    expect(listNames('Other shared ingredients')).toEqual(['Soy sauce', 'Rice vinegar', 'Sesame oil', 'Honey'])
+    const text = container.textContent!
+    expect(text.indexOf('Pork shoulder')).toBeLessThan(text.indexOf('Soy sauce'))
+  })
+
+  it('states the absence of priority matches and still shows every supporting match', () => {
+    show(overlap(seasonings))
+    expect(screen.getByText('No priority ingredient matches.')).toBeTruthy()
+    expect(screen.getByText('6 other shared ingredients')).toBeTruthy()
+    expect(listNames('Other shared ingredients')).toEqual(seasonings.map(item => item.name))
+    expect(screen.queryByRole('list', { name: 'Priority ingredient matches' })).toBeNull()
+    expect(screen.queryByText(/other shared ingredient/, { selector: 'summary' })).toBeNull()
+  })
+
+  it('uses singular supporting copy and keeps more than six supporting names reachable', () => {
+    show(overlap([supportingIngredient('Honey')]))
+    expect(screen.getByText('1 other shared ingredient')).toBeTruthy()
+    cleanup()
+    const many = [...seasonings, supportingIngredient('Mirin'), supportingIngredient('Ketchup')]
+    show(overlap(many))
+    expect(screen.getByText('8 other shared ingredients')).toBeTruthy()
+    const more = disclosure('2 more other shared ingredients')
+    fireEvent.click(more.summary)
+    expect(listNames('More other shared ingredients')).toEqual(['Mirin', 'Ketchup'])
+  })
+
+  it('shows only the priority group when there are no supporting matches', () => {
+    show(overlap([pork, cabbage], [supportingIngredient('Soy sauce')]))
+    expect(screen.getByText('2 priority ingredient matches')).toBeTruthy()
+    expect(screen.queryByText(/other shared ingredient/)).toBeNull()
+    expect(disclosure('1 unmatched ingredient').details.open).toBe(false)
+  })
+
+  it('keeps unmatched disclosure, focusable summaries and copy free of pantry claims with mixed evidence', () => {
+    const { container } = show(overlap([pork, ...seasonings], [basil, pepper]))
+    for (const label of ['6 other shared ingredients', '2 unmatched ingredients']) {
+      const { summary, details } = disclosure(label)
+      expect(details.firstElementChild).toBe(summary)
+      summary.focus()
+      expect(document.activeElement).toBe(summary)
+    }
+    expect(container.textContent).not.toMatch(/you have|available in your pantry|in stock|leftover|weight|score/i)
+  })
+
+  it('preserves long names in priority and supporting groups with wrapping', () => {
+    const longName = 'longunbrokeningredient'.repeat(12)
+    show(overlap([ingredient(longName), supportingIngredient(longName + ' sauce')]))
+    fireEvent.click(disclosure('1 other shared ingredient').summary)
+    for (const name of [longName, longName + ' sauce']) {
+      expect(screen.getByText(name, { exact: true }).classList.contains('[overflow-wrap:anywhere]')).toBe(true)
     }
   })
 

@@ -12,6 +12,7 @@ perishables over pantry staples.
 | 4 | Independent end-to-end validation | **PARTIAL (2026-12-02)** |
 | 4A | Frozen evaluation and canned tomato product-form correction | Implemented (2026-12-02) |
 | 4B | Conservative preparation/package equivalence and unmatched-ingredient wording | Local release gates passed in Prompt 4B.1 (2026-12-03) |
+| 4D.1 | Meaningful ingredient reuse: priority/supporting weights, priority-first ranking, policy `ingredient-overlap-v4` | Implemented (2026-12-03); see §16 |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
 
@@ -114,19 +115,37 @@ export function rankRecipesByIngredientOverlap(
 export const PERISHABLE_PRIORITY_CATEGORIES: readonly GroceryCategory[]
 export const COMMON_STAPLE_IDENTITIES: ReadonlySet<string>
 export function ingredientOverlapWeight(identity: string, category: GroceryCategory): 0 | 1 | 3
+
+// Prompt 4D.1 (policy ingredient-overlap-v4):
+export const PRIORITY_INGREDIENT_WEIGHT = 3
+export const SUPPORTING_INGREDIENT_WEIGHT = 1
+export interface SupportingIngredientRule { name: string; categories?: readonly GroceryCategory[]; pattern: RegExp; except?: RegExp }
+export const SUPPORTING_INGREDIENT_RULES: readonly SupportingIngredientRule[]
+export function supportingIngredientRule(identity: string, category: GroceryCategory): string | undefined
+export function priorityIngredientCount(result: Pick<RecipeIngredientOverlapResult, 'sharedIngredients'>): number
+
+// lib/planSuggestionCandidates.ts
+export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v4'
+export const MIN_PRIMARY_PRIORITY_CANDIDATES = 3
+export function derivedIngredientPriority(c: { sharedIngredientCount: number; weightedOverlapScore: number }):
+  { priorityIngredientMatches: number; supportingIngredientMatches: number } | null
+export function hasPrimaryPriorityPool(candidates: readonly { sharedIngredientCount: number; weightedOverlapScore: number }[]): boolean
 ```
 
 `content` must be the caller-resolved **effective** content. The module never fetches recipes,
 metadata, preferences or Firestore records. It is pure, synchronous and never throws: non-string
 or malformed content yields an empty profile.
 
-## 4. Weighting policy (initial)
+## 4. Weighting policy (v4, Prompt 4D.1)
+
+Prompt 4D.1 replaced the initial category-only policy. Weight 3 now means a **priority**
+ingredient and weight 1 a **supporting** ingredient; §16 has the rationale and evidence.
 
 | Weight | Rule |
 |---|---|
 | **0** | Exact normalized identity in the staple list: `salt`, `kosher salt`, `sea salt`, `black pepper`, `ground black pepper`, `olive oil`, `extra virgin olive oil`, `vegetable oil`, `canola oil`, `water` (each passed through `normalizeNoun`). Checked first, so it overrides category. |
-| **3** | Grocery category `Produce`, `Meat & Seafood`, `Dairy & Eggs` or `Bakery & Bread`. This is a **proxy** for perishability, not an expiration date. |
-| **1** | Every other category: `Pantry & Dry Goods`, `Canned & Jarred`, `Sauces & Condiments`, `Spices & Seasonings`, `Nuts, Seeds & Nut Butters`, `Beverages`, `Other`. |
+| **3 (priority)** | Grocery category `Produce`, `Meat & Seafood`, `Dairy & Eggs` or `Bakery & Bread` **and** no supporting rule matches the identity (table in §16). Covers fresh meat and seafood, leafy and fresh vegetables, fresh herbs, scallions/green onions, fresh dairy, cream and cheese. A **proxy** for perishability, not an expiration date. |
+| **1 (supporting)** | Every other category (`Pantry & Dry Goods`, `Canned & Jarred`, `Sauces & Condiments`, `Spices & Seasonings`, `Nuts, Seeds & Nut Butters`, `Beverages`, `Other`), plus perishable-category identities demoted by a supporting rule: garlic, onions/shallots, ginger/potatoes/yams, lemons/limes, butter, broth/stock, anchovies, shelf-stable bread products, ground spices and frozen/dried/powdered/canned forms. Nothing is promoted to 3. |
 
 The staple list is independent of the grocery **Usually On Hand** preference, which is not read, and
 of the retired `Staples` grocery category, which is not reused. Staples never use substring matching,
@@ -150,7 +169,8 @@ coverage.
   - `sharedIngredientCount = sharedIngredients.length`
 - Repeated candidate lines never multiply the score.
 - Zero-overlap candidates are **retained** so downstream variety selection can use them.
-- Ranking: score desc, then coverage desc, then shared count desc, then `recipeId` ascending by plain
+- Ranking (v4): **distinct priority-match count desc**, then score desc, then coverage desc, then
+  shared count desc, then `recipeId` ascending by plain
   UTF-16 code-unit comparison (`'10' < '9'`, `'B' < 'b'`). This is locale-independent.
 - No truncation and no recommendation count: every eligible candidate is returned.
 - Inputs and their nested items are never mutated. Result arrays and items are fresh copies.
@@ -167,15 +187,16 @@ the same recommendation identity. It does not mean the user has that ingredient 
 These examples are exercised by `tests/recipeIngredientOverlap.test.ts`.
 
 **Plan:** *Chicken Tacos*
-- chicken thigh (Meat, 3), red onion (Produce, 3), cilantro (3), lime (3), corn tortilla (Bakery, 3)
+- chicken thigh (Meat, 3), cilantro (3), corn tortilla (Bakery, 3); red onion (Produce, 1) and lime
+  (Produce, 1) are supporting under v4
 - cumin (Spices, 1)
 - kosher salt (0), olive oil (0)
 
 | Candidate | Shared | Additional | Score | Coverage | Count |
 |---|---|---|---|---|---|
-| *Burrito Bowl*: chicken thighs, kosher salt, rice, black beans, cilantro, lime, in two subsections | chicken thigh 3, cilantro 3, lime 3 | rice 1, black bean 1 | **9** | 9/11 ≈ **0.818** | 3 |
+| *Burrito Bowl*: chicken thighs, kosher salt, rice, black beans, cilantro, lime, in two subsections | chicken thigh 3, cilantro 3, lime 1 | rice 1, black bean 1 | **7** | 7/9 ≈ **0.778** | 3 |
 | *Cumin Rice*: cumin, rice | cumin 1 | rice 1 | **1** | **0.5** | 1 |
-| *Aglio e Olio*: spaghetti, garlic, olive oil, salt | none | spaghetti 1, garlic 3 | **0** | **0** | 0 |
+| *Aglio e Olio*: spaghetti, garlic, olive oil, salt | none | spaghetti 1, garlic 1 | **0** | **0** | 0 |
 | *Staples only*: salt, water, olive oil | none (olive oil is a staple) | none | **0** | **0** (empty denominator) | 0 |
 
 Rank: Burrito Bowl, then Cumin Rice, then `aglio-olio`, then `staples-only` (the last two tie and are
@@ -682,3 +703,144 @@ current catalog size, evaluate reusing profiles by exact recipe identity, effect
 scoring inputs. Keep the frozen matching and context invalidation cases as acceptance gates.
 Prompt 4C preserves the existing memoization. The fixture measurements leave production device
 performance, actual screen-reader behavior, live AI quality and catalog-wide accuracy unverified.
+
+## 16. Prompt 4D.1 meaningful ingredient reuse (December 3, 2026)
+
+### Product-owner feedback and why v3 was insufficient
+
+The product owner reported that weekly suggestions overweighted seasonings and pantry products.
+The example: *Smashed Cucumber Edamame Rice Bowl* recommended against a pork shoulder plan for
+roughly six seasoning matches. The report was reproduced offline against the November 30 snapshot
+(288 recipes). With *Pressure Cooker Spicy Pork Shoulder* planned, v3 ranked the bowl **#1** with
+score 5 made entirely of weight-1 matches (soy sauce, rice vinegar, sesame oil, honey, sesame
+seed). v3 ordered by weighted score, so five pantry matches beat one or two fresh matches.
+It also gave garlic, onions, citrus, butter and broth the same weight 3 as pork or spinach.
+
+A synthetic candidate sharing the pork line ranked #7 under v3 and **#1** under v4. The bowl
+dropped to #2. In the actual catalog, no candidate shares a priority identity with that plan:
+`boneless pork shoulder cut into two or three piece` and `persian cucumber thinly sliced…` do not
+normalize to shared identities. That plan therefore stays a supporting-only fallback under v4.
+This is a normalization recall limit, not a scoring defect.
+
+### Exact classification rules
+
+Weight 0 (the 10 staples) is checked first. A non-perishable category is always supporting (1).
+A perishable-category identity (Produce, Meat & Seafood, Dairy & Eggs, Bakery & Bread) is priority
+(3) unless the first matching rule below demotes it to 1. No rule promotes anything to 3. Rules
+apply to the recommendation identity, so equivalent spellings get the same weight.
+
+| Rule | Categories | Pattern | Exception |
+|---|---|---|---|
+| `preserved-form` | any | `frozen`, `dried`, `dry`, `dehydrated`, `powder(ed)`, `shelf-stable`, `canned`, `condensed`, or a leading `can`/`jar`/`bottle`/`box` | — |
+| `ground-spice` | Produce | leading `ground` | — |
+| `garlic` | any | `garlic` | `garlic chive` |
+| `onion` | any | `onion`, `shallot` | `green onion`, `spring onion` |
+| `long-storage-produce` | any | `ginger`, `potato`, `yam` | — |
+| `citrus` | any | `lemon`, `lime` | — |
+| `butter` | Dairy & Eggs | `butter` | — |
+| `shelf-stable-bread` | any | `chip`, `crouton`, `cracker`, `crumb`, `breadcrumb`, `panko`, `tostada shell` | — |
+| `broth` | any | `broth`, `stock`, `bouillon`, `soup` | — |
+| `anchovy` | any | `anchovy`, `anchovies` | — |
+
+Across the catalog this changed **650** ingredient weights from 3 to 1 (0 promotions, 0 identity,
+category or name changes). Rule hits: garlic 193, onion 153, citrus 144, long-storage produce 66,
+preserved form 39, butter 37, shelf-stable bread 7, broth 6, ground spice 3, anchovy 2.
+
+### Ranking
+
+`priorityIngredientCount` = distinct shared identities with weight 3. Order: priority count desc
+→ weighted score desc → weighted coverage desc → shared count desc → `recipeId` ascending.
+A candidate with one fresh meat or vegetable match now outranks any number of seasoning matches.
+Supporting-only and zero-overlap candidates are still returned and ranked below.
+
+### Shortlist
+
+The established 30 overlap + 10 variety selector (maximum 40) is unchanged and runs over the
+priority-first ranking. A strict "primary priority pool" in the selector, which shortlists only
+priority matchers when at least `MIN_PRIMARY_PRIORITY_CANDIDATES` (3) exist, was implemented and
+evaluated. It was **rejected**: it cut shortlists sharply (for example H6 from 40 to 14 candidates)
+and retained 39 instead of 47 of 57 strongly reviewed candidates. The primary-pool rule is
+therefore applied in the AI instructions (below), not as truncation.
+
+### AI instructions
+
+The request contract is unchanged: schema version 2 and the same strict fields. The route
+derives `priorityIngredientMatches = (score − count) / 2` and
+`supportingIngredientMatches = count − priority` for prompt evidence only, when the submitted
+values are consistent (an even, non-negative integer difference no larger than twice the count).
+Otherwise it omits them. The system prompt:
+
+- defines priority and supporting ingredients;
+- ranks considerations as meaningful perishable reuse, then substantial shared ingredients, fresh
+  reuse, culinary suitability and variety;
+- states that many pantry or seasoning matches are not equivalent to a fresh match;
+- names a primary pool when at least three candidates have priority matches, or else allows
+  supporting-only and zero-overlap fallback on suitability and variety;
+- asks reasons to name priority ingredients and not overstate supporting matches.
+
+`PLAN_SUGGESTION_POLICY_VERSION` is `ingredient-overlap-v4`. This changes both the browser cache
+key and the server `promptVersion`.
+
+### Presentation
+
+`PlanSuggestionIngredientEvidence` groups priority matches first:
+
+- **Priority matches:** a heading such as “2 priority ingredient matches,” up to six visible
+  tags, then a “N more priority ingredients” disclosure. Supporting matches sit in an
+  “N other shared ingredients” disclosure.
+- **Supporting-only:** “No priority ingredient matches.” followed by “N other shared
+  ingredients” and the visible names.
+- **Unchanged:** the zero-overlap state, the unmatched disclosure and the unavailable states.
+
+The Discover explanation states that recommendations favor reusing fresh and substantial
+ingredients, based on ingredient type and not pantry stock. Scores, weights and ranks stay
+internal.
+
+### Comparison (v3 → v4, offline, 12 historical/controlled + 8 new scenarios)
+
+- **Shortlist size:** 40 in every scenario. Shortlisted candidates with a priority match increased
+  in H1 9→13, H2 10→15, H4 12→27, H5 5→8, H6 1→4, H7 5→11, H8 23→32, C4 10→25, N4 25→32 and N8 4→8.
+- **Top 3:** supporting-only entries dropped and priority-match entries rose in H4, H6, H7, C1,
+  C3, C4, N3 and N8. N1, N2, N5, N6 and N7 have no eligible priority matches and keep the
+  fallback order.
+- **Top-3 reviewer means** where rated, v3→v4: H2 3.93→4.20, H4 3.87→4.00, H5 4.13→4.07,
+  H6 3.67→3.90, H8 4.00→4.40, C1 3.73→4.00, C2 3.47→3.60, C3 3.73→3.70, C4 3.40→3.80.
+  Several v4 entrants are unrated.
+- **Strongly reviewed candidates retained in the shortlist:** 47/57 → 43/57. All seven losses
+  are supporting-only by engine evidence, now ranked 31–52, including the owner's cucumber bowl
+  example in H8. Three candidates were gained, and every scenario keeps at least two.
+- **Cuisine diversity** in the shortlist is roughly preserved (for example H6 22→18, C4 23→19,
+  N4 19→22).
+
+### Regression
+
+- Frozen evaluation:
+  - Historical recall: 100% (64 TP, 0 FP).
+  - Holdout-v2 recall: 89.7% (35/39).
+  - Protected-distinction failures: 0. Lost matches: 0.
+- Grocery differential: identical across 288 recipes / 3,834 rows.
+- Chromium (390, 768 and 1,440 px):
+  - One, two and three columns, with no clipping or overflow.
+  - Keyboard disclosures work with visible focus.
+  - One request per action; loading and error states captured.
+
+### Limitations
+
+- Classification is by identity text and grocery category, not actual freshness or pantry stock.
+- Normalization recall limits (long cut descriptions, prep phrases) can hide real priority
+  matches, as in the owner's own pork shoulder plan.
+- Citrus, garlic and onions are intentionally supporting even when fresh.
+- The primary pool is advisory model guidance; live AI adherence is unverified because no paid
+  requests were made.
+
+### Handoff: “Show more matches” (not implemented)
+
+A follow-up can let users page beyond the three AI picks without another AI request:
+
+- Reuse the full local `ranked` result already computed for the current plan context.
+- Exclude displayed and planned recipe IDs.
+- Keep priority-first order and render each item with `PlanSuggestionIngredientEvidence`.
+- Label these items as deterministic matches, not AI suggestions.
+- Scope them to the same cache key, and apply the existing stale-context and owner-change
+  protection.
+- Make no Firestore or AI calls.

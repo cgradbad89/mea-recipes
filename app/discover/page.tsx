@@ -1129,7 +1129,8 @@ export default function DiscoverPage() {
               <div className="mt-8">
                 <h3 className="font-display text-xl text-cream font-light mb-3">From your collection</h3>
                 <div className="mb-3 space-y-1 font-body text-sm leading-relaxed text-muted">
-                  <p>Ingredient matches compare recipe lists, not your available pantry stock. Common staples are excluded. Preparation and packaging differences can affect matches.</p>
+                  <p>Recommendations prioritize reusing fresh and substantial ingredients, such as meat, vegetables, fresh herbs and dairy, based on ingredient type, not your actual pantry stock. Seasonings and pantry products are shown as other shared ingredients.</p>
+                  <p>Ingredient matches compare recipe lists. Common staples are excluded. Preparation and packaging differences can affect matches.</p>
                   {planHasPartialIngredientEvidence && (
                     <p>Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.</p>
                   )}

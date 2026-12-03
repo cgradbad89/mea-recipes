@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildRecipeIngredientProfile, rankRecipesByIngredientOverlap } from '@/lib/recipeIngredientOverlap'
+import {
+  buildRecipeIngredientProfile,
+  PRIORITY_INGREDIENT_WEIGHT,
+  rankRecipesByIngredientOverlap,
+} from '@/lib/recipeIngredientOverlap'
 import development from './fixtures/ingredient-recommendations/development-v1.json'
 import holdout from './fixtures/ingredient-recommendations/holdout-v1.json'
 import holdoutV2 from './fixtures/ingredient-recommendations/holdout-v2.json'
@@ -143,5 +147,29 @@ describe('frozen ingredient-match evaluation', () => {
   it.each(Object.entries(datasets))('keeps definitive non-matches distinct in %s', (_dataset, rows) => {
     const failures = evaluate(rows).filter(row => row.expected === 'no-match' && (row.matched || row.reversed))
     expect(failures.map(row => row.id)).toEqual([])
+  })
+
+  // v4 changes ranking importance only. Identity correctness must not depend on it.
+  it.each(Object.entries(datasets))('gives both sides of every %s match the same positive weight and category', (_dataset, rows) => {
+    const inconsistent = rows.flatMap(row => {
+      const left = ingredientProfile('left', row.left), right = ingredientProfile('right', row.right)
+      return rankRecipesByIngredientOverlap([left], [right])[0].sharedIngredients.flatMap(item => {
+        const planned = left.ingredients.find(entry => entry.identity === item.identity)
+        return item.weight > 0 && planned?.weight === item.weight && planned.category === item.category ? [] : [row.id]
+      })
+    })
+    expect(inconsistent).toEqual([])
+  })
+
+  it('records priority and supporting weights for frozen matches without changing their labels', () => {
+    const weights = new Map<number, number>()
+    for (const row of Object.values(datasets).flat()) {
+      for (const item of rankRecipesByIngredientOverlap(
+        [ingredientProfile('left', row.left)], [ingredientProfile('right', row.right)],
+      )[0].sharedIngredients) weights.set(item.weight, (weights.get(item.weight) ?? 0) + 1)
+    }
+    expect([...weights.keys()].every(weight => weight === 1 || weight === PRIORITY_INGREDIENT_WEIGHT)).toBe(true)
+    expect(weights.get(1)).toBeGreaterThan(0)
+    expect(weights.get(PRIORITY_INGREDIENT_WEIGHT)).toBeGreaterThan(0)
   })
 })

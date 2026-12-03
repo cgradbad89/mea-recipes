@@ -3,11 +3,14 @@ import {
   MAX_OVERLAP_CANDIDATES,
   MAX_PLAN_SUGGESTION_CANDIDATES,
   MAX_VARIETY_CANDIDATES,
+  MIN_PRIMARY_PRIORITY_CANDIDATES,
   PLAN_SUGGESTION_POLICY_VERSION,
+  derivedIngredientPriority,
+  hasPrimaryPriorityPool,
   selectPlanSuggestionCandidates,
   type RankedPlanSuggestionCandidate,
 } from '@/lib/planSuggestionCandidates'
-import { buildRecipeIngredientProfile, rankRecipesByIngredientOverlap } from '@/lib/recipeIngredientOverlap'
+import { buildRecipeIngredientProfile, priorityIngredientCount, rankRecipesByIngredientOverlap } from '@/lib/recipeIngredientOverlap'
 import { PLAN_SUGGESTIONS_VERSION } from '@/lib/planSuggestionsSchema'
 
 function candidate(
@@ -31,7 +34,7 @@ const ids = (selected: readonly RankedPlanSuggestionCandidate[]) => selected.map
 
 describe('selectPlanSuggestionCandidates', () => {
   it('advances the scoring policy version with the version 2 transport contract', () => {
-    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v3')
+    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v4')
     expect(PLAN_SUGGESTIONS_VERSION).toBe(2)
   })
 
@@ -61,9 +64,9 @@ describe('selectPlanSuggestionCandidates', () => {
       buildRecipeIngredientProfile({ recipeId, title: recipeId, content: `INGREDIENTS\n${ingredient}\n\nINSTRUCTIONS\nStir.` })
     const collection = [
       ...Array.from({ length: 224 }, (_, index) => profile(`catalog-${index}`, '1 cup rice')),
-      profile('late-match', '1 lime'),
+      profile('late-match', '1 avocado'),
     ]
-    const ranked = rankRecipesByIngredientOverlap([profile('planned', '1 lime')], collection)
+    const ranked = rankRecipesByIngredientOverlap([profile('planned', '1 avocado')], collection)
     expect(ranked).toHaveLength(225)
     expect(collection[224].recipeId).toBe('late-match')
     expect(selectPlanSuggestionCandidates(ranked.map(overlap => ({
@@ -156,4 +159,97 @@ it('changes cache keys from v2 while preserving the exact transport version and 
   expect(aiCacheKey('plan-suggestions', JSON.stringify([PLAN_SUGGESTION_POLICY_VERSION, ...context])))
     .not.toBe(aiCacheKey('plan-suggestions', JSON.stringify(['ingredient-overlap-v2', ...context])))
   expect([MAX_OVERLAP_CANDIDATES, MAX_VARIETY_CANDIDATES, PLAN_SUGGESTIONS_VERSION]).toEqual([30, 10, 2])
+})
+
+describe('v4 priority-first shortlist', () => {
+  const profile = (recipeId: string, lines: string[]) => buildRecipeIngredientProfile({
+    recipeId, title: recipeId, content: `INGREDIENTS\n${lines.join('\n')}\nINSTRUCTIONS\nStir.`,
+  })
+  const seasonings = ['2 tbsp soy sauce', '1 tbsp rice vinegar', '1 tbsp sesame oil', '1 tsp honey', '1 tbsp sesame seeds', '3 cloves garlic']
+  const planned = profile('planned', ['1 lb pork shoulder', '1/2 head green cabbage', '1 bunch fresh cilantro', ...seasonings])
+  const shortlistFor = (collection: ReturnType<typeof profile>[]) => selectPlanSuggestionCandidates(
+    rankRecipesByIngredientOverlap([planned], collection).map(overlap => ({ ...candidate(overlap.recipeId), overlap })), plan)
+
+  it('places every priority match ahead of 40 seasoning-heavy candidates in the overlap slots', () => {
+    const heavy = Array.from({ length: 40 }, (_, i) => profile(`heavy-${String(i).padStart(2, '0')}`, seasonings))
+    const priority = ['pork', 'cabbage', 'cilantro'].map((id, i) =>
+      profile(`z-${id}`, [['1 lb pork shoulder', '1/2 head green cabbage', '1 bunch fresh cilantro'][i]]))
+    const shortlist = shortlistFor([...heavy, ...priority])
+    expect(ids(shortlist.slice(0, 3))).toEqual(['z-cabbage', 'z-cilantro', 'z-pork'])
+    expect(shortlist.slice(0, 3).every(entry => priorityIngredientCount(entry.overlap) === 1)).toBe(true)
+    expect(shortlist).toHaveLength(MAX_PLAN_SUGGESTION_CANDIDATES)
+    expect(shortlist.slice(3).every(entry => priorityIngredientCount(entry.overlap) === 0)).toBe(true)
+  })
+
+  it('fills remaining capacity with supporting and zero-overlap candidates when priority matches are scarce', () => {
+    const shortlist = shortlistFor([
+      profile('pork', ['1 lb pork shoulder']),
+      ...Array.from({ length: 20 }, (_, i) => profile(`support-${String(i).padStart(2, '0')}`, ['2 tbsp soy sauce'])),
+      ...Array.from({ length: 30 }, (_, i) => profile(`zero-${String(i).padStart(2, '0')}`, ['1 cup farro'])),
+    ])
+    expect(shortlist).toHaveLength(MAX_PLAN_SUGGESTION_CANDIDATES)
+    expect(shortlist[0].recipeId).toBe('pork')
+    expect(shortlist.filter(entry => entry.overlap.sharedIngredientCount === 1 && priorityIngredientCount(entry.overlap) === 0)).toHaveLength(20)
+    expect(shortlist.filter(entry => entry.overlap.sharedIngredientCount === 0)).toHaveLength(19)
+  })
+
+  it('keeps supporting-only recommendations available when no priority match exists', () => {
+    const shortlist = shortlistFor([profile('soy', ['2 tbsp soy sauce']), profile('farro', ['1 cup farro'])])
+    expect(ids(shortlist)).toEqual(['soy', 'farro'])
+  })
+
+  it('keeps variety allocation and exact-ID filtering on the priority-first order', () => {
+    const priority = Array.from({ length: 35 }, (_, i) => profile(`p-${String(i).padStart(2, '0')}`, ['1 lb pork shoulder']))
+    const ranked = rankRecipesByIngredientOverlap([planned], [...priority, profile('soy', ['2 tbsp soy sauce'])])
+      .map(overlap => ({ ...candidate(overlap.recipeId, overlap.recipeId === 'soy' ? 'Thai' : 'Mexican', 'Sides'), overlap }))
+    const shortlist = selectPlanSuggestionCandidates([...ranked, ranked[0]], [candidate('p-00')])
+    expect(ids(shortlist)).not.toContain('p-00')
+    expect(new Set(ids(shortlist)).size).toBe(shortlist.length)
+    expect(ids(shortlist.slice(0, MAX_OVERLAP_CANDIDATES))).toEqual(priority.slice(1, 31).map(entry => entry.recipeId))
+    expect(ids(shortlist)).toContain('soy') // novel cuisine wins the first variety slot
+    expect(shortlist).toHaveLength(35)
+  })
+})
+
+describe('derived priority evidence for the AI prompt', () => {
+  it.each([
+    [{ sharedIngredientCount: 2, weightedOverlapScore: 6 }, { priorityIngredientMatches: 2, supportingIngredientMatches: 0 }],
+    [{ sharedIngredientCount: 6, weightedOverlapScore: 6 }, { priorityIngredientMatches: 0, supportingIngredientMatches: 6 }],
+    [{ sharedIngredientCount: 4, weightedOverlapScore: 8 }, { priorityIngredientMatches: 2, supportingIngredientMatches: 2 }],
+    [{ sharedIngredientCount: 0, weightedOverlapScore: 0 }, { priorityIngredientMatches: 0, supportingIngredientMatches: 0 }],
+  ])('derives %o', (evidence, expected) => {
+    expect(derivedIngredientPriority(evidence)).toEqual(expected)
+  })
+
+  it.each([
+    { sharedIngredientCount: 1, weightedOverlapScore: 2 },
+    { sharedIngredientCount: 2, weightedOverlapScore: 1 },
+    { sharedIngredientCount: 1, weightedOverlapScore: 5 },
+    { sharedIngredientCount: 1, weightedOverlapScore: 1.5 },
+  ])('omits derivation for evidence inconsistent with 1/3 weights: %o', evidence => {
+    expect(derivedIngredientPriority(evidence)).toBeNull()
+  })
+
+  it('matches the engine priority count for real ranked evidence', () => {
+    const planned = buildRecipeIngredientProfile({ recipeId: 'p', title: 'p', content: 'INGREDIENTS\n1 lb pork shoulder\n2 tbsp soy sauce\n1 head broccoli\nINSTRUCTIONS\nCook.' })
+    const candidate = buildRecipeIngredientProfile({ recipeId: 'c', title: 'c', content: 'INGREDIENTS\n1 lb pork shoulder\n2 tbsp soy sauce\n1 cup farro\nINSTRUCTIONS\nCook.' })
+    const [result] = rankRecipesByIngredientOverlap([planned], [candidate])
+    expect(derivedIngredientPriority(result)?.priorityIngredientMatches).toBe(priorityIngredientCount(result))
+  })
+
+  it('declares a primary pool only with at least three priority-matching candidates', () => {
+    const priority = { sharedIngredientCount: 1, weightedOverlapScore: 3 }
+    const supporting = { sharedIngredientCount: 5, weightedOverlapScore: 5 }
+    expect(MIN_PRIMARY_PRIORITY_CANDIDATES).toBe(3)
+    expect(hasPrimaryPriorityPool([priority, priority, supporting, supporting])).toBe(false)
+    expect(hasPrimaryPriorityPool([priority, priority, priority])).toBe(true)
+    expect(hasPrimaryPriorityPool([])).toBe(false)
+  })
+})
+
+it('changes cache identity from v3 to v4', async () => {
+  const { aiCacheKey } = await import('@/lib/aiConfig')
+  const context = ['owner', 'week', { schemaVersion: PLAN_SUGGESTIONS_VERSION }]
+  expect(aiCacheKey('plan-suggestions', JSON.stringify([PLAN_SUGGESTION_POLICY_VERSION, ...context])))
+    .not.toBe(aiCacheKey('plan-suggestions', JSON.stringify(['ingredient-overlap-v3', ...context])))
 })

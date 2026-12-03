@@ -3,8 +3,13 @@ import {
   COMMON_STAPLE_IDENTITIES,
   PERISHABLE_PRIORITY_CATEGORIES,
   buildRecipeIngredientProfile,
+  PRIORITY_INGREDIENT_WEIGHT,
+  SUPPORTING_INGREDIENT_RULES,
+  SUPPORTING_INGREDIENT_WEIGHT,
   ingredientOverlapWeight,
+  priorityIngredientCount,
   rankRecipesByIngredientOverlap,
+  supportingIngredientRule,
   type IngredientOverlapItem,
   type IngredientOverlapProfile,
 } from '@/lib/recipeIngredientOverlap'
@@ -222,9 +227,9 @@ describe('ingredient identity — purchase distinctions are preserved', () => {
     ])
     expect(p.ingredients.map(i => [i.identity, i.weight])).toEqual([
       ['kosher salt', 0], ['sea salt', 0], ['extra virgin olive oil', 0], ['water', 0], ['ground black pepper', 0],
-      // garlic salt: not a staple; the EXISTING classifier ties garlic/salt and picks Produce
-      // (documented limitation — this engine inherits categories, it does not correct them).
-      ['extra-virgin olive oil', 1], ['garlic salt', 3], ['salt and pepper to taste', 1], ['sesame oil', 1], ['sparkling water', 1],
+      // garlic salt: not a staple; the EXISTING classifier ties garlic/salt and picks Produce.
+      // The v4 garlic supporting rule corrects its recommendation weight without changing category.
+      ['extra-virgin olive oil', 1], ['garlic salt', 1], ['salt and pepper to taste', 1], ['sesame oil', 1], ['sparkling water', 1],
     ])
   })
 })
@@ -258,7 +263,7 @@ describe('weighting policy', () => {
     expect(ingredientOverlapWeight('water', 'Beverages')).toBe(0)
     expect(ingredientOverlapWeight('salt', 'Produce')).toBe(0)
     expect(ingredientOverlapWeight('salt mix', 'Spices & Seasonings')).toBe(1)
-    expect(ingredientOverlapWeight('lemon', 'Produce')).toBe(3)
+    expect(ingredientOverlapWeight('cabbage', 'Produce')).toBe(3)
   })
 
   it('keeps zero-weight staples in the profile for traceability', () => {
@@ -272,12 +277,13 @@ describe('rankRecipesByIngredientOverlap — scoring', () => {
   it('computes the weighted overlap score from unique shared candidate weights', () => {
     expect(ids(bowl.sharedIngredients)).toEqual(['chicken thigh', 'cilantro', 'lime'])
     expect(bowl.sharedIngredientCount).toBe(3)
-    expect(bowl.weightedOverlapScore).toBe(9)
+    // v4: chicken thigh 3 + cilantro 3 + lime (citrus, supporting) 1
+    expect(bowl.weightedOverlapScore).toBe(7)
   })
 
   it('computes weighted coverage against all positive candidate weights', () => {
-    // shared 3+3+3 / (3 chicken + 1 rice + 1 black bean + 3 cilantro + 3 lime) = 9/11
-    expect(bowl.weightedCoverage).toBeCloseTo(9 / 11, 12)
+    // shared 3+3+1 / (3 chicken + 1 rice + 1 black bean + 3 cilantro + 1 lime) = 7/9
+    expect(bowl.weightedCoverage).toBeCloseTo(7 / 9, 12)
   })
 
   it('reports exact additional ingredient evidence, excluding staples', () => {
@@ -351,7 +357,7 @@ describe('rankRecipesByIngredientOverlap — ranking', () => {
   it('ranks the representative example deterministically', () => {
     const results = rankRecipesByIngredientOverlap([TACOS], [STAPLES_ONLY, AGLIO_OLIO, CUMIN_RICE, BURRITO_BOWL])
     expect(results.map(r => [r.recipeId, r.weightedOverlapScore, r.sharedIngredientCount])).toEqual([
-      ['burrito-bowl', 9, 3],
+      ['burrito-bowl', 7, 3],
       ['cumin-rice', 1, 1],
       ['aglio-olio', 0, 0],
       ['staples-only', 0, 0],
@@ -392,18 +398,18 @@ describe('rankRecipesByIngredientOverlap — ranking', () => {
     expect(rankRecipesByIngredientOverlap([], [])).toEqual([])
   })
 
-  it('breaks ties by coverage, then shared count, then ascending recipe ID by code unit', () => {
-    const plan = profile('p', ['1 lb chicken thighs', '2 limes', '1 cup rice', '1 tsp cumin', '1 tbsp soy sauce'])
+  it('breaks ties by priority count, coverage, shared count, then ascending recipe ID by code unit', () => {
+    const plan = profile('p', ['1 lb chicken thighs', '2 avocados', '1 cup rice', '1 tsp cumin', '1 tbsp soy sauce'])
     const results = rankRecipesByIngredientOverlap([plan], [
-      profile('z-low-coverage', ['1 lb chicken thighs', '2 carrots']), // 3, 3/6, 1
-      profile('y-full-coverage', ['1 lb chicken thighs']), // 3, 1, 1
-      profile('x-more-shared', ['1 cup rice', '1 tsp cumin', '1 tbsp soy sauce']), // 3, 1, 3
-      profile('b', ['2 limes']), // 3, 1, 1
-      profile('B', ['2 limes']), // 3, 1, 1  ('B' < 'b' < 'y…')
-      profile('10', ['2 limes']), // '10' < '9' by code unit
-      profile('9', ['2 limes']),
+      profile('z-low-coverage', ['1 lb chicken thighs', '2 carrots']), // P1, 3, 3/6, 1
+      profile('y-full-coverage', ['1 lb chicken thighs']), // P1, 3, 1, 1
+      profile('x-more-shared', ['1 cup rice', '1 tsp cumin', '1 tbsp soy sauce']), // P0, 3, 1, 3
+      profile('b', ['2 avocados']), // P1, 3, 1, 1
+      profile('B', ['2 avocados']), // P1, 3, 1, 1  ('B' < 'b' < 'y…')
+      profile('10', ['2 avocados']), // '10' < '9' by code unit
+      profile('9', ['2 avocados']),
     ])
-    expect(results.map(r => r.recipeId)).toEqual(['x-more-shared', '10', '9', 'B', 'b', 'y-full-coverage', 'z-low-coverage'])
+    expect(results.map(r => r.recipeId)).toEqual(['10', '9', 'B', 'b', 'y-full-coverage', 'z-low-coverage', 'x-more-shared'])
   })
 
   it('does not mutate inputs and returns independent result items', () => {
@@ -459,7 +465,8 @@ describe('rankRecipesByIngredientOverlap — ranking', () => {
     for (let i = 1; i < results.length; i += 1) {
       const a = results[i - 1]
       const b = results[i]
-      const order = (b.weightedOverlapScore - a.weightedOverlapScore) ||
+      const order = (priorityIngredientCount(b) - priorityIngredientCount(a)) ||
+        (b.weightedOverlapScore - a.weightedOverlapScore) ||
         (b.weightedCoverage - a.weightedCoverage) ||
         (b.sharedIngredientCount - a.sharedIngredientCount) ||
         (a.recipeId < b.recipeId ? -1 : 1)
@@ -656,7 +663,7 @@ describe('recommendation-only conservative normalization', () => {
   })
   it('deduplicates normalized aliases after identity construction, preserving first display wording', () => {
     const p = profile('a', ['2 garlic cloves, minced', '3 cloves garlic', '1 head garlic, grated'])
-    expect(p.ingredients).toEqual([{ identity: 'garlic', name: 'garlic cloves, minced', category: 'Produce', weight: 3 }])
+    expect(p.ingredients).toEqual([{ identity: 'garlic', name: 'garlic cloves, minced', category: 'Produce', weight: 1 }])
   })
   it('keeps alias triples transitive without collapsing different purchase forms', () => {
     const p = profile('a', ['Parmesan', 'grated Parmesan', 'Parmesan cheese, grated', 'pre-grated Parmesan'])
@@ -669,7 +676,8 @@ describe('recommendation-only conservative normalization', () => {
     const planned = profile('p', ['garlic', 'Parmesan'])
     const first = rankRecipesByIngredientOverlap([planned], [profile('a', lines)])[0]
     const reversed = rankRecipesByIngredientOverlap([planned], [profile('a', lines.toReversed())])[0]
-    for (const r of [first, reversed]) expect(r).toMatchObject({ sharedIngredientCount: 2, weightedOverlapScore: 6, weightedCoverage: 6 / 7 })
+    // garlic is supporting (1), Parmesan priority (3), rice supporting (1).
+    for (const r of [first, reversed]) expect(r).toMatchObject({ sharedIngredientCount: 2, weightedOverlapScore: 4, weightedCoverage: 4 / 5 })
   })
   it('preserves accurate source display while correcting explicit package display', () => {
     const p = profile('a', ['1 lemon, juiced', '1 (15 oz) can black beans, rinsed'])
@@ -691,7 +699,180 @@ it('preserves a historical red-onion match across preparation punctuation varian
   const lines = ['½ red onion, thinly sliced', '1/4 cup red onion thinly sliced', '1 red onion; thinly sliced']
   for (const left of lines) for (const right of lines) {
     const result = rankRecipesByIngredientOverlap([profile('a', [left])], [profile('b', [right])])[0]
-    expect(result).toMatchObject({ sharedIngredientCount: 1, weightedOverlapScore: 3, weightedCoverage: 1 })
+    // The identity match is preserved; v4 ranks ordinary onions as supporting (weight 1).
+    expect(result).toMatchObject({ sharedIngredientCount: 1, weightedOverlapScore: 1, weightedCoverage: 1 })
     expect(ids(result.sharedIngredients)).toEqual(['red onion'])
   }
+})
+
+// ─── v4 meaningful-reuse priority policy (Prompt 4D.1) ───────────────────────
+
+const weightOf = (line: string) => {
+  const [item] = profile('w', [line]).ingredients
+  return item ? [item.identity, item.weight] : null
+}
+
+describe('v4 ingredient priority classification', () => {
+  it('exports the priority and supporting weights and every bounded rule name', () => {
+    expect([PRIORITY_INGREDIENT_WEIGHT, SUPPORTING_INGREDIENT_WEIGHT]).toEqual([3, 1])
+    expect(SUPPORTING_INGREDIENT_RULES.map(rule => rule.name)).toEqual([
+      'preserved-form', 'ground-spice', 'garlic', 'onion', 'long-storage-produce', 'citrus', 'butter',
+      'shelf-stable-bread', 'broth', 'anchovy',
+    ])
+  })
+
+  it.each([
+    ['1 lb pork shoulder', 'pork shoulder'], ['1 lb chicken thighs', 'chicken thigh'], ['1 lb shrimp', 'shrimp'],
+    ['1/2 head green cabbage', 'green cabbage'], ['1 head broccoli', 'broccoli'], ['8 oz cremini mushrooms', 'cremini mushroom'],
+    ['5 oz baby spinach', 'baby spinach'], ['1 bunch kale', 'kale'], ['2 scallions', 'scallion'], ['3 green onions', 'scallion'],
+    ['1 bunch cilantro', 'cilantro'], ['1 cup fresh basil', 'fresh basil'], ['2 tbsp fresh thyme', 'fresh thyme'],
+    ['1/4 cup fresh dill', 'fresh dill'], ['1 cup heavy cream', 'heavy cream'], ['1 cup sour cream', 'sour cream'],
+    ['4 oz feta cheese', 'feta cheese'], ['1 cup shredded cheddar cheese', 'shredded cheddar cheese'],
+    ['1 cup whole milk', 'whole milk'], ['2 carrots', 'carrot'], ['1 avocado', 'avocado'], ['1 baguette', 'baguette'],
+  ])('keeps substantial perishable %s as a priority ingredient', (line, identity) => {
+    expect(weightOf(line)).toEqual([identity, 3])
+  })
+
+  it.each([
+    ['3 cloves garlic', 'garlic', 'garlic'], ['1 tsp garlic salt', 'garlic salt', 'garlic'],
+    ['1 tbsp minced garlic', 'minced garlic', 'garlic'], ['1 tbsp ginger garlic paste', 'ginger garlic paste', 'garlic'],
+    ['1 yellow onion', 'yellow onion', 'onion'], ['1 red onion', 'red onion', 'onion'], ['2 shallots', 'shallot', 'onion'],
+    ['1 tbsp grated fresh ginger', 'grated fresh ginger', 'long-storage-produce'],
+    ['2 russet potatoes', 'russet potato', 'long-storage-produce'], ['1 sweet potato', 'sweet potato', 'long-storage-produce'],
+    ['1 lemon', 'lemon', 'citrus'], ['2 tbsp lime juice', 'lime juice', 'citrus'],
+    ['2 tbsp butter', 'butter', 'butter'], ['2 tbsp unsalted butter', 'unsalted butter', 'butter'],
+    ['1 cup frozen peas', 'frozen pea', 'preserved-form'], ['1 tsp dried oregano', 'dried oregano', 'preserved-form'],
+    ['1 tsp dried chives', 'dried chive', 'preserved-form'], ['1 tsp dried Italian herbs', 'dried italian herb', 'preserved-form'],
+    ['1 tsp ground sage', 'ground sage', 'ground-spice'], ['1 cup crushed tortilla chips', 'crushed tortilla chip', 'shelf-stable-bread'],
+    ['1/2 cup panko breadcrumbs', 'panko breadcrumb', 'shelf-stable-bread'], ['1 cup cream of mushroom soup', 'cream of mushroom soup', 'broth'],
+    ['2 anchovy fillets', 'anchovy fillet', 'anchovy'],
+  ])('demotes %s to a supporting ingredient', (line, identity, rule) => {
+    const [item] = profile('w', [line]).ingredients
+    expect([item.identity, item.weight]).toEqual([identity, 1])
+    expect(supportingIngredientRule(item.identity, item.category)).toBe(rule)
+  })
+
+  it.each([
+    ['2 tbsp soy sauce'], ['1 tbsp rice vinegar'], ['1 tbsp sesame oil'], ['1 tsp honey'], ['1 tbsp sesame seeds'],
+    ['1 can black beans'], ['1 cup rice'], ['8 oz spaghetti'], ['1 tsp cumin'], ['4 cups chicken broth'],
+  ])('keeps pantry and seasoning %s supporting', line => {
+    expect(weightOf(line)?.[1]).toBe(1)
+  })
+
+  it('preserves the fresh and dried herb, fresh and frozen, fresh and canned and garlic distinctions', () => {
+    const lines = ['1 cup fresh basil', '1 tsp dried basil', '1 cup peas', '1 cup frozen peas', '2 tomatoes',
+      '1 can diced tomatoes', '3 cloves garlic', '1 tsp garlic salt', '1 tsp garlic powder']
+    expect(profile('d', lines).ingredients.map(i => [i.identity, i.weight])).toEqual([
+      ['fresh basil', 3], ['dried basil', 1], ['pea', 3], ['frozen pea', 1], ['tomato', 3],
+      ['canned diced tomato', 1], ['garlic', 1], ['garlic salt', 1], ['garlic powder', 1],
+    ])
+    expect(rankRecipesByIngredientOverlap([profile('a', ['3 cloves garlic'])], [profile('b', ['1 tsp garlic salt'])])[0]
+      .sharedIngredientCount).toBe(0)
+  })
+
+  it('keeps meat cuts and product forms distinct while weighting each fresh cut as priority', () => {
+    const cuts = profile('m', ['1 lb pork shoulder', '1 lb pork tenderloin', '1 lb chicken breast', '1 lb chicken thighs'])
+    expect(cuts.ingredients.map(i => [i.identity, i.weight])).toEqual([
+      ['pork shoulder', 3], ['pork tenderloin', 3], ['chicken breast', 3], ['chicken thigh', 3],
+    ])
+    expect(rankRecipesByIngredientOverlap([profile('a', ['1 lb pork shoulder'])], [profile('b', ['1 lb pork tenderloin'])])[0]
+      .sharedIngredientCount).toBe(0)
+  })
+
+  it('gives every equivalent spelling of one identity the same weight', () => {
+    for (const lines of [
+      ['4 cloves garlic', '2 garlic cloves, finely chopped', '1 head garlic, grated', '1 tablespoon garlic; grated'],
+      ['2 scallions', '3 green onions, thinly sliced', 'green onions, chopped'],
+      ['1 cup fresh basil leaves, torn', 'Chopped fresh basil, for serving', 'fresh basil'],
+      ['1 lemon', 'juice of 1 lemon', '2 tablespoons fresh lemon juice (from about ½ lemon)'],
+      ['200 g sharp cheddar', '1 (8 oz) block sharp cheddar'],
+    ]) {
+      const weights = lines.map(line => profile('e', [line]).ingredients[0])
+      expect(new Set(weights.map(item => item.identity)).size).toBe(1)
+      expect(new Set(weights.map(item => item.weight)).size).toBe(1)
+    }
+  })
+
+  it('never promotes an ambiguous or non-priority category form', () => {
+    expect(ingredientOverlapWeight('fresh chinese wheat noodle', 'Pantry & Dry Goods')).toBe(1)
+    expect(ingredientOverlapWeight('kimchi', 'Sauces & Condiments')).toBe(1)
+    expect(ingredientOverlapWeight('fresh herb', 'Other')).toBe(1)
+    expect(ingredientOverlapWeight('salt', 'Produce')).toBe(0)
+    expect(ingredientOverlapWeight('butter lettuce', 'Produce')).toBe(3)
+    expect(ingredientOverlapWeight('garlic chive', 'Produce')).toBe(3)
+    expect(ingredientOverlapWeight('ground beef', 'Meat & Seafood')).toBe(3)
+  })
+})
+
+describe('v4 priority-first ranking', () => {
+  const PORK_PLAN = profile('plan', [
+    '2 lb pork shoulder', '1/2 head green cabbage', '1 bunch fresh cilantro', '1 cup heavy cream', '1 lb chicken thighs',
+    '1 head broccoli', '3 cloves garlic', '2 tbsp soy sauce', '1 tbsp rice vinegar', '1 tbsp sesame oil', '1 tsp honey',
+    '1 tbsp sesame seeds', '1 lemon', '1 yellow onion',
+  ])
+  const rank = (...candidates: IngredientOverlapProfile[]) =>
+    rankRecipesByIngredientOverlap([PORK_PLAN], candidates).map(r => r.recipeId)
+  const SEASONING_HEAVY = profile('a-seasoning-heavy', [
+    '1 garlic clove, grated', '2 tbsp soy sauce', '1 tbsp rice vinegar', '1 tbsp sesame oil', '1 tsp honey', '1 tbsp sesame seeds',
+  ])
+
+  it('ranks two substantial matches ahead of six seasoning and pantry matches (owner example)', () => {
+    const b = profile('b-pork-cabbage', ['1 lb pork shoulder', '2 cups shredded green cabbage', '1/2 head green cabbage'])
+    const [first, second] = rankRecipesByIngredientOverlap([PORK_PLAN], [SEASONING_HEAVY, b])
+    expect(first).toMatchObject({ recipeId: 'b-pork-cabbage', sharedIngredientCount: 2, weightedOverlapScore: 6 })
+    expect(second).toMatchObject({ recipeId: 'a-seasoning-heavy', sharedIngredientCount: 6, weightedOverlapScore: 6 })
+    expect(priorityIngredientCount(first)).toBe(2)
+    expect(priorityIngredientCount(second)).toBe(0)
+  })
+
+  it('ranks one priority match ahead of more supporting score', () => {
+    expect(rank(SEASONING_HEAVY, profile('b-pork', ['1 lb pork shoulder']))).toEqual(['b-pork', 'a-seasoning-heavy'])
+  })
+
+  it.each([
+    ['fresh herb', '1 bunch fresh cilantro'],
+    ['dairy', '1 cup heavy cream'],
+    ['meat', '1 lb chicken thighs'],
+    ['produce', '1 head broccoli'],
+  ])('ranks a single %s match ahead of the seasoning-heavy candidate', (_kind, line) => {
+    expect(rank(SEASONING_HEAVY, profile('b-match', [line, '1 cup farro']))[0]).toBe('b-match')
+  })
+
+  it('does not treat dried herbs, garlic, onions or citrus as priority evidence', () => {
+    const supportingProduce = profile('a-supporting-produce', ['3 cloves garlic', '1 yellow onion', '1 lemon', '1 tsp dried cilantro'])
+    const result = rankRecipesByIngredientOverlap([PORK_PLAN], [supportingProduce])[0]
+    expect(result.sharedIngredientCount).toBe(3)
+    expect(priorityIngredientCount(result)).toBe(0)
+    expect(rank(supportingProduce, profile('b-cilantro', ['1 bunch fresh cilantro']))[0]).toBe('b-cilantro')
+  })
+
+  it('orders by priority count, then score, so supporting matches remain secondary evidence', () => {
+    const twoPriority = profile('b-two', ['1 lb pork shoulder', '1 head broccoli'])
+    const onePriorityMoreSupport = profile('c-one-plus', ['1 lb pork shoulder', '2 tbsp soy sauce', '1 tsp honey', '1 tbsp sesame oil'])
+    const onePriority = profile('d-one', ['1 lb pork shoulder'])
+    expect(rank(onePriority, onePriorityMoreSupport, twoPriority, SEASONING_HEAVY))
+      .toEqual(['b-two', 'c-one-plus', 'd-one', 'a-seasoning-heavy'])
+  })
+
+  it('keeps supporting-only and zero-overlap candidates available when no priority match exists', () => {
+    const zero = profile('z-zero', ['1 cup farro'])
+    const fewer = profile('c-fewer-supporting', ['2 tbsp soy sauce'])
+    const results = rankRecipesByIngredientOverlap([PORK_PLAN], [zero, fewer, SEASONING_HEAVY])
+    expect(results.map(r => r.recipeId)).toEqual(['a-seasoning-heavy', 'c-fewer-supporting', 'z-zero'])
+    expect(results.every(r => priorityIngredientCount(r) === 0)).toBe(true)
+  })
+
+  it('counts distinct priority identities once, even for hand-built duplicate items', () => {
+    const pork = { identity: 'pork shoulder', name: 'pork shoulder', category: 'Meat & Seafood' as const, weight: 3 as const }
+    const result = rankRecipesByIngredientOverlap([PORK_PLAN], [{ recipeId: 'dup', title: 'Dup', ingredients: [pork, { ...pork, name: 'Pork' }] }])[0]
+    expect(result.sharedIngredientCount).toBe(1)
+    expect(priorityIngredientCount(result)).toBe(1)
+    expect(priorityIngredientCount({ sharedIngredients: [pork, { ...pork }] })).toBe(1)
+  })
+
+  it('breaks equal priority, score, coverage and count ties by recipe ID and is order-independent', () => {
+    const candidates = ['b', 'a', 'C'].map(id => profile(id, ['1 lb pork shoulder']))
+    expect(rank(...candidates)).toEqual(['C', 'a', 'b'])
+    expect(rank(...[...candidates].reverse())).toEqual(['C', 'a', 'b'])
+  })
 })

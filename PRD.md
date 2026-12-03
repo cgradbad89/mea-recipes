@@ -63,7 +63,7 @@ wrapped in a per-route `layout.tsx`.
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with shared and unmatched ingredient evidence |
+| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with priority-first shared, other shared and unmatched ingredient evidence |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
@@ -1747,9 +1747,26 @@ retained as historical data and are not modified or deleted by this app.
     - **0:** an exact normalized identity in the 10-item staple list (salt, kosher salt, sea salt,
       black pepper, ground black pepper, olive oil, extra virgin olive oil, vegetable oil, canola
       oil, water). Independent of Usually On Hand and the retired Staples category.
-    - **3:** Produce, Meat & Seafood, Dairy & Eggs, Bakery & Bread. A perishability proxy, not an
-      expiration date.
-    - **1:** everything else.
+    - **3 (priority):** Produce, Meat & Seafood, Dairy & Eggs, Bakery & Bread, unless a supporting
+      rule demotes the identity. A perishability proxy, not an expiration date.
+    - **1 (supporting):** everything else, plus perishable-category identities matched by the
+      Prompt 4D.1 supporting rules: garlic, onions/shallots (not green/spring onions),
+      ginger/potato/yam, lemon/lime, butter, broth/stock, anchovies, shelf-stable bread products,
+      ground spices and frozen/dried/powdered/canned forms. Nothing is promoted.
+
+    **Prompt 4D.1 (December 3, 2026) — meaningful ingredient reuse.** Product-owner feedback showed
+    seasoning-heavy matches outranking fresh reuse. Policy `ingredient-overlap-v4` adds the
+    supporting rules above (`SUPPORTING_INGREDIENT_RULES`, 650 catalog weights 3→1, none promoted)
+    and ranks by **distinct priority-match count first** (`priorityIngredientCount`). The 30+10
+    shortlist is unchanged and runs over that order. A strict priority-only shortlist was
+    evaluated and rejected because it starved the AI of options. The route derives
+    priority/supporting counts as `(score − count) / 2` for prompt evidence only. It instructs the
+    model to prefer meaningful perishable reuse, to treat candidates with priority matches as the
+    primary pool when at least three exist, and to avoid overstating seasoning matches. Schema
+    stays version 2. Discover shows priority matches first and other shared ingredients in a
+    disclosure, or “No priority ingredient matches.” Evidence:
+    `docs/ingredient-aware-recommendations.md` §16 and
+    `audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md`.
 
     `rankRecipesByIngredientOverlap(planned, candidates)`:
     - plan set = union of positive-weight planned identities (counted once)
@@ -1758,7 +1775,8 @@ retained as historical data and are not modified or deleted by this app.
     - `weightedCoverage = score / Σ positive candidate weights`, or 0 when that sum is 0
     - `sharedIngredientCount` = number of unique shared identities; staples never contribute
     - zero-overlap candidates are retained, with no truncation
-    - order: score desc, coverage desc, count desc, `recipeId` ascending by code unit
+    - order (v4): distinct priority-match count desc, score desc, coverage desc, count desc,
+      `recipeId` ascending by code unit
     - inputs are never mutated
 
     **Overlap is not availability:** the engine does not compute remaining quantities, package
@@ -1856,8 +1874,14 @@ retained as historical data and are not modified or deleted by this app.
     exact non-can package/product pairs converge; unknown measurements, containers and products
     remain conservative. Explicit contradictory canned/fresh (H103), canned/dried/frozen and
     conflicting storage forms abstain from matching. Grocery parsing is unchanged.
-  - **Category quirks carry into weights:** `garlic salt` → Produce (weight 3), and bare `oregano`
-    → Produce.
+  - **Category quirks carry into categories:** `garlic salt` → Produce, and bare `oregano`
+    → Produce (weight 3). Prompt 4D.1's garlic rule demotes `garlic salt` to 1. Bare `oregano`
+    remains priority because nothing marks it as dried.
+  - **Priority classification is textual (Prompt 4D.1).** Fresh citrus, garlic and onions are
+    intentionally supporting. Normalization misses can hide real priority matches: the owner's
+    pork shoulder plan has none in the actual catalog because long cut descriptions do not
+    normalize. The AI “primary pool” is prompt guidance, not shortlist truncation, and live
+    adherence is unverified.
   - **Content with zero, or two or more, top-level INGREDIENTS headings** yields an empty profile.
 
   Recommendation-only form handling belongs in the scoring engine and requires protected
@@ -2862,7 +2886,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
-| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. Prompt 4D.1 (2026-12-03) adds priority/supporting weights, priority-first ranking and policy `ingredient-overlap-v4` ([remediation](audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md)); the initiative remains open. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
+| Discover “Show more matches” for weekly plan suggestions | Medium | Not started | Page beyond the three AI picks using the already-computed local priority-first ranking, excluding displayed and planned IDs, with the same evidence panel and cache/stale-context scoping and no additional AI or Firestore calls. Handoff in `docs/ingredient-aware-recommendations.md` §16. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |

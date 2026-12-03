@@ -41,11 +41,22 @@ export interface RecipeIngredientOverlapResult {
   weightedCoverage: number
 }
 
-// ─── Weighting policy (initial, approved 2026-12-02) ─────────────────────────
+// ─── Weighting policy (ingredient-overlap-v4, 2026-12-03) ────────────────────
+//
+// Weight 3 = priority ingredient (meaningful perishable/substantial reuse).
+// Weight 1 = supporting ingredient (useful secondary evidence).
+// Weight 0 = approved common staple (never counted).
+// Weights rank recommendations only; identities and grocery output are unchanged.
+
+/** Positive weight of a priority ingredient match. */
+export const PRIORITY_INGREDIENT_WEIGHT = 3
+/** Positive weight of a supporting ingredient match. */
+export const SUPPORTING_INGREDIENT_WEIGHT = 1
 
 /**
- * Weight 3. Existing grocery categories used as a PROXY for perishability —
- * they do not establish an actual expiration date.
+ * Weight 3 by default. Existing grocery categories used as a PROXY for
+ * perishability — they do not establish an actual expiration date. The
+ * SUPPORTING_INGREDIENT_RULES below demote verified exceptions.
  */
 export const PERISHABLE_PRIORITY_CATEGORIES: readonly GroceryCategory[] = Object.freeze([
   'Produce',
@@ -81,11 +92,68 @@ export const COMMON_STAPLE_IDENTITIES: ReadonlySet<string> = new Set(
 
 const PERISHABLE_SET: ReadonlySet<string> = new Set(PERISHABLE_PRIORITY_CATEGORIES)
 
+export interface SupportingIngredientRule {
+  /** Stable rule name for documentation and tests. */
+  name: string
+  /** Applies only to these categories; omitted = any category. */
+  categories?: readonly GroceryCategory[]
+  /** Word-boundary pattern over the complete normalized identity. */
+  pattern: RegExp
+  /** Identities matching this pattern are not demoted by this rule. */
+  except?: RegExp
+}
+
+/**
+ * Bounded demotions from priority (3) to supporting (1). Each rule matches the
+ * complete normalized recommendation identity, so every spelling that shares an
+ * identity receives the same weight, and an identity containing a rule term
+ * (compounds and alternatives included) never gains an unjustified priority.
+ * There are no promotions: an ingredient outside the priority categories stays
+ * supporting. See docs/ingredient-aware-recommendations.md §16.
+ */
+export const SUPPORTING_INGREDIENT_RULES: readonly SupportingIngredientRule[] = Object.freeze([
+  // Explicitly preserved purchase forms: frozen, dried, canned, shelf-stable.
+  { name: 'preserved-form', pattern: /\b(?:frozen|dried|dry|dehydrated|powder|powdered|shelf-stable|canned|condensed)\b|^(?:can|jar|bottle|box) / },
+  // Ground spices shelved with produce by the category classifier ("ground ginger").
+  { name: 'ground-spice', categories: ['Produce'], pattern: /^ground\b/ },
+  // Garlic in every form, including garlic salt and pastes; garlic chives are a fresh herb.
+  { name: 'garlic', pattern: /\bgarlic\b/, except: /\bgarlic chive\b/ },
+  // Ordinary onions and shallots. Scallions/green/spring onions stay priority.
+  { name: 'onion', pattern: /\b(?:onion|shallot)\b/, except: /\b(?:green|spring) onion\b/ },
+  // Long-storage aromatics and produce.
+  { name: 'long-storage-produce', pattern: /\b(?:ginger|potato|yam)\b/ },
+  // Citrus used for juice, zest or wedges.
+  { name: 'citrus', pattern: /\b(?:lemon|lime)\b/ },
+  // Butter is a long-keeping cooking fat (cheese, cream, milk, yogurt stay priority).
+  { name: 'butter', categories: ['Dairy & Eggs'], pattern: /\bbutter\b/ },
+  // Shelf-stable bread products and crumbs.
+  { name: 'shelf-stable-bread', pattern: /\b(?:chip|crouton|cracker|crumb|breadcrumb|panko|tostada shell)\b/ },
+  // Broths, stocks and soups are shelf-stable pantry products.
+  { name: 'broth', pattern: /\b(?:broth|stock|bouillon|soup)\b/ },
+  // Anchovies are sold canned or jarred.
+  { name: 'anchovy', pattern: /\banchov(?:y|ies)\b/ },
+])
+
+/** Name of the supporting rule that demotes this identity, if any. */
+export function supportingIngredientRule(identity: string, category: GroceryCategory): string | undefined {
+  return SUPPORTING_INGREDIENT_RULES.find(rule =>
+    (!rule.categories || rule.categories.includes(category)) &&
+    rule.pattern.test(identity) && !rule.except?.test(identity),
+  )?.name
+}
+
 /** Deterministic weight for one normalized identity + grocery category. */
 export function ingredientOverlapWeight(identity: string, category: GroceryCategory): 0 | 1 | 3 {
   if (COMMON_STAPLE_IDENTITIES.has(identity)) return 0
-  if (PERISHABLE_SET.has(category)) return 3
-  return 1
+  if (!PERISHABLE_SET.has(category)) return SUPPORTING_INGREDIENT_WEIGHT
+  return supportingIngredientRule(identity, category) ? SUPPORTING_INGREDIENT_WEIGHT : PRIORITY_INGREDIENT_WEIGHT
+}
+
+/** Distinct shared priority (weight-3) ingredient identities in one result. */
+export function priorityIngredientCount(result: Pick<RecipeIngredientOverlapResult, 'sharedIngredients'>): number {
+  return new Set(result.sharedIngredients
+    .filter(item => item.weight === PRIORITY_INGREDIENT_WEIGHT)
+    .map(item => item.identity)).size
 }
 
 // ─── Profile extraction ──────────────────────────────────────────────────────
@@ -317,7 +385,9 @@ function compareRecipeIds(a: string, b: string): number {
  *     sharedIngredientCount = |shared|
  *   Zero-weight staples never contribute to any of these.
  * - Zero-overlap candidates are retained (useful for variety downstream).
- * - Order: score desc, coverage desc, shared count desc, recipeId asc.
+ * - Order (v4, priority-first): distinct shared priority (weight-3) count desc,
+ *   score desc, coverage desc, shared count desc, recipeId asc. Supporting-only
+ *   overlap never outranks a candidate with a priority match.
  * - No truncation: every eligible candidate is returned.
  */
 export function rankRecipesByIngredientOverlap(
@@ -368,7 +438,9 @@ export function rankRecipesByIngredientOverlap(
     })
   }
 
+  const priority = new Map(results.map(result => [result, priorityIngredientCount(result)]))
   results.sort((a, b) =>
+    priority.get(b)! - priority.get(a)! ||
     b.weightedOverlapScore - a.weightedOverlapScore ||
     b.weightedCoverage - a.weightedCoverage ||
     b.sharedIngredientCount - a.sharedIngredientCount ||

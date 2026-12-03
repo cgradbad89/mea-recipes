@@ -1,5 +1,9 @@
 import type React from 'react'
-import type { IngredientOverlapItem, RecipeIngredientOverlapResult } from '@/lib/recipeIngredientOverlap'
+import {
+  PRIORITY_INGREDIENT_WEIGHT,
+  type IngredientOverlapItem,
+  type RecipeIngredientOverlapResult,
+} from '@/lib/recipeIngredientOverlap'
 
 export interface PlanSuggestionIngredientEvidenceProps {
   overlap: RecipeIngredientOverlapResult
@@ -14,6 +18,10 @@ function ingredientCount(count: number, qualifier: string): string {
   return `${count} ${qualifier} ingredient${count === 1 ? '' : 's'}`
 }
 
+function priorityMatchCount(count: number): string {
+  return `${count} priority ingredient match${count === 1 ? '' : 'es'}`
+}
+
 function SharedIngredientTags({ ingredients, label }: {
   ingredients: readonly IngredientOverlapItem[]
   label: string
@@ -24,6 +32,28 @@ function SharedIngredientTags({ ingredients, label }: {
         <li key={identity} className="tag max-w-full [overflow-wrap:anywhere]">{name}</li>
       ))}
     </ul>
+  )
+}
+
+/** First six tags, then the remainder in an independent native disclosure. */
+function LeadingIngredientTags({ ingredients, label, moreQualifier }: {
+  ingredients: readonly IngredientOverlapItem[]
+  label: string
+  moreQualifier: string
+}) {
+  const more = ingredients.slice(INITIAL_SHARED_NAMES)
+  return (
+    <>
+      <SharedIngredientTags ingredients={ingredients.slice(0, INITIAL_SHARED_NAMES)} label={label} />
+      {more.length > 0 && (
+        <details className="min-w-0">
+          <summary className={summaryClass}>{ingredientCount(more.length, moreQualifier)}</summary>
+          <div className="pt-1.5">
+            <SharedIngredientTags ingredients={more} label={`More ${label.toLowerCase()}`} />
+          </div>
+        </details>
+      )}
+    </>
   )
 }
 
@@ -40,20 +70,32 @@ export default function PlanSuggestionIngredientEvidence({
     return <p className={panelClass}>No matchable non-staple ingredients found for this recipe.</p>
   }
 
-  const moreShared = sharedIngredients.slice(INITIAL_SHARED_NAMES)
+  // Weight is the deterministic ingredient type: 3 priority, 1 supporting.
+  const priority = sharedIngredients.filter(item => item.weight === PRIORITY_INGREDIENT_WEIGHT)
+  const supporting = sharedIngredients.filter(item => item.weight !== PRIORITY_INGREDIENT_WEIGHT)
   return (
     <div className={panelClass}>
       {sharedIngredientCount > 0 ? (
         <>
-          <p className="font-semibold text-cream">{ingredientCount(sharedIngredientCount, 'shared')}</p>
-          <SharedIngredientTags ingredients={sharedIngredients.slice(0, INITIAL_SHARED_NAMES)} label="Shared ingredients" />
-          {moreShared.length > 0 && (
-            <details className="min-w-0">
-              <summary className={summaryClass}>{ingredientCount(moreShared.length, 'more shared')}</summary>
-              <div className="pt-1.5">
-                <SharedIngredientTags ingredients={moreShared} label="More shared ingredients" />
-              </div>
-            </details>
+          {priority.length > 0 ? (
+            <>
+              <p className="font-semibold text-cream">{priorityMatchCount(priority.length)}</p>
+              <LeadingIngredientTags ingredients={priority} label="Priority ingredient matches" moreQualifier="more priority" />
+              {supporting.length > 0 && (
+                <details className="min-w-0">
+                  <summary className={summaryClass}>{ingredientCount(supporting.length, 'other shared')}</summary>
+                  <div className="pt-1.5">
+                    <SharedIngredientTags ingredients={supporting} label="Other shared ingredients" />
+                  </div>
+                </details>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="font-semibold text-cream">No priority ingredient matches.</p>
+              <p>{ingredientCount(supporting.length, 'other shared')}</p>
+              <LeadingIngredientTags ingredients={supporting} label="Other shared ingredients" moreQualifier="more other shared" />
+            </>
           )}
         </>
       ) : (
