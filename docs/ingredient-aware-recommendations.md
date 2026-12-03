@@ -833,14 +833,35 @@ internal.
 - The primary pool is advisory model guidance; live AI adherence is unverified because no paid
   requests were made.
 
-### Handoff: “Show more matches” (not implemented)
+Prompt 4D.2 implements the full-ranking browse action described in §17. The v4 normalization
+limitations remain open.
 
-A follow-up can let users page beyond the three AI picks without another AI request:
+## 17. Prompt 4D.2 Show more ingredient matches (December 3, 2026)
 
-- Reuse the full local `ranked` result already computed for the current plan context.
-- Exclude displayed and planned recipe IDs.
-- Keep priority-first order and render each item with `PlanSuggestionIngredientEvidence`.
-- Label these items as deterministic matches, not AI suggestions.
-- Scope them to the same cache key, and apply the existing stale-context and owner-change
-  protection.
-- Make no Firestore or AI calls.
+- Discover retains the complete memoized v4 ranked candidate array in its current plan context.
+  The schema-2 request still carries the bounded 30 + 10 AI shortlist. The owner-scoped ten-entry
+  cache still stores AI results. Browsing reuses computed profiles and ranking with zero additional
+  AI requests, Firestore reads or subscriptions.
+- In Existing and Both, **Show more matches** reveals up to three recipes per press, starting at
+  zero. A candidate must share at least one verified positive-weight ingredient. Supporting-only
+  matches qualify. Preserve v4 order and complete evidence. Filter out planned IDs, displayed AI
+  IDs, recipes missing from the effective catalog, and repeat occurrences of exact IDs. The pool can
+  include recipes past rank 40. Zero-overlap candidates stay eligible for AI selection.
+- The **More ingredient matches** section uses the same `RecipeCard`, ingredient disclosures and
+  **Add to plan** action as existing suggestions. Its attribution reads “Ranked by ingredient
+  reuse. These matches are not AI recommendations.” Valid local evidence supports browsing before
+  generation, after an empty existing response and after an AI error. The API error stays visible.
+- The visible count starts over after owner, week, mode or canonical context changes, including plan
+  addition, sign-out and subscription failure and recovery. On a cache hit, restored AI results
+  provide the current exclusion set. Same-context regeneration can change the exclusions while
+  retaining the count. Current ranking and catalog resolve overrides and deletions even when the
+  bounded AI key stays identical.
+- “No additional ingredient matches found.” requires comparable plan and catalog evidence and an
+  empty eligible pool. “All ingredient matches shown.” marks a consumed pool. The existing polite
+  status announces each reveal and exhaustion. Keyboard focus stays on the button between batches,
+  moves to the matches heading at exhaustion, and returns to the week selector or sign-in message
+  when a focused button is removed as evidence becomes unavailable.
+
+See the [validation report](../audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md)
+for regression counts, frozen fixture checks, browser screenshots and the separate pork shoulder
+and cucumber normalization handoff.

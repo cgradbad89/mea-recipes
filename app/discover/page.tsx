@@ -29,7 +29,8 @@ import {
   type IngredientOverlapItem,
   type RecipeIngredientOverlapResult,
 } from '@/lib/recipeIngredientOverlap'
-import { PLAN_SUGGESTION_POLICY_VERSION, selectPlanSuggestionCandidates } from '@/lib/planSuggestionCandidates'
+import { PLAN_SUGGESTION_POLICY_VERSION, selectPlanSuggestionCandidates, type RankedPlanSuggestionCandidate } from '@/lib/planSuggestionCandidates'
+import { ADDITIONAL_PLAN_MATCH_BATCH_SIZE, getAdditionalPlanMatches } from '@/lib/additionalPlanMatches'
 import { setPlanSuggestionCacheEntry, touchPlanSuggestionCacheEntry } from '@/lib/planSuggestionCache'
 import {
   MAX_EXISTING_RECIPE_TITLES,
@@ -68,6 +69,7 @@ interface PlanSuggestionResults {
 const EMPTY_PLAN_SUGGESTIONS: PlanSuggestionResults = { existing: [], new: [] }
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
 const WEEK_SUBSCRIPTION_ERROR = 'Could not load this week’s plan. Try again.'
+const ALL_INGREDIENT_MATCHES_SHOWN = 'All ingredient matches shown.'
 
 function ingredientEvidenceNames(items: readonly IngredientOverlapItem[], limit: number): string[] {
   return items.filter(item => item.weight > 0 && item.identity.length <= MAX_INGREDIENT_NAME_LENGTH)
@@ -219,6 +221,13 @@ export default function DiscoverPage() {
     { status: 'loading' | 'error' } | { status: 'ready'; ids: string[] }
   )) | null>(null)
   const weekSelectRef = useRef<HTMLSelectElement>(null)
+  const additionalHeadingRef = useRef<HTMLHeadingElement>(null)
+  const signInMessageRef = useRef<HTMLParagraphElement>(null)
+  const restoreBrowseFocus = useRef(false)
+  const moreMatchesButtonRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return
+    return () => { restoreBrowseFocus.current = document.activeElement === button }
+  }, [])
   const activePlanRequest = useRef<AbortController | null>(null)
   const [planSuggestionsCache, setPlanSuggestionsCache] = useState(() => ({
     scope: ownerScope,
@@ -331,7 +340,7 @@ export default function DiscoverPage() {
   const planContext = useMemo(() => {
     if (!catalog || !currentWeekPlan || planCurrentRecipes.length === 0 || missingPlannedRecipe) return null
     const planned = [...planCurrentRecipes].sort((a, b) => compareText(a.context.recipeId, b.context.recipeId))
-    const ranked = planMode === 'new' ? [] : rankRecipesByIngredientOverlap(
+    const ranked: RankedPlanSuggestionCandidate[] = planMode === 'new' ? [] : rankRecipesByIngredientOverlap(
       planned.map(recipe => recipe.profile), [...catalog.byId.values()].map(recipe => recipe.profile),
     ).flatMap(overlap => {
       const entry = catalog.byId.get(overlap.recipeId)
@@ -362,7 +371,7 @@ export default function DiscoverPage() {
       weekScope.owner, weekScope.week, PLAN_SUGGESTION_POLICY_VERSION, request,
       planned.map(recipe => recipe.content), shortlist.map(candidate => candidate.overlap),
     ]))
-    return { cacheKey, request, shortlist }
+    return { cacheKey, request, shortlist, ranked }
   }, [catalog, currentWeekPlan, missingPlannedRecipe, planCurrentRecipes, planMode, weekScope])
 
   const planCacheKey = planContext?.cacheKey
@@ -402,7 +411,7 @@ export default function DiscoverPage() {
     })
   }, [ownerScope, planCacheKey])
 
-  const planSuggestions: PlanSuggestionResults = cachedPlanSuggestions && catalog ? {
+  const planSuggestions = useMemo<PlanSuggestionResults>(() => cachedPlanSuggestions && catalog ? {
     existing: cachedPlanSuggestions.existing.map(result => {
       const current = catalog.byId.get(result.recipe.id)
       if (!current) return result
@@ -412,13 +421,56 @@ export default function DiscoverPage() {
     // Check the complete current catalog even for a cache hit with the same
     // transport index, which only carries a bounded sample of titles.
     new: cachedPlanSuggestions.new.filter(suggestion => !catalog.titles.has(normalizePlanSuggestionTitle(suggestion.title))),
-  } : EMPTY_PLAN_SUGGESTIONS
+  } : EMPTY_PLAN_SUGGESTIONS, [cachedPlanSuggestions, catalog])
+
+  const additionalScope = planMode !== 'new' && planHasMeaningfulIngredients ? attemptScope : null
+  const [additionalBrowsing, setAdditionalBrowsing] = useState<{
+    scope: symbol
+    count: number
+    attempt: typeof currentAttempt
+    announcement: string
+  } | null>(null)
+  const currentBrowsing = additionalBrowsing?.scope === additionalScope ? additionalBrowsing : null
+  // The AI key covers only its bounded shortlist. Always use the current
+  // ranking, which also changes when recipes outside that shortlist change.
+  const additionalMatches = useMemo(() => {
+    if (!additionalScope || !planContext || !currentWeekPlan) return []
+    const excludedIds = new Set(currentWeekPlan.ids)
+    for (const { recipe } of planSuggestions.existing) excludedIds.add(recipe.id)
+    return getAdditionalPlanMatches(planContext.ranked, excludedIds)
+  }, [additionalScope, currentWeekPlan, planContext, planSuggestions.existing])
+  const visibleAdditionalMatches = additionalMatches.slice(0, currentBrowsing?.count ?? 0)
+  const canShowMoreMatches = visibleAdditionalMatches.length < additionalMatches.length
+  const additionalMatchesExhausted = additionalMatches.length > 0 && !canShowMoreMatches
+
+  useLayoutEffect(() => {
+    if (canShowMoreMatches || !restoreBrowseFocus.current) return
+    restoreBrowseFocus.current = false
+    if (document.activeElement !== document.body) return
+    const target = additionalHeadingRef.current ?? weekSelectRef.current ?? signInMessageRef.current
+    target?.focus({ preventScroll: true })
+  }, [canShowMoreMatches])
+
+  const showMoreMatches = () => {
+    if (!additionalScope || !canShowMoreMatches) return
+    const count = Math.min(visibleAdditionalMatches.length + ADDITIONAL_PLAN_MATCH_BATCH_SIZE, additionalMatches.length)
+    const revealed = count - visibleAdditionalMatches.length
+    const progress = visibleAdditionalMatches.length === 0 ? '' : ` ${count} shown so far.`
+    setAdditionalBrowsing({
+      scope: additionalScope,
+      count,
+      attempt: currentAttempt,
+      announcement: `${revealed} more ingredient ${revealed === 1 ? 'match' : 'matches'} shown.${progress}`,
+    })
+  }
 
   const displayedSuggestionCount = planSuggestions.existing.length + planSuggestions.new.length
   let planAnnouncement = ''
   if (weekSubscriptionFailed) planAnnouncement = 'Could not load this week’s plan. Retry is available.'
   else if (planOwner && weekPlanLoading) planAnnouncement = isWeekRetry ? 'Retrying this week’s plan.' : 'Loading this week’s plan.'
-  else if (planSuggesting) planAnnouncement = 'Finding recipe suggestions.'
+  else if (currentBrowsing && currentBrowsing.attempt === currentAttempt && visibleAdditionalMatches.length > 0) {
+    planAnnouncement = currentBrowsing.announcement + (additionalMatchesExhausted ? ` ${ALL_INGREDIENT_MATCHES_SHOWN}` : '')
+  } else if (planSuggesting) planAnnouncement = 'Finding recipe suggestions.'
   else if (currentAttempt?.status === 'error') planAnnouncement = 'Could not get recipe suggestions. Try again.'
   else if (currentAttempt?.status === 'complete') {
     planAnnouncement = displayedSuggestionCount === 0 ? 'No recipe suggestions found for this week.' :
@@ -545,6 +597,36 @@ export default function DiscoverPage() {
     } finally {
       setPlanAddingRecipeId(previous => previous === key ? null : previous)
     }
+  }
+
+  const renderPlanMatch = ({ recipe, overlap, reason }: Omit<ExistingPlanSuggestionResult, 'reason'> & { reason?: string }) => {
+    const key = planAddKey(recipe.id)
+    const adding = planAddingRecipeId === key
+    const added = planAddedRecipeIds.has(key)
+    return (
+      <div key={recipe.id} className="min-w-0 space-y-2">
+        <RecipeCard recipe={recipe} meta={metas[recipe.id]} />
+        <PlanSuggestionIngredientEvidence overlap={overlap} planHasMeaningfulIngredients={planHasMeaningfulIngredients} />
+        {reason && (
+          <div className="rounded-lg bg-card px-3 py-2 font-body text-sm leading-snug text-muted [overflow-wrap:anywhere]">
+            <p className="mb-1 text-xs font-semibold text-cream">AI suggestion</p>
+            <p>{reason}</p>
+          </div>
+        )}
+        <button
+          onClick={() => handlePlanAddToWeek(recipe.id)}
+          disabled={adding || added}
+          className={`w-full flex items-center justify-center gap-2 text-xs font-body font-semibold px-3 py-2 rounded-lg transition-all ${
+            added
+              ? 'bg-green-500/10 text-green-400 border border-green-400/30'
+              : 'bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20'
+          }`}
+        >
+          {adding ? <Loader2 size={12} className="animate-spin" /> : added ? <Check size={12} /> : <CalendarPlus size={12} />}
+          {added ? 'Added!' : 'Add to plan'}
+        </button>
+      </div>
+    )
   }
 
   const handlePlanGenerateNew = async (suggestion: { title: string; cuisine: string; category: string }) => {
@@ -899,7 +981,7 @@ export default function DiscoverPage() {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
         <Sparkles size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to get recommendations</p>
+        <p ref={signInMessageRef} tabIndex={-1} className="font-display text-3xl text-faint font-light">Sign in to get recommendations</p>
       </div>
     )
   }
@@ -1136,36 +1218,37 @@ export default function DiscoverPage() {
                   )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {planSuggestions.existing.map(({ recipe, reason, overlap }) => (
-                    <div key={recipe.id} className="min-w-0 space-y-2">
-                      <RecipeCard recipe={recipe} meta={metas[recipe.id]} />
-                      <PlanSuggestionIngredientEvidence overlap={overlap} planHasMeaningfulIngredients={planHasMeaningfulIngredients} />
-                      {reason && (
-                        <div className="rounded-lg bg-card px-3 py-2 font-body text-sm leading-snug text-muted [overflow-wrap:anywhere]">
-                          <p className="mb-1 text-xs font-semibold text-cream">AI suggestion</p>
-                          <p>{reason}</p>
-                        </div>
-                      )}
-                      <button
-                        onClick={() => handlePlanAddToWeek(recipe.id)}
-                        disabled={planAddingRecipeId === planAddKey(recipe.id) || planAddedRecipeIds.has(planAddKey(recipe.id))}
-                        className={`w-full flex items-center justify-center gap-2 text-xs font-body font-semibold px-3 py-2 rounded-lg transition-all ${
-                          planAddedRecipeIds.has(planAddKey(recipe.id))
-                            ? 'bg-green-500/10 text-green-400 border border-green-400/30'
-                            : 'bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20'
-                        }`}
-                      >
-                        {planAddingRecipeId === planAddKey(recipe.id)
-                          ? <Loader2 size={12} className="animate-spin" />
-                          : planAddedRecipeIds.has(planAddKey(recipe.id))
-                          ? <Check size={12} />
-                          : <CalendarPlus size={12} />}
-                        {planAddedRecipeIds.has(planAddKey(recipe.id)) ? 'Added!' : 'Add to plan'}
-                      </button>
-                    </div>
-                  ))}
+                  {planSuggestions.existing.map(renderPlanMatch)}
                 </div>
               </div>
+            )}
+
+            {canShowMoreMatches && (
+              <button type="button" ref={moreMatchesButtonRef} onClick={showMoreMatches} className="btn-ghost mt-4 border border-border">
+                Show more matches
+              </button>
+            )}
+            {visibleAdditionalMatches.length > 0 && (
+              <section aria-labelledby="more-ingredient-matches" className="mt-8">
+                <h3 ref={additionalHeadingRef} id="more-ingredient-matches" tabIndex={-1} className="font-display text-xl text-cream font-light mb-3">
+                  More ingredient matches
+                </h3>
+                <p className="mb-3 font-body text-sm leading-relaxed text-muted">
+                  Ranked by ingredient reuse. These matches are not AI recommendations.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {visibleAdditionalMatches.map(({ recipeId, overlap }) => {
+                    const entry = catalog?.byId.get(recipeId)
+                    if (!entry) return null
+                    const { title, cuisine } = entry.context
+                    return renderPlanMatch({ recipe: { ...entry.recipe, title, cuisine }, overlap })
+                  })}
+                </div>
+                {additionalMatchesExhausted && <p className="mt-4 font-body text-sm text-muted">{ALL_INGREDIENT_MATCHES_SHOWN}</p>}
+              </section>
+            )}
+            {additionalScope && additionalMatches.length === 0 && (
+              <p className="mt-4 font-body text-sm text-muted">No additional ingredient matches found.</p>
             )}
 
             {/* New ideas */}

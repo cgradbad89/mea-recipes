@@ -1223,3 +1223,379 @@ describe('Discover Prompt 4B normalized evidence', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 })
+
+describe('Discover additional ingredient matches', () => {
+  const empty = 'No additional ingredient matches found.'
+  const end = 'All ingredient matches shown.'
+  const heading = 'More ingredient matches'
+  const matchesButton = () => screen.getByRole('button', { name: 'Show more matches' })
+  const reveal = () => fireEvent.click(matchesButton())
+  const section = () => screen.getByRole('region', { name: heading })
+  const additionalLinks = () => within(section()).getAllByRole('link').map(link => link.getAttribute('href'))
+  const aiResults = ['ai-1', 'ai-2', 'ai-3']
+  const catalog = () => [
+    recipe('planned', 'Planned dish', '1 avocado\n1 tbsp soy sauce'),
+    ...aiResults.map(id => recipe(id, id)),
+    ...['a', 'b', 'c', 'd'].map(id => recipe(id, 'Avocado dish ' + id)),
+    recipe('e', 'Soy noodles', '1 tbsp soy sauce\n8 oz noodles'),
+    recipe('zero', 'Unrelated dish', '1 mango'),
+  ]
+
+  beforeEach(() => {
+    mocks.recipes = catalog()
+    usePlan(['planned'])
+    vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: aiResults.map(id => pick(id)), new: [] }))
+  })
+
+  async function showOriginalPicks() {
+    await suggest()
+    await screen.findByRole('heading', { name: 'From your collection' })
+  }
+
+  it('starts with three original AI cards and reveals the first three priority-first matches', async () => {
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(aiResults)
+    expect(screen.getAllByText('AI suggestion')).toHaveLength(3)
+    expect(screen.getByRole('heading', { name: 'From your collection' }).compareDocumentPosition(matchesButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/b', '/recipes/c'])
+    expect(screen.getAllByText('AI suggestion')).toHaveLength(3)
+    expect(screen.getByRole('status').textContent).toBe('3 more ingredient matches shown.')
+  })
+
+  it('appends a partial final batch with no planned, zero-overlap, or duplicate displayed IDs', async () => {
+    mocks.recipes = [...catalog(), recipe('b', 'Duplicate ID')]
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    const first = within(section()).getByRole('link', { name: 'Avocado dish a' })
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/b', '/recipes/c', '/recipes/d', '/recipes/e'])
+    expect(within(section()).getByRole('link', { name: 'Avocado dish a' })).toBe(first)
+    const links = screen.getAllByRole('link').map(link => link.getAttribute('href'))
+    expect(new Set(links).size).toBe(8)
+    expect(links).not.toContain('/recipes/planned')
+    expect(links).not.toContain('/recipes/zero')
+    expect(within(section()).getByText(end)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show more matches' })).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('2 more ingredient matches shown. 5 shown so far. ' + end)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(mocks.getIdToken).toHaveBeenCalledOnce()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+    expect(mocks.refetchRecipes).not.toHaveBeenCalled()
+    expect(mocks.refetchCookingHistory).not.toHaveBeenCalled()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
+
+  it('reveals fewer than three matches when that is the entire pool', () => {
+    mocks.recipes = catalog().filter(item => ['planned', 'a'].includes(item.id))
+    render(<DiscoverPage />)
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a'])
+    expect(screen.getByRole('status').textContent).toBe('1 more ingredient match shown. ' + end)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.getIdToken).not.toHaveBeenCalled()
+  })
+
+  it('reaches candidates outside the 30 + 10 AI shortlist without sending a wider request', async () => {
+    const candidates = Array.from({ length: 43 }, (_, i) => recipe('rank-' + String(i + 1).padStart(2, '0'), 'Dish ' + (i + 1)))
+    mocks.recipes = [catalog()[0], ...candidates]
+    vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: [pick('rank-01')], new: [] }))
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    const sent = planRequest().candidates.map(candidate => candidate.recipeId)
+    expect(sent).toHaveLength(40)
+    expect(sent).not.toContain('rank-43')
+    for (let i = 0; i < 14; i++) reveal()
+    expect(additionalLinks()).toHaveLength(42)
+    expect(additionalLinks().slice(-3)).toEqual(['/recipes/rank-41', '/recipes/rank-42', '/recipes/rank-43'])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('browses after an empty AI existing response while leaving new ideas visible', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('A new pie')] }))
+    render(<DiscoverPage />)
+    await suggest()
+    await screen.findByRole('heading', { name: 'New recipe ideas' })
+    expect(screen.queryByRole('heading', { name: 'From your collection' })).toBeNull()
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/ai-1', '/recipes/ai-2'])
+    expect(screen.getByRole('heading', { name: 'A new pie' })).toBeTruthy()
+  })
+
+  it('keeps a failed AI generation error visible while browsing', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: 'Synthetic request failure' }, { status: 500 }))
+    render(<DiscoverPage />)
+    await suggest()
+    await screen.findByText('Synthetic request failure')
+    reveal()
+    expect(additionalLinks()).toHaveLength(3)
+    expect(screen.getByText('Synthetic request failure')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('3 more ingredient matches shown.')
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('shows the empty state for valid comparisons and still includes zero overlap in AI requests', async () => {
+    mocks.recipes = catalog().filter(item => ['planned', 'zero'].includes(item.id))
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('zero')], new: [] }))
+    render(<DiscoverPage />)
+    expect(screen.getByText(empty)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Show more matches' })).toBeNull()
+    await showOriginalPicks()
+    expect(planRequest().candidates).toMatchObject([{ recipeId: 'zero', sharedIngredientCount: 0 }])
+    expect(screen.getByRole('link', { name: 'Unrelated dish' })).toBeTruthy()
+    expect(screen.getByText(empty)).toBeTruthy()
+  })
+
+  it.each(['catalog loading', 'metadata error', 'missing plan recipe', 'plan without comparable ingredients'])(
+    'withholds both browsing and the empty comparison claim with %s', issue => {
+      if (issue === 'catalog loading') mocks.recipesLoading = true
+      if (issue === 'metadata error') mocks.metasError = 'Offline'
+      if (issue === 'missing plan recipe') usePlan(['absent'])
+      if (issue === 'plan without comparable ingredients') mocks.metas = {
+        planned: { overrides: { content: recipe('planned', 'Planned dish', '1 tsp salt').content } },
+      }
+      render(<DiscoverPage />)
+      expect(screen.queryByRole('button', { name: 'Show more matches' })).toBeNull()
+      expect(screen.queryByText(empty)).toBeNull()
+    },
+  )
+
+  it('supports Existing and Both, hides browsing in New, and starts fresh on each mode change', () => {
+    render(<DiscoverPage />)
+    reveal()
+    fireEvent.click(screen.getByRole('button', { name: 'From my recipes' }))
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+    expect(screen.queryByRole('button', { name: 'Show more matches' })).toBeNull()
+    expect(screen.queryByText(empty)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(matchesButton()).toBeTruthy()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+  })
+
+  it('resets on selected week changes even when both weeks have identical membership', () => {
+    render(<DiscoverPage />)
+    reveal()
+    const selector = screen.getByRole<HTMLSelectElement>('combobox')
+    const [original, next] = [...selector.options].map(option => option.value)
+    fireEvent.change(selector, { target: { value: next } })
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    fireEvent.change(selector, { target: { value: original } })
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(matchesButton()).toBeTruthy()
+    expect(mocks.subscribeWeekPlan.mock.calls.map(call => call[1])).toEqual([original, next, original])
+  })
+
+  it('resets on owner transitions and restores neither owner’s browsing state', async () => {
+    const { rerender } = render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    mocks.user.uid = 'user-2'
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'ai-1' })).toBeNull()
+    reveal()
+    mocks.user.uid = 'user-1'
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'ai-1' })).toBeNull()
+    expect(mocks.subscribeWeekPlan.mock.calls.map(call => call[0])).toEqual(['user-1', 'user-2', 'user-1'])
+  })
+
+  it('retires browsing during auth loading and sign-out, including same-owner sign-in', () => {
+    const { rerender } = render(<DiscoverPage />)
+    reveal()
+    mocks.authLoading = true
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('button', { name: 'Show more matches' })).toBeNull()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    mocks.authLoading = false
+    rerender(<DiscoverPage />)
+    reveal()
+    matchesButton().focus()
+    mocks.signedOut = true
+    rerender(<DiscoverPage />)
+    expect(document.activeElement).toBe(screen.getByText('Sign in to get recommendations'))
+    mocks.signedOut = false
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(matchesButton()).toBeTruthy()
+  })
+
+  it('removes outdated evidence after an effective override changes the recommendation context', async () => {
+    const { rerender } = render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    expect(within(section()).getByRole('link', { name: 'Avocado dish a' })).toBeTruthy()
+    mocks.metas = { a: { overrides: { title: 'Modified dish', content: recipe('a', 'Modified dish', '1 mango').content } } }
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).not.toContain('/recipes/a')
+    expect(screen.queryByRole('link', { name: 'Modified dish' })).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes a visible non-shortlisted recipe and its evidence without changing the AI cache context', async () => {
+    const candidates = Array.from({ length: 41 }, (_, i) => recipe('rank-' + String(i + 1).padStart(2, '0'), 'Dish ' + (i + 1)))
+    mocks.recipes = [catalog()[0], ...candidates]
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('rank-01')], new: [] }))
+    const { rerender } = render(<DiscoverPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'From my recipes' }))
+    await showOriginalPicks()
+    expect(planRequest().candidates.some(candidate => candidate.recipeId === 'rank-41')).toBe(false)
+    for (let i = 0; i < 14; i++) reveal()
+    expect(within(section()).getByRole('link', { name: 'Dish 41' })).toBeTruthy()
+    mocks.metas = { 'rank-41': { overrides: { title: 'Soy side', content: recipe('rank-41', 'Soy side', '1 tbsp soy sauce').content } } }
+    rerender(<DiscoverPage />)
+    const lastCard = within(section()).getByRole('link', { name: 'Soy side' }).parentElement!
+    expect(within(lastCard).getByText('No priority ingredient matches.')).toBeTruthy()
+    expect(within(lastCard).getByText('soy sauce')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Dish 41' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Dish 1' })).toBeTruthy()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('drops a deleted non-shortlisted recipe while retaining the remaining visible matches', async () => {
+    const candidates = Array.from({ length: 41 }, (_, i) => recipe('rank-' + String(i + 1).padStart(2, '0'), 'Dish ' + (i + 1)))
+    mocks.recipes = [catalog()[0], ...candidates]
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('rank-01')], new: [] }))
+    const { rerender } = render(<DiscoverPage />)
+    await showOriginalPicks()
+    for (let i = 0; i < 14; i++) reveal()
+    expect(additionalLinks().at(-1)).toBe('/recipes/rank-41')
+    // Keep the effective title index stable as another recipe with that title disappears.
+    mocks.recipes = [catalog()[0], ...candidates.slice(0, -1), recipe('unranked', 'Dish 41', '1 mango')]
+    rerender(<DiscoverPage />)
+    expect(additionalLinks()).toHaveLength(39)
+    expect(additionalLinks().at(-1)).toBe('/recipes/rank-40')
+    expect(screen.queryByRole('link', { name: 'Dish 41' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Dish 1' })).toBeTruthy()
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('reconciles an explicit add through the existing write and excludes the recipe before a snapshot', async () => {
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    const card = within(section()).getByRole('link', { name: 'Avocado dish a' }).parentElement!
+    fireEvent.click(within(card).getByRole('button', { name: 'Add to plan' }))
+    await screen.findByText('Planned dish, Avocado dish a')
+    expect(mocks.addRecipeToWeekPlan).toHaveBeenCalledWith('user-1', mocks.subscribeWeekPlan.mock.calls[0][1], 'a', 'main')
+    expect(mocks.refetchCookingHistory).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).not.toContain('/recipes/a')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+  })
+
+  it('reconciles overlapping AI picks after regeneration with the browsing count retained', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: aiResults.map(id => pick(id)), new: [] }))
+      .mockResolvedValueOnce(planResponse({ existing: [pick('a'), pick('a'), pick('ai-2')], new: [] }))
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    await suggest()
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('2 recipe suggestions found.'))
+    expect(additionalLinks()).toEqual(['/recipes/ai-1', '/recipes/ai-3', '/recipes/b'])
+    expect(screen.getAllByRole('link', { name: 'Avocado dish a' })).toHaveLength(1)
+    expect(screen.getAllByText('AI suggestion')).toHaveLength(2)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts browsing fresh when retained AI results are restored after a context change', async () => {
+    const { rerender } = render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    mocks.metas = { planned: { overrides: { content: recipe('planned', 'Planned dish', '1 mango').content } } }
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'ai-1' })).toBeNull()
+    mocks.metas = {}
+    rerender(<DiscoverPage />)
+    expect(screen.getByRole('link', { name: 'ai-1' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/b', '/recipes/c'])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('browses the full current ranking after the AI context is evicted from the LRU', async () => {
+    const { rerender } = render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    for (let i = 0; i < 10; i++) {
+      mocks.metas = { planned: { overrides: { content: catalog()[0].content + '\nContext ' + i } } }
+      rerender(<DiscoverPage />)
+      await showOriginalPicks()
+    }
+    mocks.metas = {}
+    rerender(<DiscoverPage />)
+    expect(screen.queryByRole('heading', { name: 'From your collection' })).toBeNull()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/ai-1', '/recipes/ai-2'])
+    expect(fetch).toHaveBeenCalledTimes(11)
+  })
+
+  it('clears browsing after a subscription failure and allows a fresh reveal after same-week recovery', async () => {
+    const attempts = observeWeekSubscriptions()
+    render(<DiscoverPage />)
+    act(() => attempts[0].publish(['planned']))
+    await showOriginalPicks()
+    reveal()
+    matchesButton().focus()
+    act(() => attempts[0].fail())
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    expect(screen.queryByText(empty)).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('combobox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    act(() => attempts[1].publish(['planned']))
+    expect(screen.getByRole('link', { name: 'ai-1' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: heading })).toBeNull()
+    reveal()
+    expect(additionalLinks()).toHaveLength(3)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('renders priority and supporting evidence with existing disclosures and deterministic attribution', async () => {
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    reveal()
+    reveal()
+    const results = within(section())
+    expect(results.getByText('Ranked by ingredient reuse. These matches are not AI recommendations.')).toBeTruthy()
+    expect(results.queryByText('AI suggestion')).toBeNull()
+    expect(results.queryByText('A bright side')).toBeNull()
+    expect(results.getAllByRole('list', { name: 'Priority ingredient matches' })).toHaveLength(4)
+    const supportingCard = results.getByRole('link', { name: 'Soy noodles' }).parentElement!
+    expect(within(supportingCard).getByText('No priority ingredient matches.')).toBeTruthy()
+    expect(within(supportingCard).getByText('soy sauce')).toBeTruthy()
+    expect(within(supportingCard).getByText(/unmatched ingredient/).closest('summary')).toBeTruthy()
+  })
+
+  it('uses a native browsing button, keeps focus on partial reveal, and focuses the results heading at exhaustion', async () => {
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    const status = screen.getByRole('status')
+    const button = matchesButton()
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.getAttribute('type')).toBe('button')
+    button.focus()
+    reveal()
+    expect(document.activeElement).toBe(button)
+    reveal()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: heading }))
+    expect(screen.getAllByRole('status')).toEqual([status])
+    expect(status.textContent).toContain(end)
+    expect(status.textContent).not.toContain('recipe suggestions')
+  })
+})

@@ -63,7 +63,7 @@ wrapped in a per-route `layout.tsx`.
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with priority-first shared, other shared and unmatched ingredient evidence |
+| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with recipe-list evidence and local browsing through all eligible ingredient matches |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
 | Queue | `/queue` (`app/queue/page.tsx`) | Done | Review queue for manually authored and AI-imported recipes before explicit publication; shared row editor and publication preview; bookmarklet setup |
@@ -1833,6 +1833,17 @@ retained as historical data and are not modified or deleted by this app.
     consumes the existing cached exact-ID results without additional AI or Firestore access.
     Recipe actions and publication use their established flows.
 
+    **Show more matches (Prompt 4D.2, December 3, 2026).** Existing and Both modes reveal up to
+    three more recipes at a time from the full local v4 ranking, including matches outside the
+    AI shortlist. Each match requires a verified positive-weight shared ingredient. Supporting-only
+    matches qualify. Exclude planned, displayed AI, missing and duplicate recipe IDs. Resolve
+    visible cards and evidence from the current effective catalog. Reveal counts reset with owner,
+    week, mode or canonical plan context and whenever evidence becomes unavailable. Regeneration
+    updates the AI exclusion list in the current context. Browsing uses zero additional AI or
+    database calls. The deterministic section is attributed to ingredient reuse and has distinct
+    empty and exhausted states. See `docs/ingredient-aware-recommendations.md` §17 and the
+    [validation report](audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md).
+
 ---
 
 ## Section 6 — Known Sharp Edges
@@ -2887,7 +2898,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
 | Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. Prompt 4D.1 (2026-12-03) adds priority/supporting weights, priority-first ranking and policy `ingredient-overlap-v4` ([remediation](audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md)); the initiative remains open. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
-| Discover “Show more matches” for weekly plan suggestions | Medium | Not started | Page beyond the three AI picks using the already-computed local priority-first ranking, excluding displayed and planned IDs, with the same evidence panel and cache/stale-context scoping and no additional AI or Firestore calls. Handoff in `docs/ingredient-aware-recommendations.md` §16. |
+| Discover “Show more matches” for weekly plan suggestions | Medium | Done (2026-12-03) | Browse the full local priority-first ranking in batches of three, including matches beyond the AI shortlist. Current plan membership, AI picks and effective catalog determine eligibility. See `docs/ingredient-aware-recommendations.md` §17. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |
