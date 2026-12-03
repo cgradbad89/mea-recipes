@@ -16,7 +16,7 @@ export interface RankedPlanSuggestionCandidate extends PlanSuggestionCandidateMe
 export const MAX_OVERLAP_CANDIDATES = 30
 export const MAX_VARIETY_CANDIDATES = 10
 export const MAX_PLAN_SUGGESTION_CANDIDATES = 40
-export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v1'
+export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v2'
 
 const UNKNOWN_CUISINES = new Set(['', 'unknown', 'other', 'unspecified', 'n/a', 'none'])
 

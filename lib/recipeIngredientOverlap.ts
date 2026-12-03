@@ -1,36 +1,15 @@
 // ─── Deterministic recipe ingredient-overlap scoring engine ───────────────────
 //
-// Ingredient-aware recommendations, Prompt 1 of 4 (scoring foundation only).
 // See docs/ingredient-aware-recommendations.md and PRD §5.27.
 //
-// Pure, deterministic, synchronous, Firebase-free, AI-free and UI-free so it is
-// safe in both the browser and server routes. It is NOT yet wired into the
-// production recommendation pipeline (/api/plan-suggestions, Discover).
-//
-// Deterministic code owns factual ingredient matching; AI (a later prompt) owns
-// culinary compatibility, variety and recommendation judgment.
-//
-// Ingredient identity is delegated entirely to the existing grocery pipeline —
-// no parser, unit vocabulary, fuzzy/substring matching, substitution or AI
-// identity is introduced here:
-//   parseRecipeContent (lib/recipeContent.ts)         → ingredient lines only
-//   prepareGroceryItem({ rejectContentArtifacts })    → subheader/URL/empty rejection,
-//     (lib/groceryItemPreparation.ts)                    confidence, normalizedName, category
-//   isKnownUnit (lib/ingredientParser.ts)             → measurement-only line guard
-//   normalizeNoun (lib/ingredientParser.ts)           → staple identity keys
-//
-// The caller supplies the EFFECTIVE recipe content (personal override when
-// present, otherwise shared). This module never fetches recipes, metadata,
-// preferences or Firestore records.
-//
-// What this engine does NOT calculate: remaining ingredient quantities, package
-// utilization, grocery cost savings, pantry availability, expiration,
-// nutritional suitability or culinary compatibility. "Shared ingredient" means
-// only that both recipes list the same normalized grocery identity.
+// Discover supplies effective recipe content. The engine uses shared grocery
+// preparation and preserves verified canned tomato forms in recommendation
+// evidence. "Shared ingredient" means the same exact recommendation identity
+// appears in both recipes. AI handles culinary judgment separately.
 
 import type { GroceryCategory } from './groceryCategories'
-import { prepareGroceryItem } from './groceryItemPreparation'
-import { isKnownUnit, normalizeNoun } from './ingredientParser'
+import { prepareGroceryItem, type PreparedGroceryItem } from './groceryItemPreparation'
+import { isKnownUnit, measurementDimension, normalizeNoun, parseQuantityNumber, unitCanonical } from './ingredientParser'
 import { parseRecipeContent } from './recipeContent'
 
 export interface IngredientOverlapRecipeInput {
@@ -128,6 +107,42 @@ function isMeasurementOnlyIdentity(identity: string): boolean {
     tokens.every(token => isNumeric(token) || token === 'to' || isKnownUnit(token))
 }
 
+const TOMATO_PRODUCT = /^(?:(?:diced|crushed|whole(?: peeled)?(?: plum)?|fire[- ]roasted(?: diced| crushed)?|(?:diced|crushed) fire[- ]roasted) )?tomato$/
+const PARENTHESIZED_CAN = /^\s*(?:[-*•·]+\s*)?[1-9]\d*\s*\((\d+(?:\.\d+)?)\s*(?:[-–]\s*)?([a-z]+\.?)\)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i
+
+/** Recognize a can count followed by one explicit package measurement. */
+function parenthesizedCanContents(raw: string): string | undefined {
+  const match = raw.match(PARENTHESIZED_CAN)
+  if (!match) return undefined
+  const [, size, measure, container, contents] = match
+  const quantity = parseQuantityNumber(size)
+  if (!quantity || !measurementDimension(measure) || unitCanonical(container) !== 'C:can') return undefined
+  return contents
+}
+
+function recommendationIngredient(
+  raw: string,
+  { unit, normalizedName, name, category }: PreparedGroceryItem,
+): Omit<IngredientOverlapItem, 'weight'> {
+  const prepared = { identity: normalizedName, name, category }
+  if (!/\btomato\b/.test(normalizedName)) return prepared
+
+  const plainCan = unitCanonical(unit) === 'C:can'
+  const contents = plainCan ? name : parenthesizedCanContents(raw)
+  if (!contents && !/^canned\s+/i.test(name)) return prepared
+
+  const productName = (contents ?? name).replace(/^canned\s+/i, '')
+  const productIdentity = normalizeNoun(productName)
+  if (TOMATO_PRODUCT.test(productIdentity)) {
+    return { identity: `canned ${productIdentity}`, name: `canned ${productName}`, category: 'Canned & Jarred' }
+  }
+
+  // A parsed can can carry conflicting descriptors or alternatives. Keep its
+  // container in the exact identity so it cannot match an unmarked tomato line.
+  if (plainCan) return { ...prepared, identity: `can ${normalizedName}`, name: `${unit} ${name}` }
+  return prepared
+}
+
 /**
  * Build the deduplicated ingredient evidence profile for one recipe from the
  * caller-supplied effective content. Never throws.
@@ -157,15 +172,12 @@ export function buildRecipeIngredientProfile(
   for (const raw of lines) {
     const prepared = prepareGroceryItem({ raw, rejectContentArtifacts: true })
     if (!prepared || prepared.confidence !== 'high') continue
-    const identity = prepared.normalizedName
-    if (!identity || seen.has(identity) || isMeasurementOnlyIdentity(identity)) continue
+    if (!prepared.normalizedName || isMeasurementOnlyIdentity(prepared.normalizedName)) continue
+    const item = recommendationIngredient(raw, prepared)
+    const { identity, category } = item
+    if (seen.has(identity)) continue
     seen.add(identity)
-    ingredients.push({
-      identity,
-      name: prepared.name,
-      category: prepared.category,
-      weight: ingredientOverlapWeight(identity, prepared.category),
-    })
+    ingredients.push({ ...item, weight: ingredientOverlapWeight(identity, category) })
   }
 
   return { recipeId: recipe.recipeId, title: recipe.title, ingredients }

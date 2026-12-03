@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as aiConfig from '@/lib/aiConfig'
 import type { PlanSuggestionsRequest, PlanSuggestionsResponse } from '@/lib/planSuggestionsSchema'
 import type { RecipeMeta } from '@/lib/userdata'
 
@@ -555,6 +556,71 @@ describe('Discover plan ingredient evidence presentation', () => {
     usePlan(['planned'])
     mocks.recipes = [recipe('planned', 'Planned Dish'), recipe('candidate', 'Candidate Dish')]
     vi.mocked(fetch).mockImplementation(async () => planResponse({ existing: [pick('candidate')], new: [] }))
+  })
+
+  it('uses effective canned evidence in version 2 requests and the matching exact-ID cards', async () => {
+    mocks.recipes = [
+      recipe('planned', 'Planned Dish', '2 tomatoes'),
+      recipe('fresh', 'Tomato side', '2 tomatoes'),
+      recipe('canned', 'Tomato side', '2 tomatoes'),
+    ]
+    mocks.metas = {
+      planned: { overrides: { content: recipe('p', 'p', '1 can tomatoes').content } },
+      canned: { overrides: { content: recipe('c', 'c', '1 (14 oz) can tomatoes\n2 cans tomatoes').content } },
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('fresh'), pick('canned')], new: [] }))
+    render(<DiscoverPage />)
+    await suggest()
+    const cards = await screen.findAllByRole('link', { name: 'Tomato side' })
+    expect(cards.map(card => card.getAttribute('href'))).toEqual(['/recipes/fresh', '/recipes/canned'])
+    expect(within(cards[0].parentElement!).getByText('No shared non-staple ingredients found.')).toBeTruthy()
+    expect(within(cards[1].parentElement!).getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('canned tomatoes')
+    expect(planRequest()).toMatchObject({
+      schemaVersion: 2,
+      plannedRecipes: [{ ingredientNames: ['canned tomato'], ingredientCount: 1 }],
+      candidates: [
+        { recipeId: 'canned', sharedIngredientNames: ['canned tomato'], sharedIngredientCount: 1, weightedOverlapScore: 1 },
+        { recipeId: 'fresh', sharedIngredientNames: [], sharedIngredientCount: 0, weightedOverlapScore: 0 },
+      ],
+    })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('keys canned results by the updated policy and refreshes evidence only on request after a form edit', async () => {
+    const cacheKey = vi.spyOn(aiConfig, 'aiCacheKey')
+    try {
+      mocks.recipes = [
+        recipe('planned', 'Planned Dish', '1 can tomatoes'),
+        recipe('candidate', 'Candidate Dish', 'canned tomatoes'),
+      ]
+      const { rerender } = render(<DiscoverPage />)
+      await suggest()
+      expect((await screen.findByRole('list', { name: 'Shared ingredients' })).textContent).toBe('canned tomatoes')
+      const initialContext = cacheKey.mock.calls.find(([service]) => service === 'plan-suggestions')?.[1]
+      expect(initialContext).toContain('"ingredient-overlap-v2"')
+      expect(initialContext).toContain('"identity":"canned tomato"')
+
+      fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+      expect(screen.getByRole('list', { name: 'Shared ingredients' }).textContent).toBe('canned tomatoes')
+      expect(fetch).toHaveBeenCalledOnce()
+
+      mocks.metas = { planned: { overrides: { content: recipe('p', 'p', '2 tomatoes').content } } }
+      rerender(<DiscoverPage />)
+      expect(screen.queryByRole('list', { name: 'Shared ingredients' })).toBeNull()
+      expect(fetch).toHaveBeenCalledOnce()
+      await suggest()
+      const summary = await screen.findByText('1 additional ingredient', { selector: 'summary' })
+      fireEvent.click(summary)
+      expect(screen.getByRole('list', { name: 'Additional ingredients' }).textContent).toBe('canned tomatoes')
+      expect(planRequest(1).plannedRecipes[0].ingredientNames).toEqual(['tomato'])
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+      expect(mocks.refetchRecipes).not.toHaveBeenCalled()
+      expect(mocks.refetchCookingHistory).not.toHaveBeenCalled()
+    } finally {
+      cacheKey.mockRestore()
+    }
   })
 
   it('attaches the correct deterministic evidence to each exact ID with duplicate display titles', async () => {

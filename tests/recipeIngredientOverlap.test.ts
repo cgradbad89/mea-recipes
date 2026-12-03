@@ -473,3 +473,99 @@ describe('rankRecipesByIngredientOverlap — ranking', () => {
     expect(results.some(r => r.weightedOverlapScore > 0)).toBe(true)
   })
 })
+
+describe('recommendation canned tomato forms', () => {
+  it('does not recommend canned tomatoes as shared fresh produce (audit IR-01)', () => {
+    const [result] = rankRecipesByIngredientOverlap(
+      [profile('plan', ['2 tomatoes'])], [profile('candidate', ['1 can tomatoes'])],
+    )
+    expect(result).toMatchObject({ sharedIngredientCount: 0, weightedOverlapScore: 0 })
+  })
+
+  it.each([
+    ['1 can tomatoes', 'canned tomatoes', 'canned tomato'],
+    ['2 cans tomatoes', '1 can tomatoes', 'canned tomato'],
+    ['1 can of tomatoes', 'canned tomatoes', 'canned tomato'],
+    ['1 can diced tomatoes', 'canned diced tomatoes', 'canned diced tomato'],
+    ['1 (14 oz) can diced tomatoes', 'canned diced tomatoes', 'canned diced tomato'],
+    ['- 2 (14-ounce) cans of diced tomatoes', 'canned diced tomatoes', 'canned diced tomato'],
+    ['1(400 g) can crushed tomatoes', '2 cans crushed tomatoes', 'canned crushed tomato'],
+    ['1 (28 oz.) can whole peeled plum tomatoes', 'canned whole peeled plum tomatoes', 'canned whole peeled plum tomato'],
+    ['1 can fire-roasted diced tomatoes', 'canned fire-roasted diced tomatoes', 'canned fire-roasted diced tomato'],
+  ])('shares %s and %s at weight one', (left, right, identity) => {
+    const [result] = rankRecipesByIngredientOverlap([profile('plan', [left])], [profile('candidate', [right])])
+    expect(result).toMatchObject({
+      sharedIngredients: [{ identity, category: 'Canned & Jarred', weight: 1 }],
+      sharedIngredientCount: 1, weightedOverlapScore: 1, weightedCoverage: 1,
+    })
+  })
+
+  it.each([
+    ['1 can tomatoes', '2 fresh tomatoes'],
+    ['canned diced tomatoes', 'fresh diced tomatoes'],
+    ['1 can whole peeled tomatoes', 'canned crushed tomatoes'],
+    ['1 can fire-roasted tomatoes', '1 can tomatoes'],
+    ['1 can diced fire-roasted tomatoes', '1 can diced tomatoes'],
+    ['1 can diced tomatoes', '1 (15-ounce) can diced tomatoes with green chiles'],
+    ['1 can tomatoes', 'dried tomatoes'],
+    ['1 can tomatoes', 'frozen tomatoes'],
+  ])('keeps %s and %s distinct', (left, right) => {
+    const [result] = rankRecipesByIngredientOverlap([profile('plan', [left])], [profile('candidate', [right])])
+    expect(result.sharedIngredients).toEqual([])
+    expect(result.additionalIngredients).toHaveLength(1)
+  })
+
+  it.each([
+    ['1 (14 packs) can tomatoes', 'canned tomatoes'],
+    ['1 (14 oz) can crushed or diced tomatoes', 'canned crushed tomatoes'],
+    ['1 (14 oz or 400 g) can diced tomatoes', 'canned diced tomatoes'],
+    ['1 can fresh tomatoes', 'fresh tomatoes'],
+  ])('retains the distinguishing text in %s', (left, right) => {
+    const a = profile('plan', [left])
+    const b = profile('candidate', [right])
+    expect(a.ingredients).toHaveLength(1)
+    expect(a.ingredients[0].identity).toContain('can')
+    expect(a.ingredients[0].identity).not.toBe(b.ingredients[0].identity)
+  })
+
+  it('retains fresh Produce evidence and deduplicates canned equivalents in ingredient order', () => {
+    const result = profile('mixed', [
+      '2 fresh tomatoes', '1 (14 oz) can diced tomatoes', 'canned diced tomatoes', '2 cans of diced tomatoes',
+    ])
+    expect(result.ingredients).toEqual([
+      { identity: 'fresh tomato', name: 'fresh tomatoes', category: 'Produce', weight: 3 },
+      { identity: 'canned diced tomato', name: 'canned diced tomatoes', category: 'Canned & Jarred', weight: 1 },
+    ])
+  })
+
+  it('counts canned evidence once and uses its corrected weight in coverage', () => {
+    const [result] = rankRecipesByIngredientOverlap(
+      [profile('plan-a', ['1 can tomatoes']), profile('plan-b', ['canned tomatoes'])],
+      [profile('candidate', ['2 cans tomatoes', 'canned tomatoes', '2 tomatoes', '1 tsp kosher salt'])],
+    )
+    expect(result).toMatchObject({
+      sharedIngredients: [{ name: 'canned tomatoes', weight: 1 }],
+      additionalIngredients: [{ name: 'tomatoes', weight: 3 }],
+      sharedIngredientCount: 1, weightedOverlapScore: 1, weightedCoverage: 1 / 4,
+    })
+  })
+
+  it('preserves heading, URL, measurement-only and staple guards around canned evidence', () => {
+    const p = profile('plan', [
+      'For the tomatoes:', 'https://example.com/canned-tomatoes', '2 cups', '1 can',
+      '1 can tomatoes', '1 tsp salt',
+    ])
+    expect(p.ingredients.map(({ identity, weight }) => [identity, weight])).toEqual([
+      ['canned tomato', 1], ['salt', 0],
+    ])
+  })
+
+  it('keeps ordinary packaging compatible with the same fresh chicken cut', () => {
+    const [result] = rankRecipesByIngredientOverlap(
+      [profile('plan', ['1 package chicken breasts'])], [profile('candidate', ['2 chicken breasts'])],
+    )
+    expect(result.sharedIngredients).toEqual([
+      { identity: 'chicken breast', name: 'chicken breasts', category: 'Meat & Seafood', weight: 3 },
+    ])
+  })
+})

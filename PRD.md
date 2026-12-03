@@ -1712,8 +1712,14 @@ retained as historical data and are not modified or deleted by this app.
     AI owns culinary compatibility, variety and recommendation judgment.
     `buildRecipeIngredientProfile({recipeId,title,content})` reads only `parseRecipeContent`'s
     ingredient span and runs each line through `prepareGroceryItem({rejectContentArtifacts:true})`.
-    The prepared `normalizedName` is the identity, so the engine **depends on, and does not
-    duplicate or modify,** the existing grocery normalization and categorization. Excluded:
+    The prepared `normalizedName` is the default recommendation identity. Prompt 4A uses the
+    prepared unit and a bounded source-line pattern to preserve explicitly canned tomato forms
+    in recommendation identities and displayed names. Plain, diced, crushed and whole products
+    keep their respective identities, including recognized whole peeled and fire-roasted forms.
+    Equivalent can counts, optional “of,” and a single recognized parenthesized measurement
+    deduplicate per recipe. Confirmed canned tomato products use `Canned & Jarred` (weight 1).
+    Fresh tomatoes retain their Produce priority (weight 3). The parser, category rules and
+    persisted grocery keys continue to use the existing grocery contract. Excluded:
     subheaders, URLs, empty lines and identities, instructions/description text, `low`-confidence
     lines, and measurement-only lines such as `2 cups`. Identities are deduplicated per recipe,
     first occurrence wins, and nothing is inferred from titles.
@@ -1761,7 +1767,9 @@ retained as historical data and are not modified or deleted by this app.
 
     The in-memory key includes owner, week, mode, planned effective content and metadata, the
     shortlist and its complete overlap evidence, the relevant title index, policy version and
-    centralized model/cache identity. A single selected-week subscription replaces the former
+    centralized model/cache identity. Prompt 4A advances the policy to `ingredient-overlap-v2`,
+    which also versions the existing server generation call. The API schema stays at version 2.
+    A single selected-week subscription replaces the former
     one-time load, and additions and removals change the context. The page scopes plan data by
     owner/week and aborts or ignores retired suggestion attempts. Recipes and metadata must finish
     loading successfully before the button can request suggestions.
@@ -1770,7 +1778,8 @@ retained as historical data and are not modified or deleted by this app.
     overlap below each existing `RecipeCard` using `PlanSuggestionIngredientEvidence`.
     Shared names and counts come from the deterministic result. The first six names are visible,
     with every other shared name and every additional ingredient available in keyboard-operable
-    disclosures. Additional ingredients are absent from the planned recipe lists. The comparison
+    disclosures. Additional ingredients are candidate identities with no matching plan identity.
+    The current disclosure wording can overstate absence when preparation names differ (§6). The comparison
     excludes common staples and gives no information about pantry stock. Dedicated states
     distinguish zero overlap, unavailable candidate evidence, and unavailable plan evidence.
     The plan-unavailable state takes precedence. A single note explains partial plan evidence.
@@ -1807,9 +1816,11 @@ retained as historical data and are not modified or deleted by this app.
   The precise provider filter trigger remains unknown; filtering behavior has not
   been corrected, and the blocked ribs recipe remains unimported.
 
-- **Ingredient-overlap matching inherits grocery-identity limitations (conservative false
-  negatives).** `lib/recipeIngredientOverlap.ts` (§5.27) reuses `normalizeNoun`/`categorizeIngredient`
-  unchanged, so:
+- **Ingredient-overlap matching inherits grocery-identity limitations.**
+  `lib/recipeIngredientOverlap.ts` (§5.27) projects bounded purchase-form evidence from shared
+  preparation. The December 2 audit found that `1 can tomatoes` and `2 tomatoes` both matched the
+  default `tomato` identity because the recommendation builder discarded the prepared unit.
+  Prompt 4A fixes that collision. Current limitations include:
   - **Prep descriptors stay in identities**, and these pairs do not match:
     - `garlic minced` vs `garlic`
     - `chopped fresh basil` vs `fresh basil`
@@ -1818,14 +1829,18 @@ retained as historical data and are not modified or deleted by this app.
     - `large egg` vs `egg`
   - **Hyphens are preserved**, so `extra-virgin olive oil` is a weight-1 ingredient, not a staple.
     The same applies to `freshly ground black pepper` and `salt and pepper to taste`.
-  - **Packaging text can enter an identity:** `1 (14 oz) can diced tomatoes` →
-    `14 oz can diced tomato`.
+  - **Packaging text can still enter an identity.** Supported canned tomatoes converge across
+    count, explicit form and a recognized parenthesized size. Unparenthesized double quantities
+    such as `1 15 oz can diced tomatoes` may still lose evidence. Unresolved containers and
+    alternatives require separate review.
   - **Category quirks carry into weights:** `garlic salt` → Produce (weight 3), and bare `oregano`
     → Produce.
   - **Content with zero, or two or more, top-level INGREDIENTS headings** yields an empty profile.
 
-  Do not "fix" these in the engine with fuzzy or substring logic. Any change belongs in the shared
-  grocery parser, with grocery regression review. Expanding the staple list needs approval.
+  Recommendation-only form handling belongs in the scoring engine and requires protected
+  distinction and grocery regression checks. Matching continues to use exact identities.
+  The shared grocery parser keeps the purchase and persistence contract. Expanding the staple
+  list needs approval.
 
 - **An AI suggestion can include an unsupported claim.** Discover attributes the reason
   to AI and uses deterministic results for every shared or additional ingredient name and
@@ -2824,7 +2839,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
-| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | Backlog | Independent validation of the integrated feature. |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-02) | The audit identified one major product-form defect plus remaining matching, quality and operational findings. Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Preparation, unresolved packaging and additional-ingredient wording move to Prompt 4B. The initiative remains open. See [the Prompt 4A verification report](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |

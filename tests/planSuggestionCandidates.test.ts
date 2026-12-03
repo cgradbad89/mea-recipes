@@ -3,10 +3,12 @@ import {
   MAX_OVERLAP_CANDIDATES,
   MAX_PLAN_SUGGESTION_CANDIDATES,
   MAX_VARIETY_CANDIDATES,
+  PLAN_SUGGESTION_POLICY_VERSION,
   selectPlanSuggestionCandidates,
   type RankedPlanSuggestionCandidate,
 } from '@/lib/planSuggestionCandidates'
 import { buildRecipeIngredientProfile, rankRecipesByIngredientOverlap } from '@/lib/recipeIngredientOverlap'
+import { PLAN_SUGGESTIONS_VERSION } from '@/lib/planSuggestionsSchema'
 
 function candidate(
   recipeId: string,
@@ -28,6 +30,32 @@ const tail = (length: number) => Array.from({ length }, (_, rank) => candidate(`
 const ids = (selected: readonly RankedPlanSuggestionCandidate[]) => selected.map(recipe => recipe.recipeId)
 
 describe('selectPlanSuggestionCandidates', () => {
+  it('advances the scoring policy version with the version 2 transport contract', () => {
+    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v2')
+    expect(PLAN_SUGGESTIONS_VERSION).toBe(2)
+  })
+
+  it('ranks canned reuse across the full catalog before the 30 plus 10 shortlist', () => {
+    const profile = (recipeId: string, line: string) => buildRecipeIngredientProfile({
+      recipeId, title: recipeId, content: `INGREDIENTS\n${line}\nINSTRUCTIONS\nStir.`,
+    })
+    const collection = [
+      profile('fresh', '2 tomatoes'),
+      ...Array.from({ length: 225 }, (_, index) => profile(`catalog-${index}`, '1 cup rice')),
+      profile('canned', 'canned tomatoes'),
+    ]
+    const ranked = rankRecipesByIngredientOverlap([profile('planned', '1 can tomatoes')], collection)
+    const shortlist = selectPlanSuggestionCandidates(ranked.map(overlap => ({
+      ...candidate(overlap.recipeId), overlap,
+    })), plan)
+    expect(ranked).toHaveLength(collection.length)
+    expect(ranked.at(-1)).toMatchObject({ recipeId: 'fresh', sharedIngredientCount: 0 })
+    expect(shortlist).toHaveLength(MAX_OVERLAP_CANDIDATES + MAX_VARIETY_CANDIDATES)
+    expect(shortlist[0].overlap).toMatchObject({
+      recipeId: 'canned', sharedIngredientCount: 1, weightedOverlapScore: 1,
+    })
+  })
+
   it('ranks the full collection before selection, including a best match past index 200', () => {
     const profile = (recipeId: string, ingredient: string) =>
       buildRecipeIngredientProfile({ recipeId, title: recipeId, content: `INGREDIENTS\n${ingredient}\n\nINSTRUCTIONS\nStir.` })

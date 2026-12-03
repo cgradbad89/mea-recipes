@@ -9,7 +9,9 @@ perishables over pantry staples.
 | 1 | Deterministic ingredient matching and scoring engine | **Done (2026-12-02)** |
 | 2 | Recommendation pipeline and AI integration | **Done (2026-12-02)** |
 | 3 | Recommendation explanations and user experience | **Done (2026-12-02)** |
-| 4 | Independent end-to-end validation | Not started |
+| 4 | Independent end-to-end validation | **PARTIAL (2026-12-02)** |
+| 4A | Frozen evaluation and canned tomato product-form correction | Implemented (2026-12-02) |
+| 4B | Preparation, package notation, safe equivalence and additional-ingredient wording | Open |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
 
@@ -50,8 +52,9 @@ full overlap results for existing selections. The existing cards and actions rem
 
 ## 2. Ingredient extraction pipeline
 
-`lib/recipeIngredientOverlap.ts` reuses the existing grocery pipeline exclusively. It adds no parser,
-no unit vocabulary, and no fuzzy, substring, substitution or AI identity:
+`lib/recipeIngredientOverlap.ts` reuses the shared grocery preparation pipeline and applies a
+recommendation-specific projection for verified canned tomato products. Matching uses exact
+recommendation identities:
 
 1. `parseRecipeContent(content).ingredients` (`lib/recipeContent.ts`): only the ingredient span, so
    instructions, description and metadata are never read. It already drops explicit URLs, page-control
@@ -59,8 +62,8 @@ no unit vocabulary, and no fuzzy, substring, substitution or AI identity:
 2. `prepareGroceryItem({ raw, rejectContentArtifacts: true })` (`lib/groceryItemPreparation.ts`) for
    **each line individually** (not `prepareRecipeGroceryItems`). This lets confidence be checked before
    deduplication. It rejects empty lines, ingredient subheaders (`isIngredientSubheader`) and explicit
-   URLs, then yields `normalizedName` (`normalizeNoun`), `category` (`categorizeIngredient`) and
-   `confidence`.
+   URLs, then yields `normalizedName` (`normalizeNoun`), `category` (`categorizeIngredient`),
+   `unit`, display name and `confidence`.
 3. The engine additionally excludes:
    - `confidence: 'low'` lines (e.g. `6 4 ears shucked corn`)
    - empty identities
@@ -68,10 +71,14 @@ no unit vocabulary, and no fuzzy, substring, substitution or AI identity:
      `isKnownUnit`, with at least one numeric token (e.g. `2 cups` → `2 cup`, which `parseIngredient`
      keeps verbatim with high confidence because it has no noun). The spice `1 tsp cloves` → `clove`
      is kept.
-4. Deduplication by identity within a recipe. The **first occurrence** keeps its name, category and
+4. Project trusted canned tomato evidence from `can`/`cans`, explicit `canned`, or a can count
+   with a recognized parenthesized measurement. The recommendation identity and display name keep
+   the form. Conflicting or unrecognized tomato forms keep distinct text. See §13.
+5. Deduplication by identity within a recipe. The **first occurrence** keeps its name, category and
    weight; order follows the recipe's ingredient order.
 
-The canonical identity is the prepared item's `normalizedName`, the same key grocery merge uses.
+The default recommendation identity is the prepared item's `normalizedName`. Grocery merging
+continues to use that key for every ingredient.
 
 ## 3. Public interfaces (verified)
 
@@ -147,7 +154,7 @@ coverage.
 **Not calculated, and must not be claimed by any caller:** actual remaining ingredient quantities,
 package utilization, grocery cost savings, pantry availability, actual expiration, nutritional
 suitability, or culinary compatibility. A "shared ingredient" means only that both recipes list
-the same normalized grocery identity. It does not mean the user has that ingredient left over.
+the same recommendation identity. It does not mean the user has that ingredient left over.
 
 ## 6. Representative scoring examples
 
@@ -207,9 +214,10 @@ More examples:
    spelling is **weight 1, not a staple**. Likewise `freshly ground black pepper` and
    `salt and pepper to taste` are weight-1 Spices, not staples. Expanding the staple list needs
    human approval.
-3. **Packaging text can enter the identity.** `1 (14 oz) can diced tomatoes` → `14 oz can diced tomato`,
-   which does not match `diced tomato`. Countable units are stripped only when they lead the line
-   (`1 can black beans` → `black bean`).
+3. **Unresolved packaging text can enter the identity.** A supported line such as
+   `1 (14 oz) can diced tomatoes` produces `canned diced tomato`. Broader forms remain open.
+   `1 15 oz can diced tomatoes` still hits the shared low-confidence guard, and countable units
+   can still lose purchase evidence outside the tomato scope, as in `1 can black beans`.
 4. **Category quirks are inherited.**
    - `garlic salt` → Produce (a one-token tie resolved by rule order), so weight 3.
    - Bare `oregano` → Produce (3), but `dried oregano` → Spices (1).
@@ -238,7 +246,7 @@ More examples:
 - In Existing or Both, the unchanged engine ranks every available recipe against the union
   of positive-weight plan ingredients. Already-planned IDs are excluded. The first candidate
   occurrence wins when an ID repeats, and zero-overlap candidates remain eligible.
-- Initial policy `ingredient-overlap-v1` selects the first 30 eligible ranked candidates and
+- Policy `ingredient-overlap-v2` selects the first 30 eligible ranked candidates and
   up to 10 more. Each extra candidate gains one point for a known, unrepresented cuisine and
   one for a canonical, unrepresented category. Compare cuisines by case and collapsed
   whitespace. Blank, unknown, other, unspecified, n/a, none and null provide no new variety
@@ -404,7 +412,13 @@ index, and late responses across user, week and mode changes. Route tests mock A
 the call count, API bounds and quota handling. Production AI quality, live Firestore sync and
 performance at a production catalog size were outside automated verification.
 
-## 12. Prompt 4 independent validation handoff
+## 12. Prompt 4 independent validation
+
+The [December 2, 2026 audit](../audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_VALIDATION_2026-12-02.md)
+reported **PARTIAL** readiness at commit `574d685904f924afa2c00971e27b50356fb96f71`. It found
+one P1, six P2 and three P3 findings and supported continued production use with the documented
+limitations. The audit compared historical snapshot data and selected plans. Current effective
+production content, real-device behavior and live AI quality remain open.
 
 - **Browser and cache:** `app/discover/page.tsx` owns the user/week scope, effective catalog,
   confirmed results and in-memory context key. Validate additions, removals, content edits,
@@ -425,3 +439,32 @@ performance at a production catalog size were outside automated verification.
   behavior at production catalog size, and review Firestore and AI usage. The synthetic
   browser run covers presentation and client behavior. Live recommendations, Firebase
   latency, real-device browsers and deployment still require independent verification.
+
+## 13. Prompt 4A product-form remediation
+
+The original P1 reproduced with a plan listing `2 tomatoes` and a candidate listing
+`1 can tomatoes`. Shared preparation retained `unit: can` but supplied the same normalized
+`tomato` noun and Produce category for both. Recommendation profiling ignored the unit,
+reported a shared ingredient and awarded weight 3. Recommendation evidence now distinguishes
+`canned tomato` (display `canned tomatoes`, **Canned & Jarred**, weight 1) from fresh Produce
+(weight 3). `1 can diced tomatoes` and `1 (14 oz) can diced tomatoes` both match
+`canned diced tomatoes`. Plain, diced, crushed and whole canned forms keep their modifiers.
+Existing frozen, dried, cut, bone, ground and fat-content distinctions remain protected.
+
+The browser key already includes the policy version, payload and complete shortlisted
+evidence. The route uses the same policy version for the existing generation call.
+`ingredient-overlap-v2` retires the old policy context. The version 2 API, 30 plus 10
+shortlist, weighting policy and exact staple list are unchanged, and shared grocery parsing,
+categorization and persistence use the same code paths.
+
+The [verification report](../audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md)
+records fixture versions, checksums, methodology and separate outcomes. The historical 84-pair
+challenge increased from 24 to 25 true positives (37.5% to 39.1% recall). The 29-case development
+set increased from 3 to 6 true positives and the 108-case frozen holdout from 26 to 28.
+All three had zero false positives before and after. The separate 14-case product regression
+set went from two false positives to zero. The same 12 scenarios ranked all 288 historical
+effective recipes with no rank or shortlist movement. Additional evidence changed.
+
+Prompt 4B owns conservative preparation equivalence, explicitly bounded package notation,
+safe equivalence and additional-ingredient wording. Use the remaining cases listed in the
+verification report, and freeze new held-out pairs before tuning. Keep the initiative open.
