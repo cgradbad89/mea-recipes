@@ -4,16 +4,29 @@ Initiative document for improving weekly meal-plan **Suggest Recipes** (Discover
 `/api/plan-suggestions`) so suggestions reuse ingredients already in the plan, prioritizing
 perishables over pantry staples.
 
-| Prompt | Scope | Status |
+**CLOSED — CONDITIONALLY ACCEPTED** in Prompt 4F on December 3, 2026. The accepted
+policy is `ingredient-overlap-v5`. Live AI quality remains **NOT VERIFIED**. See
+[the owner decision and remaining maintenance](#19-product-owner-conditional-acceptance-and-initiative-closure).
+
+The status column records each completed package's historical result.
+
+| Prompt | Scope | Historical result |
 |---|---|---|
-| 1 | Deterministic ingredient matching and scoring engine | **Done (2026-12-02)** |
+| 1 | Deterministic ingredient overlap engine | **Done (2026-12-02)** |
 | 2 | Recommendation pipeline and AI integration | **Done (2026-12-02)** |
-| 3 | Recommendation explanations and user experience | **Done (2026-12-02)** |
-| 4 | Independent end-to-end validation | **PARTIAL (2026-12-02)** |
-| 4A | Frozen evaluation and canned tomato product-form correction | Implemented (2026-12-02) |
-| 4B | Conservative preparation/package equivalence and unmatched-ingredient wording | Local release gates passed in Prompt 4B.1 (2026-12-03) |
-| 4D.1 | Meaningful ingredient reuse: priority/supporting weights, priority-first ranking, policy `ingredient-overlap-v4` | Implemented (2026-12-03); see §16 |
-| 4D.3 | Verified pork shoulder and Persian cucumber preparation, policy `ingredient-overlap-v5` | Implemented (2026-12-03); see §18 |
+| 3 | Ingredient evidence presentation | **Done (2026-12-02)** |
+| 4 | Initial independent validation | **PARTIAL (2026-12-02)**, see §12 |
+| 4A | Product-form correction | Implemented and verified on targeted cases (2026-12-02), see §13 |
+| 4B | Conservative preparation normalization | Implemented (2026-12-02), with residual misses, see §14 |
+| 4B.1 | Release verification | **PASS** for local release gates (2026-12-03), see §14 |
+| 4C | Operational remediation | Implemented and locally verified (2026-12-03), with open profiling and physical-device checks, see §15 |
+| 4D | Offline recommendation-quality evaluation | **PASS** for the authorized offline evaluation. Overall recommendation usefulness **PARTIALLY VERIFIED** and live AI quality **NOT VERIFIED**. |
+| 4E | Independent readiness assessment | **READY FOR CONDITIONAL ACCEPTANCE** at the then-current v3 baseline. Live AI quality **NOT VERIFIED**. |
+| 4D.1 | Meaningful ingredient prioritization | Implemented (2026-12-03), see §16 for the v4 trade-off |
+| 4D.2 | Show more matches | Implemented and verified with automated and Chromium fixtures (2026-12-03), see §17 |
+| 4D.3 | Targeted priority ingredient normalization | Verified scoped v5 implementation (2026-12-03), see §18 |
+| 4E.1 | Final user-focused validation | **READY FOR CONDITIONAL ACCEPTANCE (2026-12-03)**. Current owner experience and live AI quality **NOT VERIFIED**. |
+| 4F | Product-owner conditional acceptance and documentation closure | **CLOSED — CONDITIONALLY ACCEPTED (2026-12-03)**, see §19 |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
 
@@ -137,7 +150,7 @@ export function hasPrimaryPriorityPool(candidates: readonly { sharedIngredientCo
 metadata, preferences or Firestore records. It is pure, synchronous and never throws: non-string
 or malformed content yields an empty profile.
 
-## 4. Weighting policy (v4, Prompt 4D.1)
+## 4. Current weighting policy (introduced in v4, retained in v5)
 
 Prompt 4D.1 replaced the initial category-only policy. Weight 3 now means a **priority**
 ingredient and weight 1 a **supporting** ingredient; §16 has the rationale and evidence.
@@ -170,7 +183,7 @@ coverage.
   - `sharedIngredientCount = sharedIngredients.length`
 - Repeated candidate lines never multiply the score.
 - Zero-overlap candidates are **retained** so downstream variety selection can use them.
-- Ranking (v4): **distinct priority-match count desc**, then score desc, then coverage desc, then
+- Ranking (v5, introduced in v4): **distinct priority-match count desc**, then score desc, then coverage desc, then
   shared count desc, then `recipeId` ascending by plain
   UTF-16 code-unit comparison (`'10' < '9'`, `'B' < 'b'`). This is locale-independent.
 - No truncation and no recommendation count: every eligible candidate is returned.
@@ -270,7 +283,7 @@ More examples:
 - In Existing or Both, the unchanged engine ranks every available recipe against the union
   of positive-weight plan ingredients. Already-planned IDs are excluded. The first candidate
   occurrence wins when an ID repeats, and zero-overlap candidates remain eligible.
-- Policy `ingredient-overlap-v3` selects the first 30 eligible ranked candidates and
+- The 30+10 selector, retained in `ingredient-overlap-v5`, takes the first 30 eligible ranked candidates and
   up to 10 more. Each extra candidate gains one point for a known, unrepresented cuisine and
   one for a canonical, unrepresented category. Compare cuisines by case and collapsed
   whitespace. Blank, unknown, other, unspecified, n/a, none and null provide no new variety
@@ -493,7 +506,7 @@ effective recipes with no rank or shortlist movement. Additional evidence change
 
 Prompt 4B owns conservative preparation equivalence, explicitly bounded package notation,
 safe equivalence and additional-ingredient wording. Use the remaining cases listed in the
-verification report, and freeze new held-out pairs before tuning. Keep the initiative open.
+verification report, and freeze new held-out pairs before tuning. At that handoff, the initiative remained open.
 
 
 ## 14. Prompt 4B normalization and verification (December 2, 2026)
@@ -502,7 +515,7 @@ verification report, and freeze new held-out pairs before tuning. Keep the initi
 implementation and resolved the build and Firestore loopback restrictions. The production build
 passed, the complete suite passed with 2,314 tests and one intentional skip, and Chromium verified
 the existing Discover experience at 390 px and 1440 px with synthetic recipes and mocked responses.
-The broader initiative remains open.
+The broader initiative remained open at that release checkpoint.
 See [the complete remediation report](../audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md)
 for fixtures, per-stratum metrics, replay, exact remaining cases and Prompt 4C scope.
 
@@ -779,8 +792,8 @@ Otherwise it omits them. The system prompt:
   supporting-only and zero-overlap fallback on suitability and variety;
 - asks reasons to name priority ingredients and not overstate supporting matches.
 
-`PLAN_SUGGESTION_POLICY_VERSION` is `ingredient-overlap-v4`. This changes both the browser cache
-key and the server `promptVersion`.
+Prompt 4D.1 set `PLAN_SUGGESTION_POLICY_VERSION` to `ingredient-overlap-v4`, updating both the
+browser cache key and server `promptVersion`. Prompt 4D.3 subsequently advanced both to v5.
 
 ### Presentation
 
@@ -839,13 +852,13 @@ verified long preparation clauses and records the remaining alternative in §18.
 
 ## 17. Prompt 4D.2 Show more ingredient matches (December 3, 2026)
 
-- Discover retains the complete memoized v4 ranked candidate array in its current plan context.
+- Discover retains the complete memoized priority-first ranking in its current plan context, introduced under v4 and retained in v5.
   The schema-2 request still carries the bounded 30 + 10 AI shortlist. The owner-scoped ten-entry
   cache still stores AI results. Browsing reuses computed profiles and ranking with zero additional
   AI requests, Firestore reads or subscriptions.
 - In Existing and Both, **Show more matches** reveals up to three recipes per press, starting at
   zero. A candidate must share at least one verified positive-weight ingredient. Supporting-only
-  matches qualify. Preserve v4 order and complete evidence. Filter out planned IDs, displayed AI
+  matches qualify. The local pool preserves the full priority-first order and complete evidence. Filter out planned IDs, displayed AI
   IDs, recipes missing from the effective catalog, and repeat occurrences of exact IDs. The pool can
   include recipes past rank 40. Zero-overlap candidates stay eligible for AI selection.
 - The **More ingredient matches** section uses the same `RecipeCard`, ingredient disclosures and
@@ -900,6 +913,151 @@ and cucumber normalization handoff.
 Policy v5 invalidates v4 recommendation cache identities. It reuses the v4 weights (3/1/0),
 priority-first ordering, 30+10 shortlist, schema 2, current AI instructions and owner-scoped cache.
 The existing Browse interaction uses the new evidence with the same three-recipe batches and
-zero additional requests. Prompt 4E.1 and product-owner acceptance remain open. Any proposed
-matching across explicit alternatives or varieties requires a separate product decision.
+zero additional requests. Prompt 4E.1 completed technical and offline validation. Prompt 4F
+records the owner decision in §19. Any proposed matching across explicit alternatives or
+varieties requires a separate product decision.
 [Detailed replay, test results and browser evidence](../audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md).
+
+## 19. Product-owner conditional acceptance and initiative closure
+
+**CLOSED — CONDITIONALLY ACCEPTED.** The product owner communicated approval in Prompt 4F on
+December 3, 2026 (America/New_York), for application revision
+`1d12d0fcb95c1285f20702d54e2add96476b8098` and policy `ingredient-overlap-v5`.
+
+> I approve conditional closure of the ingredient-aware recommendation initiative, retain v5, accept the documented residual risks and unverified live quality, and authorize documentation updates and separate maintenance backlog items.
+
+Prompt 4F matched local HEAD, local main, tracked origin/main, GitHub main and the Vercel
+production alias to the accepted application revision before documentation delivery. Vercel
+reported production deployment `dpl_F3xSsB5imhBkwMzQNnYBAF8syw86` as READY. Prompt 4F is a
+documentation closeout with standard build and test gates. Its scope excludes new
+recommendation evaluation, production data changes and maintenance implementation.
+
+### Accepted production architecture
+
+- Discover builds profiles from the effective collection and the selected plan. The engine
+  owns deterministic, factual shared-ingredient and unmatched evidence. It compares exact
+  identities across the full catalog with recommendation-specific normalization. Protected
+  distinctions include verified purchase form, cut, bone, skin, storage and variety. Keep the
+  same shared grocery preparation and the same selected-week path
+  `users/{uid}/pantry/root/weekPlans/{weekID}`.
+- The accepted weights are priority **3**, supporting **1** and excluded staple **0**.
+  Rank by distinct priority-match count, weighted score, weighted coverage and shared count
+  descending, then exact recipe ID ascending. The bounded shortlist takes **30 overlap plus 10
+  variety** candidates under API schema **2** and returns existing suggestions by exact recipe ID.
+- AI generation is explicit-only. AI provides culinary judgment, reasons and suggestions from the
+  bounded evidence. Deterministic results supply the displayed ingredient names and counts.
+  Retain the centralized authentication, rate and cost boundary. See
+  [AI abuse and cost controls](architecture/ai-abuse-control.md).
+- The **ten-context owner-scoped LRU** uses the exact context and resets on owner change or
+  sign-out. The selected-week subscription has same-week Retry, retired-result protection and
+  accessible asynchronous status announcements.
+- **Show more matches** reveals up to three deterministic positive matches per press, including
+  candidates outside the AI shortlist. The original AI cards remain visible. Filter out planned,
+  displayed AI, duplicate and missing IDs and use the current effective evidence. Browsing adds
+  zero AI requests or Firestore reads or subscriptions.
+
+Exact matching establishes ingredient identity for the evaluated recipe lists. Available pantry
+stock, remaining quantities, actual grocery savings, expiration and substitutability are
+outside its scope. Cross-variety equivalence and matching across explicit ingredient alternatives
+require a separate product decision.
+
+### Verified evidence carried forward
+
+| Evaluated set | TP | FN | TN | FP | Ambiguous | Recall |
+|---|---:|---:|---:|---:|---:|---:|
+| Original historical challenge | 24 | 40 | 20 | 0 | 0 | 37.5% |
+| Final historical challenge | 64 | 0 | 20 | 0 | 0 | 100% |
+| Frozen holdout v2 | 35 | 4 | 58 | 0 | 23 | 89.7% |
+| Targeted preparation development | 11 | 0 | 22 | 0 | 3 | 100% |
+
+All 33 definitive preparation pairs passed and all three ambiguous pairs abstained. All four
+fixture fingerprints matched, with zero protected-distinction failures and zero lost previously
+valid evaluated matches. Shared grocery preparation produced identical ordered output across
+**3,834 historical ingredient rows**. These findings apply to the evaluated datasets. Catalog-wide
+accuracy remains unverified. See [final fixture and grocery evidence](../audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md#5-regression-and-build).
+
+The 288-recipe historical replay used **Pressure-Cooker Spicy Pork Shoulder** as the planned dish.
+
+| Recipe | v4 rank | v5 rank | Shared evidence |
+|---|---:|---:|---|
+| Pressure-Cooker Easy Pork Posole | 94 | 1 | Boneless pork shoulder, priority |
+| Pressure-Cooker Garlicky Cuban Pork | 222 | 2 | Boneless pork shoulder, priority |
+| Smashed Cucumber Edamame Rice Bowl | 1 | 3 | Five supporting ingredients |
+
+Both pork recipes entered the AI shortlist, adding two priority candidates. The positive browse
+pool expanded from **66 to 68** before excluding displayed AI results. These are historical
+deterministic rankings and shortlist membership. Live selection remains unverified. The owner
+prefers substantial reuse over numerous supporting-only matches. Weekly variety still depends on
+the dishes chosen, including whether an additional pork meal suits the plan.
+[Original feedback and weighting](../audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md) ·
+[v5 replay](../audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md#2-independent-historical-owner-scenario-replay)
+
+The paired offline culinary review scored the original top threes **3.67/5** and v3 **3.77/5**.
+Strong reviewed shortlist opportunities were **47/57 under v3** and **43/57 under v5**. In a separate
+20-scenario replay, **37/60** v4 top-three candidates had priority matches, increasing to **40/60**
+under v5. This records the shortlist trade-off alongside improved priority opportunities.
+[Paired culinary review](../audits/recipe-recommendations/RECOMMENDATION_QUALITY_EVALUATION_2026-12-03.md) ·
+[20-scenario v5 replay](../audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md#prior-scenario-replay)
+
+At the accepted application revision, 4E.1 recorded **2,530 passed, one intentional skip, zero
+failed, 2,531 total**. It also recorded **449** focused and **63** frozen evaluation passes, a
+passing typecheck, lint with six inherited warnings, and a passing build. Production was READY
+and the public Discover shell responded HTTP 200. The session made zero paid live AI requests.
+These are the previously verified application results. See
+[4E.1 verification](../audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md).
+
+### Final finding dispositions
+
+| Finding | Final disposition | Remaining evidence or work |
+|---|---|---|
+| IR-01 — Product-form correctness | Resolved within verified scope | Fresh/plain canned tomato distinction is protected. Other package notation stays under IR-10. |
+| IR-02 — Preparation normalization and evidence wording | Scoped implementation accepted | Corrected preparation cases and unmatched wording are verified. D03 and V002–V005 remain under M07. |
+| IR-03 — Culinary relevance and near-duplicates | Conditionally accepted | Historical replay and browsing are verified. Actual AI selection, reasons, role/time fit, semantic duplication and current owner experience remain unverified. |
+| IR-04 — Ingredient priorities | Accepted v4/v5 priority-first policy | Text and category are proxies for perishability. Preserve the shortlist trade-off and the limits on stock, expiration and staples evidence. |
+| IR-05 — Cache and profile performance | Cache retention resolved | Owner-scoped ten-context cache verified. Current-catalog profiling and device timing transferred to M02. |
+| IR-06 — Async accessibility | Verified within Chromium scope | Keyboard, focus and status behavior are supported by fixture evidence. Actual screen-reader speech and physical-device checks remain open in M03. |
+| IR-07 — Sanitized exception logging | Shared helper defect resolved | Direct nutrition logging and the separate AI lease-release exception path transferred to M01 and M04. Production log contents and exposure remain unverified. |
+| IR-08 — RecipeCard bookmark overlap | Transferred to separate maintenance | Shared title/bookmark intersection remains in M05. |
+| IR-09 — Subscription recovery | Resolved within verified scope | Same-week Retry and retired-callback protection verified. Production disconnect, auth expiry and deployed rule behavior remain unverified. |
+| IR-10 — Package notation | Scoped implementation accepted | Plain jars, unsupported cans, legacy quantity/preparation wording and explicit alternatives remain under M07. |
+
+### Residual risks and separate maintenance
+
+Live AI selection, reason accuracy, semantic duplication, provider and usage behavior remain
+**NOT VERIFIED**. Current owner experience and collection availability have not been independently
+verified. The owner accepted these evidence gaps and the recorded matching, variety and operational
+limitations for closure. Existing tests and Chromium fixtures establish the exercised behavior.
+They leave actual device responsiveness, screen-reader output, private production log contents
+and deployed Firestore behavior unverified.
+
+The [PRD backlog](../PRD.md#section-7--feature-backlog) tracks seven independent items with scope,
+priority and completion criteria. M01 reviews direct nutrition logging, M02 profiles Discover on
+the current catalog, M03 verifies physical devices and screen readers, M04 reviews AI lease-release
+logging, M05 addresses RecipeCard title/bookmark overlap, M06 investigates Add Recipe Modal timing,
+and M07 tracks residual normalization. Resolving an individual maintenance item is separate from
+initiative closure.
+
+Reconsider closure if a material regression is reproduced in factual ingredient evidence,
+priority ordering, browsing or context isolation, or if separately authorized live evidence shows
+repeated material selection or explanation failures. A proposal to expand matching across product
+varieties or explicit alternatives requires separate owner approval and protected distinction and
+grocery parity evidence. Current offline scores alone do not justify another ranking experiment.
+
+### Durable audit history
+
+The reports below preserve the verdict and scope of each phase at the time it ran. The four
+previously local reports were reviewed and retained unchanged. References to temporary files,
+screenshots, harnesses and private exports identify host-local provenance. The underlying
+artifacts are outside the repository.
+
+| Prompt | Retained report |
+|---|---|
+| 4 | [Initial independent validation](../audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_VALIDATION_2026-12-02.md) |
+| 4A | [Product-form remediation](../audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md) |
+| 4B, 4B.1 | [Normalization remediation and release verification](../audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md) |
+| 4D | [Offline recommendation-quality evaluation](../audits/recipe-recommendations/RECOMMENDATION_QUALITY_EVALUATION_2026-12-03.md) |
+| 4E | [Independent readiness assessment](../audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_FINAL_VALIDATION_2026-12-03.md) |
+| 4D.1 | [Meaningful ingredient reuse remediation](../audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md) |
+| 4D.2 | [Show more matches validation](../audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md) |
+| 4D.3 | [Priority ingredient normalization](../audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md) |
+| 4E.1 | [Final user-focused validation](../audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md) |
