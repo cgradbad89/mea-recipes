@@ -279,7 +279,7 @@ describe('plan suggestions route', () => {
   it('instructs the model to prioritize meaningful perishable reuse over pantry and seasoning matches', async () => {
     await send(request())
     const { system, promptVersion } = mocks.generateAIObject.mock.calls[0][0]
-    expect(promptVersion).toBe('ingredient-overlap-v4')
+    expect(promptVersion).toBe('ingredient-overlap-v5')
     for (const phrase of [
       'meaningful perishable ingredient reuse', 'substantial shared ingredients', 'fresh\ningredient reuse',
       'culinary suitability', 'meal-plan variety', 'Many pantry or seasoning matches are NOT\nequivalent',

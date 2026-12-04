@@ -13,6 +13,7 @@ perishables over pantry staples.
 | 4A | Frozen evaluation and canned tomato product-form correction | Implemented (2026-12-02) |
 | 4B | Conservative preparation/package equivalence and unmatched-ingredient wording | Local release gates passed in Prompt 4B.1 (2026-12-03) |
 | 4D.1 | Meaningful ingredient reuse: priority/supporting weights, priority-first ranking, policy `ingredient-overlap-v4` | Implemented (2026-12-03); see §16 |
+| 4D.3 | Verified pork shoulder and Persian cucumber preparation, policy `ingredient-overlap-v5` | Implemented (2026-12-03); see §18 |
 
 PRD references: §5.27 (calculation), §6 (sharp edge), §7 (backlog).
 
@@ -125,7 +126,7 @@ export function supportingIngredientRule(identity: string, category: GroceryCate
 export function priorityIngredientCount(result: Pick<RecipeIngredientOverlapResult, 'sharedIngredients'>): number
 
 // lib/planSuggestionCandidates.ts
-export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v4'
+export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v5'
 export const MIN_PRIMARY_PRIORITY_CANDIDATES = 3
 export function derivedIngredientPriority(c: { sharedIngredientCount: number; weightedOverlapScore: number }):
   { priorityIngredientMatches: number; supportingIngredientMatches: number } | null
@@ -833,8 +834,8 @@ internal.
 - The primary pool is advisory model guidance; live AI adherence is unverified because no paid
   requests were made.
 
-Prompt 4D.2 implements the full-ranking browse action described in §17. The v4 normalization
-limitations remain open.
+Prompt 4D.2 implements the full-ranking browse action described in §17. Prompt 4D.3 addresses
+verified long preparation clauses and records the remaining alternative in §18.
 
 ## 17. Prompt 4D.2 Show more ingredient matches (December 3, 2026)
 
@@ -865,3 +866,40 @@ limitations remain open.
 See the [validation report](../audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md)
 for regression counts, frozen fixture checks, browser screenshots and the separate pork shoulder
 and cucumber normalization handoff.
+
+## 18. Prompt 4D.3 priority ingredient preparation (December 3, 2026)
+
+- Recommendation profiles strip a complete, comma- or semicolon-delimited pork shoulder
+  cutting instruction for pieces, chunks or cubes when the product matches the existing meat
+  form rules. The clause can specify a count, size or the documented “two or three” count.
+  The verified leading hyphenated pound range in the Cuban pork recipe is purchase quantity.
+  Product modifiers remain in the identity, including explicit bone, skin, storage and cooking
+  state. Unknown, smoked, cured or fat-qualified product wording retains its own evidence.
+- Explicit Persian cucumber, including explicit fresh Persian cucumber, can carry verified
+  peeling, slicing, chopping, lengthwise halving or cutting steps, or the documented “smashed
+  and torn into rough pieces” instruction. Match the entire preparation suffix and the exact
+  product. Other varieties, unspecified cucumber, processed or packaged products, conflicting
+  forms and alternatives retain their distinctions. Authored display text is preserved.
+- The pork plan's actual cucumber line is “6 Persian cucumbers, thinly sliced (or about 4 cups
+  sliced cucumbers)”. The parenthetical offers an unspecified variety, so the line retains its
+  alternative identity. Using the bowl as the plan independently recovers a Persian cucumber
+  relationship with Tzatziki Chickpea Salad, which moves from rank 8 to 2.
+- The actual November 30 owner plan gains two boneless pork shoulder matches (0 → 2 priority
+  candidates). The recipes move from 94 → 1 and 222 → 2 and both enter the 40-entry shortlist.
+  The cucumber bowl moves from 1 → 3 with its five supporting matches. Positive local matches
+  expand from 66 to 68 before subtracting displayed AI picks. Offline replay establishes
+  deterministic ranking and shortlist membership. Actual AI selection remains unmeasured.
+- Across the prior 20 scenarios, top-three candidates with priority matches increase from
+  37/60 to 40/60. The shortlist retains 43/57 strongly reviewed opportunities in both policies.
+  The earlier 12 scenarios and six of the eight 4D.1 scenarios retain their full rank order.
+  The 36-case targeted development fixture passes all 33 definitive pairs and abstains on
+  three ambiguous pairs. Historical recall remains 64/64 and holdout-v2 recall 35/39.
+  Frozen predictions are identical, with zero false positives, protected failures or lost
+  matches. All 3,834 shared grocery preparation rows compare identically.
+
+Policy v5 invalidates v4 recommendation cache identities. It reuses the v4 weights (3/1/0),
+priority-first ordering, 30+10 shortlist, schema 2, current AI instructions and owner-scoped cache.
+The existing Browse interaction uses the new evidence with the same three-recipe batches and
+zero additional requests. Prompt 4E.1 and product-owner acceptance remain open. Any proposed
+matching across explicit alternatives or varieties requires a separate product decision.
+[Detailed replay, test results and browser evidence](../audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md).

@@ -9,6 +9,7 @@ import {
 import development from './fixtures/ingredient-recommendations/development-v1.json'
 import holdout from './fixtures/ingredient-recommendations/holdout-v1.json'
 import holdoutV2 from './fixtures/ingredient-recommendations/holdout-v2.json'
+import priorityPreparation from './fixtures/ingredient-recommendations/priority-preparation-v1.json'
 
 interface IngredientMatchEvaluationCase {
   id: string
@@ -93,7 +94,22 @@ const datasets = {
   protected: development.protected,
   holdoutV2: holdoutV2.cases,
   newProtected,
+  priorityPreparation: priorityPreparation.cases,
 } as Record<string, readonly IngredientMatchEvaluationCase[]>
+
+describe('targeted priority preparation development cases', () => {
+  it('preserves the pre-implementation classifications and case rationale', () => {
+    expect(priorityPreparation.version).toBe('priority-preparation-v1')
+    expect(createHash('sha256').update(readFileSync(new URL('./fixtures/ingredient-recommendations/priority-preparation-v1.json', import.meta.url))).digest('hex'))
+      .toBe('a1641195e70b3ede521d0887c52eb1bb2b8559a249ea460b509f75eab7f53ecf')
+  })
+
+  it.each(datasets.priorityPreparation)('$id $expected · $rationale', row => {
+    const [result] = evaluate([row])
+    // Ambiguous controls require abstention from positive evidence.
+    expect([result.matched, result.reversed]).toEqual(Array(2).fill(row.expected === 'match'))
+  })
+})
 
 describe('frozen ingredient-match evaluation', () => {
   it('retains the fixture versions and the pre-implementation holdout fingerprint', () => {

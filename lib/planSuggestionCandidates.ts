@@ -16,7 +16,7 @@ export interface RankedPlanSuggestionCandidate extends PlanSuggestionCandidateMe
 export const MAX_OVERLAP_CANDIDATES = 30
 export const MAX_VARIETY_CANDIDATES = 10
 export const MAX_PLAN_SUGGESTION_CANDIDATES = 40
-export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v4'
+export const PLAN_SUGGESTION_POLICY_VERSION = 'ingredient-overlap-v5'
 /** Minimum priority-matching candidates before they become the AI's primary pool. */
 export const MIN_PRIMARY_PRIORITY_CANDIDATES = 3
 

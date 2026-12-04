@@ -34,7 +34,7 @@ const ids = (selected: readonly RankedPlanSuggestionCandidate[]) => selected.map
 
 describe('selectPlanSuggestionCandidates', () => {
   it('advances the scoring policy version with the version 2 transport contract', () => {
-    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v4')
+    expect(PLAN_SUGGESTION_POLICY_VERSION).toBe('ingredient-overlap-v5')
     expect(PLAN_SUGGESTIONS_VERSION).toBe(2)
   })
 
@@ -247,9 +247,9 @@ describe('derived priority evidence for the AI prompt', () => {
   })
 })
 
-it('changes cache identity from v3 to v4', async () => {
+it('invalidates v4 cache entries for an otherwise identical v5 request', async () => {
   const { aiCacheKey } = await import('@/lib/aiConfig')
   const context = ['owner', 'week', { schemaVersion: PLAN_SUGGESTIONS_VERSION }]
   expect(aiCacheKey('plan-suggestions', JSON.stringify([PLAN_SUGGESTION_POLICY_VERSION, ...context])))
-    .not.toBe(aiCacheKey('plan-suggestions', JSON.stringify(['ingredient-overlap-v3', ...context])))
+    .not.toBe(aiCacheKey('plan-suggestions', JSON.stringify(['ingredient-overlap-v4', ...context])))
 })

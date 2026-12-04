@@ -943,7 +943,7 @@ describe('Discover plan ingredient evidence presentation', () => {
       await suggest()
       expect((await screen.findByRole('list', { name: 'Other shared ingredients' })).textContent).toBe('canned tomatoes')
       const initialContext = cacheKey.mock.calls.find(([service]) => service === 'plan-suggestions')?.[1]
-      expect(initialContext).toContain('"ingredient-overlap-v4"')
+      expect(initialContext).toContain('"ingredient-overlap-v5"')
       expect(initialContext).toContain('"identity":"canned tomato"')
 
       fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
@@ -1251,6 +1251,42 @@ describe('Discover additional ingredient matches', () => {
     await suggest()
     await screen.findByRole('heading', { name: 'From your collection' })
   }
+
+  it('ranks and displays corrected priority evidence from effective content without extra requests', async () => {
+    const planned = '5 pounds boneless pork shoulder, cut into two or three pieces\n2 Persian cucumbers, smashed and torn into rough pieces\n1 tbsp soy sauce'
+    const effective = '1 Persian cucumber, thinly sliced\n1 tbsp soy sauce'
+    mocks.recipes = [
+      recipe('planned', 'Planned dish', planned),
+      recipe('ai-1', 'AI pork', '1 lb boneless pork shoulder, cut into chunks'),
+      recipe('more-pork', 'Pork dish', '1 lb boneless pork shoulder, cubed'),
+      recipe('more-cucumber', 'Cucumber dish', '1 English cucumber'),
+      recipe('support', 'Soy noodles', '1 tbsp soy sauce\n8 oz noodles'),
+      recipe('zero', 'Unrelated dish', '1 mango'),
+    ]
+    mocks.metas = { 'more-cucumber': { overrides: { content: recipe('more-cucumber', 'Cucumber dish', effective).content } } }
+    vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [pick('ai-1')], new: [] }))
+    render(<DiscoverPage />)
+    await showOriginalPicks()
+    expect(planRequest().candidates.find(candidate => candidate.recipeId === 'more-cucumber')).toMatchObject({
+      sharedIngredientNames: ['persian cucumber', 'soy sauce'],
+      weightedOverlapScore: 4,
+    })
+    expect(screen.getByText('boneless pork shoulder, cut into chunks')).toBeTruthy()
+
+    reveal()
+    expect(additionalLinks()).toEqual(['/recipes/more-cucumber', '/recipes/more-pork', '/recipes/support'])
+    expect(within(section()).getByText('Persian cucumber, thinly sliced')).toBeTruthy()
+    expect(within(section()).getByText('boneless pork shoulder, cubed')).toBeTruthy()
+    const disclosure = within(section()).getByText('1 other shared ingredient', { selector: 'summary' })
+    fireEvent.click(disclosure)
+    expect(disclosure.parentElement?.textContent).toContain('soy sauce')
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(mocks.getIdToken).toHaveBeenCalledOnce()
+    expect(mocks.subscribeWeekPlan).toHaveBeenCalledOnce()
+    expect(mocks.refetchRecipes).not.toHaveBeenCalled()
+    expect(mocks.refetchCookingHistory).not.toHaveBeenCalled()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
 
   it('starts with three original AI cards and reveals the first three priority-first matches', async () => {
     render(<DiscoverPage />)

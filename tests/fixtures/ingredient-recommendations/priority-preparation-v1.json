@@ -1,0 +1,365 @@
+{
+  "version": "priority-preparation-v1",
+  "cases": [
+    {
+      "id": "PP01",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "- 1/2 pound boneless pork shoulder, cubed",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "Pressure Cooker Spicy Pork Shoulder and historical recipe 194 specify the same boneless cut with different preparation.",
+      "protectedDistinction": false,
+      "source": "historical-audit"
+    },
+    {
+      "id": "PP02",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 4- to 5-pound boneless pork shoulder, cut into 4 pieces",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "The Cuban pork recipe specifies the same cut, with a purchase-weight range and a different piece count.",
+      "protectedDistinction": false,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP03",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound boneless pork shoulder",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "The original two-or-three construction counts pieces of the same boneless cut.",
+      "protectedDistinction": false,
+      "source": "historical-audit"
+    },
+    {
+      "id": "PP04",
+      "left": "1 pound boneless pork shoulder",
+      "right": "1 pound boneless pork shoulder, cut into pieces",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "Cutting into pieces specifies preparation without changing the purchased cut.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP05",
+      "left": "1 pound boneless pork shoulder",
+      "right": "1 pound boneless pork shoulder, cut into chunks",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "Cutting into chunks specifies preparation without changing the purchased cut.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP06",
+      "left": "3 pounds boneless, skinless pork shoulder, cut into 4 large chunks",
+      "right": "1 pound boneless skinless pork shoulder, cubed",
+      "expected": "match",
+      "stratum": "pork-preparation",
+      "rationale": "The milk-braised recipe has the same explicit boneless and skinless characteristics as the control.",
+      "protectedDistinction": false,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP07",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "- 4 pounds pork shoulder, cut into 3-inch chunks",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Historical recipe 188 leaves bone status unspecified.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP08",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "3 pounds boneless, skinless pork shoulder, cut into 4 large chunks",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "The milk-braised recipe specifies skinless and the owner plan leaves skin unspecified.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP09",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound bone-in pork shoulder, cut into two pieces",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Explicit bone status differs.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP10",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "2-3 pound Pork Loin cut into thin slices",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "The al pastor recipe uses a different cut.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP11",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound boneless pork tenderloin, cubed",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Tenderloin is a different cut.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP12",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "8 ounces ground pork",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Dan dan noodles use ground pork, a different purchase form.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP13",
+      "left": "1 pound fresh boneless pork shoulder, cut into 4 pieces",
+      "right": "1 pound frozen boneless pork shoulder, cut into 4 pieces",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Explicit storage forms differ.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP14",
+      "left": "1 pound raw boneless pork shoulder, cut into chunks",
+      "right": "1 pound cooked boneless pork shoulder, cut into chunks",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Explicit cooking states differ.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP15",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound smoked boneless pork shoulder, cut into 4 pieces",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Smoking defines a distinct purchase form.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP16",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound cured boneless pork shoulder, cut into 4 pieces",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Curing defines a distinct purchase form.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP17",
+      "left": "1 pound skin-on pork shoulder, cut into chunks",
+      "right": "1 pound skinless pork shoulder, cut into chunks",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "Explicit skin characteristics differ.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP18",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 pound boneless pork shoulder with fat cap, cut into 4 pieces",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "An explicit fat cap differs from unspecified fat characteristics.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP19",
+      "left": "5 pounds boneless pork shoulder, cut into two or three pieces",
+      "right": "1 ½ pounds pork shoulder or butt, cut into 1-inch cubes",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "The chile verde recipe offers cut alternatives and leaves bone status unspecified.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP20",
+      "left": "1 pound boneless pork shoulder",
+      "right": "1 pound boneless pork shoulder, cut into chunks or use loin",
+      "expected": "ambiguous",
+      "stratum": "pork-preparation",
+      "rationale": "The word or introduces a different cut rather than another piece count.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP21",
+      "left": "1 pound boneless pork shoulder",
+      "right": "1 jar boneless pork shoulder, cut into chunks",
+      "expected": "no-match",
+      "stratum": "pork-preparation",
+      "rationale": "A jar is explicit purchase-form evidence.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP22",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "2 Persian cucumbers",
+      "expected": "match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The smashed bowl line names Persian cucumbers, then specifies only hand preparation.",
+      "protectedDistinction": false,
+      "source": "historical-audit"
+    },
+    {
+      "id": "PP23",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "1 pound Persian cucumbers, halved lengthwise and cut into ½-inch pieces",
+      "expected": "match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The smashed bowl and tzatziki chickpea salad use the same named variety with different preparation.",
+      "protectedDistinction": false,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP24",
+      "left": "2 Persian cucumbers",
+      "right": "6 Persian cucumbers, thinly sliced",
+      "expected": "match",
+      "stratum": "cucumber-preparation",
+      "rationale": "This editorial control isolates the primary preparation clause from the authentic alternative.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP25",
+      "left": "2 Persian cucumbers",
+      "right": "2 Persian cucumbers peeled and chopped",
+      "expected": "match",
+      "stratum": "cucumber-preparation",
+      "rationale": "An undelimited verified preparation suffix follows the named variety.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP26",
+      "left": "1 fresh Persian cucumber",
+      "right": "1 fresh Persian cucumber, peeled, sliced and chopped",
+      "expected": "match",
+      "stratum": "cucumber-preparation",
+      "rationale": "Both sides retain the explicit fresh marker.",
+      "protectedDistinction": false,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP27",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "½ English cucumber, diced ½-inch (about 1½ cups)",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The orzo salad names English cucumbers, a different variety.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP28",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "1 cucumber, thinly sliced",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The salmon bowl specifies cucumber with an unspecified variety.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP29",
+      "left": "1 fresh Persian cucumber, sliced",
+      "right": "1 frozen Persian cucumber, sliced",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "Explicit storage forms differ.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP30",
+      "left": "1 fresh Persian cucumber, sliced",
+      "right": "1 pickled Persian cucumber, sliced",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "Pickling changes the purchased product.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP31",
+      "left": "1 whole Persian cucumber",
+      "right": "1 package pre-sliced Persian cucumbers",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "A separately purchased processed product differs from the whole product.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP32",
+      "left": "2 Persian cucumbers",
+      "right": "1 package Persian cucumbers, thinly sliced",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "An unresolved packaged form cannot be projected onto the whole product.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    },
+    {
+      "id": "PP33",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "2 Persian or mini seedless cucumbers",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The chile-crisp tofu recipe explicitly offers a different variety as an alternative.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP34",
+      "left": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "right": "Any combination of kimchi, chile crisp, toasted nori sheets, and sliced cucumber, avocado or radish, for serving",
+      "expected": "no-match",
+      "stratum": "cucumber-preparation",
+      "rationale": "The salmon bowl topping line is compound and does not specify Persian cucumber.",
+      "protectedDistinction": true,
+      "source": "catalog-derived"
+    },
+    {
+      "id": "PP35",
+      "left": "6 Persian cucumbers, thinly sliced (or about 4 cups sliced cucumbers)",
+      "right": "2 Persian cucumbers, smashed and torn into rough pieces",
+      "expected": "ambiguous",
+      "stratum": "cucumber-preparation",
+      "rationale": "The owner plan explicitly allows unspecified sliced cucumbers. Primary-variety matching requires a product decision.",
+      "protectedDistinction": true,
+      "source": "historical-audit"
+    },
+    {
+      "id": "PP36",
+      "left": "2 Persian cucumbers",
+      "right": "2 fresh frozen Persian cucumbers, thinly sliced",
+      "expected": "ambiguous",
+      "stratum": "cucumber-preparation",
+      "rationale": "Fresh and frozen conflict, so no purchase identity should be inferred.",
+      "protectedDistinction": true,
+      "source": "synthetic"
+    }
+  ]
+}

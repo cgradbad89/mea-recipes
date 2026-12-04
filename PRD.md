@@ -1743,6 +1743,18 @@ retained as historical data and are not modified or deleted by this app.
     one intentional skip, and Discover browser checks at 390 px and 1440 px.
     Full rules, evidence and deferred operational scope: `docs/ingredient-aware-recommendations.md`
     §14 and `audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md`.
+    **Prompt 4D.3 (December 3, 2026):** `ingredient-overlap-v5` recognizes complete verified
+    pork shoulder cutting clauses and Persian cucumber preparation clauses in recommendations.
+    Product modifiers, varieties, purchase forms and explicit alternatives remain distinct.
+    Two actual boneless pork shoulder recipes enter the owner plan's priority pool at ranks 1
+    and 2. The cucumber bowl moves from 1 to 3 with its existing supporting evidence. As a plan
+    itself, the bowl gains Persian cucumber evidence with Tzatziki Chickpea Salad. The original
+    pork plan's cucumber line still explicitly permits unspecified sliced cucumbers.
+    API schema 2, v4 weighting and priority-first ranking, the 30+10 shortlist and local browsing
+    behavior continue. Historical recall is 100%, holdout-v2 recall is 89.7%, definitive false
+    positives and protected failures are zero, and shared grocery output is identical across
+    3,834 rows. See `docs/ingredient-aware-recommendations.md` §18 and the
+    [4D.3 replay](audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md).
     **Weights:**
     - **0:** an exact normalized identity in the 10-item staple list (salt, kosher salt, sea salt,
       black pepper, ground black pepper, olive oil, extra virgin olive oil, vegetable oil, canola
@@ -1834,7 +1846,7 @@ retained as historical data and are not modified or deleted by this app.
     Recipe actions and publication use their established flows.
 
     **Show more matches (Prompt 4D.2, December 3, 2026).** Existing and Both modes reveal up to
-    three more recipes at a time from the full local v4 ranking, including matches outside the
+    three more recipes at a time from the full local priority-first ranking, including matches outside the
     AI shortlist. Each match requires a verified positive-weight shared ingredient. Supporting-only
     matches qualify. Exclude planned, displayed AI, missing and duplicate recipe IDs. Resolve
     visible cards and evidence from the current effective catalog. Reveal counts reset with owner,
@@ -1889,10 +1901,11 @@ retained as historical data and are not modified or deleted by this app.
     → Produce (weight 3). Prompt 4D.1's garlic rule demotes `garlic salt` to 1. Bare `oregano`
     remains priority because nothing marks it as dried.
   - **Priority classification is textual (Prompt 4D.1).** Fresh citrus, garlic and onions are
-    intentionally supporting. Normalization misses can hide real priority matches: the owner's
-    pork shoulder plan has none in the actual catalog because long cut descriptions do not
-    normalize. The AI “primary pool” is prompt guidance, not shortlist truncation, and live
-    adherence is unverified.
+    intentionally supporting. Prompt 4D.3 recovered two priority candidates for the owner's
+    pork shoulder plan. The pork plan's explicit cucumber alternative still prevents
+    deterministic Persian-cucumber reuse with the bowl. Matching across explicit alternatives
+    or varieties requires a product-owner decision. The AI “primary pool” is prompt guidance,
+    and live adherence is unverified.
   - **Content with zero, or two or more, top-level INGREDIENTS headings** yields an empty profile.
 
   Recommendation-only form handling belongs in the scoring engine and requires protected
@@ -2897,7 +2910,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — deterministic scoring foundation (Prompt 1/4) | High | Done (2026-12-02) | `lib/recipeIngredientOverlap.ts` plus 41 tests; pure engine used by the weekly recommendation pipeline. See §5.27, §6 and `docs/ingredient-aware-recommendations.md`. This row covers the scoring foundation only, not the full feature. |
 | Ingredient-aware plan suggestions — pipeline + AI integration (Prompt 2/4) | High | Done (2026-12-02) | Full-collection scoring on effective content, a bounded version-2 structured shortlist, exact-ID picks, context-scoped caching, and centralized authorization and AI controls. See §5.27. |
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. Prompt 4 remains open. |
-| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. Prompt 4D.1 (2026-12-03) adds priority/supporting weights, priority-first ranking and policy `ingredient-overlap-v4` ([remediation](audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md)); the initiative remains open. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
+| Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | PARTIAL (2026-12-03) | Prompt 4A corrects the canned tomato defect and freezes evaluation fixtures. The historical 84-pair challenge moved from 24 to 25 true positives, with zero false positives in both runs. Prompt 4B reached 100% historical and 89.7% frozen holdout-v2 recall, with zero definitive false positives or protected failures and identical grocery output across 3,834 rows. Prompt 4B.1 verified the release. Prompt 4C bounds cache retention, classifies sanitized exceptions, adds same-week retry and announces asynchronous outcomes. Culinary-quality and follow-up work remain for 4D–4E. Prompt 4D.1 (2026-12-03) adds priority/supporting weights, priority-first ranking and policy `ingredient-overlap-v4` ([remediation](audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md)). Prompt 4D.3 adds scoped v5 preparation normalization and recovers two priority matches in the owner replay. Prompt 4E.1 and product-owner acceptance remain open. See [operational verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [normalization verification](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). |
 | Discover “Show more matches” for weekly plan suggestions | Medium | Done (2026-12-03) | Browse the full local priority-first ranking in batches of three, including matches beyond the AI shortlist. Current plan membership, AI picks and effective catalog determine eligibility. See `docs/ingredient-aware-recommendations.md` §17. |
 | Shared week plans (view friends' plans) | Low | Done | `sharedWeekPlans/{weekID}/users/{uid}` |
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |

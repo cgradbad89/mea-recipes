@@ -194,6 +194,35 @@ const PREPARATION_CLAUSE = new RegExp(`^(.+?)[,;]\\s*${PREPARATION}(?:(?:\\s+and
 const PRODUCE_PRODUCT = /^(?:(?:yellow|red|white) onion|onion|avocado|scallion|green onion|shallot|(?:large )?leek|radish|(?:russet |sweet )?potato|fennel(?: bulb)?|celery(?: stalk)?|swiss chard|parsnip|kumquat)$/
 const MEAT_PRODUCT = /^(?:(?:boneless|bone-in|skinless|skin-on|raw|cooked|fresh|frozen) )*(?:chicken (?:breast|thigh)|pork (?:shoulder|loin|tenderloin)|(?:salmon|cod) fillet)$/
 
+const CUT_INTO = 'cut into (?:(?:[1-9][0-9]*|two or three|one|two|three|four|five|six) )?(?:(?:[1-9][0-9]*|[¼½¾])-inch |(?:small|large) )?(?:pieces|chunks|cubes)'
+const SHOULDER_PREPARATION = new RegExp(`^(.+?)[,;]\\s*${CUT_INTO}\\.?$`, 'i')
+const PERSIAN_CUCUMBER_STEP = `(?:peeled|(?:thinly )?sliced|(?:finely |roughly )?chopped|halved lengthwise|${CUT_INTO}|smashed and torn into rough pieces)`
+const PERSIAN_CUCUMBER_PREPARATION = new RegExp(
+  `^(.+?)(?:[,;]\\s*|\\s+)${PERSIAN_CUCUMBER_STEP}(?:(?:,\\s*|\\s+and\\s+)${PERSIAN_CUCUMBER_STEP})*\\.?$`, 'i',
+)
+const PRIORITY_PREPARATION_PRODUCT = /\b(?:pork shoulder|persian cucumber)\b/
+
+function priorityPreparation(name: string): { identity: string; category: GroceryCategory } | undefined {
+  const shoulder = name.match(SHOULDER_PREPARATION)
+  if (shoulder) {
+    // The archived Cuban pork line leaves a purchase-weight range in the parsed name.
+    const identity = normalizeNoun(shoulder[1]).replace(/^[1-9][0-9]*- to [1-9][0-9]*-pound /, '')
+    const qualifiers = identity.split(' ').slice(0, -2)
+    if (identity.endsWith('pork shoulder') && MEAT_PRODUCT.test(identity) &&
+        !(qualifiers.includes('boneless') && qualifiers.includes('bone-in')) &&
+        !(qualifiers.includes('skinless') && qualifiers.includes('skin-on')) &&
+        !(qualifiers.includes('raw') && qualifiers.includes('cooked'))) {
+      return { identity, category: 'Meat & Seafood' }
+    }
+  }
+  const cucumber = name.match(PERSIAN_CUCUMBER_PREPARATION)
+  if (cucumber) {
+    const identity = normalizeNoun(cucumber[1])
+    if (/^(?:fresh )?persian cucumber$/.test(identity)) return { identity, category: 'Produce' }
+  }
+  return undefined
+}
+
 /** Strip an entire verified preparation clause, never arbitrary modifier words. */
 function preparationNoun(name: string): { noun: string; prepared: boolean } {
   const match = name.match(PREPARATION_CLAUSE)
@@ -232,12 +261,21 @@ function recommendationIngredient(
   if (ratio) return { ...original, identity: `${ratio[1]}/${ratio[2]} ${normalizeNoun(ratio[3])}`, name: sourceText }
 
   const pack = measuredPackage(raw)
-  const plainCan = unitCanonical(unit) === 'C:can'
+  const unitKey = unitCanonical(unit)
+  const plainCan = unitKey === 'C:can'
   const explicitCanned = /^canned\s+/i.test(name)
   const canned = plainCan || pack?.container === 'can' || explicitCanned
   const text = raw.toLowerCase()
   // Do not guess which conflicting storage form or alternative was intended.
   if (hasConflictingForms(text, canned)) return null
+  if (!canned && !pack && PRIORITY_PREPARATION_PRODUCT.test(normalizedName)) {
+    if (unitKey?.startsWith('C:')) {
+      return { ...original, identity: `${unitKey.slice(2)} ${normalizedName}`, name: `${unit} ${name}` }
+    }
+    // The whole-clause rules recognize “or” only in a verified count of pieces.
+    const prepared = priorityPreparation(name)
+    if (prepared) return { ...prepared, name }
+  }
   if (/\b(?:or|and\/or)\b|\//.test(name)) {
     return canned ? { ...original, identity: `can ${normalizedName}`, name: `${unit || 'can'} ${name}` } : original
   }

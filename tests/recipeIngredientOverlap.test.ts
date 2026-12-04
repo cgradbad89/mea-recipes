@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import priorityPreparation from './fixtures/ingredient-recommendations/priority-preparation-v1.json'
 import {
   COMMON_STAPLE_IDENTITIES,
   PERISHABLE_PRIORITY_CATEGORIES,
@@ -49,6 +50,32 @@ function deepFreeze<T>(value: T): T {
   }
   return value
 }
+
+describe('priority preparation evidence', () => {
+  it('deduplicates prepared and plain products with stable category, weight and authored display', () => {
+    const pork = priorityPreparation.cases[0].left
+    const cucumber = priorityPreparation.cases[21].left
+    const planned = profile('plan', [pork, '1 lb boneless pork shoulder', cucumber, '1 Persian cucumber'])
+    expect(planned.ingredients).toEqual([
+      { identity: 'boneless pork shoulder', name: 'boneless pork shoulder, cut into two or three pieces', category: 'Meat & Seafood', weight: 3 },
+      { identity: 'persian cucumber', name: 'Persian cucumbers, smashed and torn into rough pieces', category: 'Produce', weight: 3 },
+    ])
+    const [result] = rankRecipesByIngredientOverlap([planned], [profile('candidate', [
+      priorityPreparation.cases[0].right, priorityPreparation.cases[22].right,
+    ])])
+    expect(priorityIngredientCount(result)).toBe(2)
+    expect(result.weightedOverlapScore).toBe(6)
+  })
+
+  it('retains the full alternative evidence from the archived plan cucumber line', () => {
+    expect(profile('plan', [priorityPreparation.cases[34].left]).ingredients).toEqual([{
+      identity: 'persian cucumber thinly sliced or about 4 cup sliced cucumber',
+      name: 'Persian cucumbers, thinly sliced (or about 4 cups sliced cucumbers)',
+      category: 'Produce',
+      weight: 3,
+    }])
+  })
+})
 
 // Representative scoring example used in docs/ingredient-aware-recommendations.md.
 const TACOS = profile('tacos', [
