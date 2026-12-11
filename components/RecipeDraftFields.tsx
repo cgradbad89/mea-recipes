@@ -142,14 +142,15 @@ export default function RecipeDraftFields({ value, onChange, errors, disabled, m
 
 export function RecipePublicationPreview({ content, issues, cookNotes }: { content: string; issues: readonly RoundTripIssue[]; cookNotes?: string }) {
   const parsed = parseRecipeContent(content)
+  const hasCookNotes = Boolean(cookNotes?.trim())
   return <details className="border border-border rounded-xl p-4 font-body text-sm">
-    <summary className="min-h-11 cursor-pointer text-amber">Publication preview{issues.length ? ' · changes required before publishing' : ''}</summary>
+    <summary className="min-h-11 cursor-pointer text-amber">Publication preview{hasCookNotes ? ' · includes Cook Notes' : ''}{issues.length ? ' · changes required before publishing' : ''}</summary>
     {issues.length > 0 && <div className="space-y-2 text-amber my-3"><p>Your exact rows can be saved in the queue. Publication is blocked until the displayed content matches. Revise the flagged rows; keep alternative headings with their action and move storage notes into the description.</p>
       <ul className="list-disc pl-5">{issues.map((issue, index) => <li key={index} className="break-words whitespace-pre-wrap">{issue.field}{issue.rowIndex !== undefined ? ` row ${issue.rowIndex + 1}` : ''}: “{issue.before}” changes or disappears.</li>)}</ul></div>}
     <p className="text-muted whitespace-pre-wrap my-3">{parsed.description}</p>
     <h4 className="draft-label">Published ingredients</h4><ul className="list-disc pl-5 text-muted">{parsed.ingredients.map((line, i) => <li key={i}>{line}</li>)}</ul>
     <h4 className="draft-label mt-3">Published instructions</h4><ol className="list-decimal pl-5 text-muted">{parsed.instructions.map((line, i) => <li key={i}>{line}</li>)}</ol>
-    {cookNotes?.trim() && <>
+    {hasCookNotes && <>
       <h4 className="draft-label mt-3">Cook Notes</h4>
       <p className="text-muted whitespace-pre-wrap break-words">{cookNotes}</p>
     </>}

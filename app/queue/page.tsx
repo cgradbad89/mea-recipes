@@ -203,7 +203,7 @@ export default function QueuePage() {
       )}
       {showCookNotesNotice && (
         <p role="status" className="mb-6 rounded-xl border border-amber/20 bg-amber/5 px-4 py-3 text-amber text-sm font-body">
-          Recipe added to the queue. The source Cook Notes were too large to copy. You can add them while reviewing the recipe.
+          Recipe added to the queue. The source Cook Notes could not be copied. You can add them while reviewing the recipe.
         </p>
       )}
 

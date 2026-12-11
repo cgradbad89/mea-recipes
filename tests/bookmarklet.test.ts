@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
 import { createBookmarklet, validateBookmarkletCaptureEvent, receiveBookmarkletCapture, BOOKMARKLET_MAX_BYTES, BOOKMARKLET_TIMEOUT_MS, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
 import { extractSourceRecipeFacts } from '@/lib/sourceRecipeFacts'
-import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipeCardWithCookNotes, recipeSectionWithCookNotes, syntheticCookNotes } from './helpers/bookmarkletFixture'
+import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipeSectionWithCookNotes, syntheticCookNotes, tastyRecipeHtml, wprmRecipeHtml } from './helpers/bookmarkletFixture'
 import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 
 let dom: JSDOM
@@ -53,15 +53,31 @@ describe('production bookmarklet transport', () => {
     expect(capture.capturedHtml).toContain(nachosInstructions[6])
   })
 
-  it.each([
-    ['a labeled Recipe section', recipeSectionWithCookNotes],
-    ['a WP Recipe Maker card', recipeCardWithCookNotes],
-    ['a Tasty Recipes card', recipeCardWithCookNotes.replace('wprm-recipe-container', 'tasty-recipes').replace('wprm-recipe-notes', 'tasty-recipes-notes')],
-  ])('captures only formatted recipe notes in %s', (_label, html) => {
-    const { capture } = launch(html)
+  it('captures only formatted recipe notes in a labeled Recipe section', () => {
+    const { capture } = launch(recipeSectionWithCookNotes)
     expect(capture.cookNotes).toBe(syntheticCookNotes)
     expect(capture.capturedHtml).not.toMatch(/Recipe Tips|Use lime zest|A reader comment|A reader review/)
     for (const row of [...nachosIngredients, ...nachosInstructions]) expect(capture.capturedHtml).toContain(row)
+  })
+
+  it.each([
+    {
+      publisher: 'WP Recipe Maker', html: wprmRecipeHtml,
+      expected: 'Fold in fresh lemon zest.\n\nCool before packing.\n\n• Save a spoonful of broth.\n• Season just before serving.',
+      rows: ['1 cup white beans', 'Simmer the white beans until soft.'],
+      notesOnly: /Fold in fresh|Cool before packing|own list|\bNotes\b/,
+    },
+    {
+      publisher: 'Tasty Recipes', html: tastyRecipeHtml,
+      expected: 'Use thin carrots.\n\nServe with lemon wedges.\n\nMake ahead\nChill once cool.\n\n2. Cover before leaving to chill.\n3. Uncover before reheating.',
+      rows: ['4 large carrots', 'Roast the carrots until browned.'],
+      notesOnly: /Use thin|lemon wedges|viewer annotation|\bNotes\b/,
+    },
+  ])('preserves block-styled spans and inline emphasis in $publisher notes', ({ html, expected, rows, notesOnly }) => {
+    const { capture } = launch(html)
+    expect(capture.cookNotes).toBe(expected)
+    expect(capture.capturedHtml).not.toMatch(notesOnly)
+    for (const row of rows) expect(capture.capturedHtml).toContain(row)
   })
 
   it.each([
@@ -124,6 +140,7 @@ describe('production bookmarklet transport', () => {
       { ...event, data: { ...capture, token: 'secret' } },
       { ...event, data: { ...capture, cookNotes: ['not a string'] } },
       { ...event, data: { ...capture, cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) } },
+      { ...event, data: { ...capture, cookNotes: '\u0001Invalid text' } },
       { ...event, data: { ...capture, cookNotesOmitted: 'true' } },
       { ...event, data: { ...capture, cookNotesOmitted: true, cookNotes: 'Conflicting notes' } },
       { ...event, data: { ...capture, capturedHtml: 'é'.repeat(BOOKMARKLET_MAX_BYTES) } },

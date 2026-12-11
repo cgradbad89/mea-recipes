@@ -46,9 +46,18 @@ it.each([
   { label: 'without Cook Notes', html: nachosHtml },
   { label: 'with fallback rows and separate Cook Notes', html: fallbackWithNotes, cookNotes: syntheticCookNotes, fallback: true },
   { label: 'with fallback rows and a notice for oversized Cook Notes', html: fallbackWithNotes.replace('Chill the', 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1)), fallback: true, omitted: true },
-])('executes the bookmarklet through Queue and its authenticated route $label', async ({ html, cookNotes, fallback, omitted }) => {
+  { label: 'with fallback rows and a notice for invalid Cook Notes', html: fallbackWithNotes.replace('Chill the', '&#12;Chill the'), fallback: true, omitted: true },
+  { label: 'with original fallback evidence after optional extraction throws', html: fallbackWithNotes.replace('</main>', '<section data-synthetic-failure><h2>Tips</h2><p>Later source evidence.</p></section></main>'), fallback: true, omitted: true, failExtraction: true },
+])('executes the bookmarklet through Queue and its authenticated route $label', async ({ html, cookNotes, fallback, omitted, failExtraction }) => {
   vi.useFakeTimers()
   source = new JSDOM(html, { url: nachosQueue.sourceURL, runScripts: 'outside-only' })
+  if (failExtraction) {
+    const originalQuery = source.window.Element.prototype.querySelector
+    vi.spyOn(source.window.Element.prototype, 'querySelector').mockImplementation(function (this: Element, selector: string) {
+      if (selector.startsWith(':scope >') && this.hasAttribute('data-synthetic-failure')) throw new Error('Synthetic optional extraction failure')
+      return originalQuery.call(this, selector)
+    })
+  }
   Object.defineProperty(source.window, 'TextEncoder', { value: TextEncoder })
   Object.defineProperty(window, 'opener', { configurable: true, value: source.window })
   const popup = { closed: false, location: { href: '' }, postMessage: (data: unknown, origin: string) => {
@@ -80,20 +89,23 @@ it.each([
   expect(body.url).toBeUndefined()
   expect(body.sourceURL).toBe(nachosQueue.sourceURL)
   expect(body.html).toContain('scallions')
-  expect(body.html).not.toMatch(/Toast the cumin|x{100}/)
+  if (failExtraction) {
+    expect(body.html).toContain('Toast the cumin.')
+    expect(body.html).toContain('Later source evidence.')
+  } else expect(body.html).not.toMatch(/Toast the cumin|x{100}/)
   expect(body.cookNotes).toBe(cookNotes)
   expect(body).not.toHaveProperty('cookNotesOmitted')
   if (fallback) {
     const { prompt } = mocks.generateAIObject.mock.calls[0][0]
     for (const row of [...nachosQueue.ingredients, ...nachosQueue.instructions]) expect(prompt).toContain(row)
-    expect(prompt).not.toMatch(/Toast the cumin|Recipe Tips|x{100}/)
+    if (!failExtraction) expect(prompt).not.toMatch(/Toast the cumin|Recipe Tips|x{100}/)
   }
   expect(mocks.safeFetchText).not.toHaveBeenCalled()
   expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({ ingredients: nachosQueue.ingredients, instructions: nachosQueue.instructions, sourceURL: nachosQueue.sourceURL })
   if (cookNotes === undefined) expect(mocks.addToQueue.mock.calls[0][1]).not.toHaveProperty('cookNotes')
   else expect(mocks.addToQueue.mock.calls[0][1].cookNotes).toBe(cookNotes)
-  if (omitted) expect((await screen.findByRole('status')).textContent).toContain('The source Cook Notes were too large to copy.')
-  else expect(screen.queryByText(/too large to copy/)).toBeNull()
+  if (omitted) expect((await screen.findByRole('status')).textContent).toContain('The source Cook Notes could not be copied.')
+  else expect(screen.queryByText(/could not be copied/)).toBeNull()
   expect(JSON.stringify(ack.mock.calls)).not.toContain('MEA-only-token')
 })
 

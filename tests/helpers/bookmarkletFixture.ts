@@ -19,6 +19,5 @@ const notesBody = `<h2>Recipe Tips</h2><p>Chill the <em>sauce</em> &amp; taste a
   <button>Print the recipe</button><span style="display:none">Hidden text</span><script>PRIVATE = 'synthetic'</script>`
 const unrelatedNotes = '<section><h2>Recipe Tips</h2><p>Newsletter pitch outside the recipe</p></section>'
 export const recipeSectionWithCookNotes = nachosHtml.replace('</main>', `<section>${notesBody}</section></main>${unrelatedNotes}`)
-export const recipeCardWithCookNotes = nachosHtml
-  .replace('itemtype="https://schema.org/Recipe"', 'class="wprm-recipe-container"')
-  .replace('</main>', `<div class="wprm-recipe-notes">${notesBody}</div></main>${unrelatedNotes}`)
+export const wprmRecipeHtml = readFileSync('tests/fixtures/bookmarklet-wprm-beans.html', 'utf8')
+export const tastyRecipeHtml = readFileSync('tests/fixtures/bookmarklet-tasty-carrots.html', 'utf8')

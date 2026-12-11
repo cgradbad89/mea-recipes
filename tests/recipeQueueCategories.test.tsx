@@ -88,10 +88,12 @@ afterEach(cleanup)
 it.each(['Retest the seasoning.\n\n• Finish with lime.', ''])('saves and publishes the reviewed Cook Notes value %j', async cookNotes => {
   const item = { ...queued('Sides'), cookNotes: 'Original source tip.' }
   render(<QueueCard item={item} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+  expect(screen.getByText('Publication preview · includes Cook Notes')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
   const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Cook Notes' })
   expect(textarea.value).toBe(item.cookNotes)
   fireEvent.change(textarea, { target: { value: cookNotes } })
+  expect(Boolean(screen.queryByText('Publication preview · includes Cook Notes'))).toBe(Boolean(cookNotes))
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({ cookNotes }))
   fireEvent.click(await screen.findByRole('button', { name: 'Publish to collection' }))

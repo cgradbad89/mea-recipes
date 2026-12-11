@@ -1,6 +1,6 @@
 import type { RecipeNutrition } from '@/types/recipe'
 import { recipeEvidenceFromJsonLd, publisherNutritionFromStructuredData } from './sourceRecipeFacts'
-import { isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
+import { FORBIDDEN_COOK_NOTES_CONTROLS, isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
 
 export const BOOKMARKLET_ORIGIN = 'https://mea-recipes.vercel.app'
 export const BOOKMARKLET_MAX_BYTES = 1_500_000
@@ -26,6 +26,7 @@ function launchBookmarklet(
   maxBytes: number,
   timeoutMs: number,
   maxNotesLength: number,
+  forbiddenNoteControls: RegExp,
 ) {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, '0')).join('')
   const destination = `${targetOrigin}/queue?capture=1&nonce=${nonce}`
@@ -69,11 +70,7 @@ function launchBookmarklet(
     const articles = document.querySelectorAll('article')
     const root = scopes.length === 1 ? scopes[0] : mains.length === 1 ? mains[0] : articles.length === 1 ? articles[0] : document.body
     const excluded = 'script,style,noscript,template,form,input,textarea,select,button,nav,header,footer,aside,[hidden],[aria-hidden="true"],[contenteditable]'
-    const noteBlocks = new Set<Element>()
-    function isVisible(element: Element): boolean {
-      const style = getComputedStyle(element)
-      return !element.matches(excluded) && style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)
-    }
+    let noteBlocks = new Set<Element>()
     function visibleText(node: Node): string {
       if (node.nodeType === 3) return node.textContent || ''
       if (!(node instanceof Element)) return ''
@@ -85,56 +82,100 @@ function launchBookmarklet(
       const text = Array.from(node.childNodes, visibleText).join('')
       return block ? `\n${text}\n` : text
     }
-    // Only known note blocks owned by one recipe card, or a labeled section
-    // inside a unique Recipe microdata scope, can supply Cook Notes.
-    const wprm = '.wprm-recipe-container'
-    const tasty = '.tasty-recipes'
-    const recipeScope = '[itemtype~="https://schema.org/Recipe"],[itemtype~="http://schema.org/Recipe"]'
-    const noteScopes = `${wprm},${tasty},${recipeScope}`
-    const cards = Array.from(document.querySelectorAll(noteScopes)).filter(card => !card.parentElement?.closest(noteScopes))
-    const notesExcluded = '[itemprop~="comment"],[itemprop~="review"],[itemprop~="aggregateRating"],[role="button"],#comments,.comments,.comment,.comment-content,.reviews,.review'
-    const notesLabel = /^(?:(?:cook|recipe|chef(?:’s|'s)?) )?(?:notes|tips)\s*:?$/i
-    const recipeRows = '[itemprop~="recipeIngredient"],[itemprop~="recipeInstructions"],.wprm-recipe-ingredients,.wprm-recipe-instructions,.tasty-recipes-ingredients,.tasty-recipes-instructions'
-    const recipeRowsLabel = /^(?:ingredients|instructions|preparation|directions|method|steps|how to make)\s*:?$/i
-    function notesText(node: Node, label: Element | null): string {
-      if (node.nodeType === 3) return (node.textContent || '').replace(/[\t\r\n\f ]+/g, ' ')
-      if (!(node instanceof Element) || node === label || !isVisible(node) || node.matches(`${notesExcluded},${noteScopes}`)) return ''
-      if (node.tagName === 'BR') return '\n'
-      const text = Array.from(node.childNodes, child => notesText(child, label)).join('')
-      if (!text.trim()) return ''
-      if (node.tagName === 'LI') {
-        const list = node.parentElement
-        const start = Number(list?.getAttribute('start') ?? 1)
-        const index = list ? Array.from(list.children).filter(item => item.tagName === 'LI').indexOf(node) : 0
-        const marker = list?.tagName === 'OL' ? `${(Number.isSafeInteger(start) ? start : 1) + index}.` : '•'
-        return `\n${marker} ${text.trim()}`
-      }
-      return /^(P|DIV|SECTION|BLOCKQUOTE|UL|OL|H[1-6])$/.test(node.tagName) ? `\n\n${text.trim()}\n\n` : text
-    }
+    // Optional extraction computes its exclusions locally. If any part fails,
+    // use the original recipe evidence and carry only a review notice.
     let cookNotes = ''
-    if (cards.length === 1 && recipes.length <= 1) {
+    let notesOmitted = false
+    try {
+      const notes = readCookNotes()
+      noteBlocks = notes.blocks
+      cookNotes = notes.text
+      notesOmitted = notes.invalid
+    } catch {
+      notesOmitted = true
+    }
+
+    function readCookNotes() {
+      const blocks = new Set<Element>()
+      const texts: string[] = []
+      let invalid = false
+      const wprm = '.wprm-recipe-container'
+      const tasty = '.tasty-recipes'
+      const recipeScope = '[itemtype~="https://schema.org/Recipe"],[itemtype~="http://schema.org/Recipe"]'
+      const noteScopes = `${wprm},${tasty},${recipeScope}`
+      const cards = Array.from(document.querySelectorAll(noteScopes)).filter(card => !card.parentElement?.closest(noteScopes))
+      if (cards.length !== 1 || recipes.length > 1) return { blocks, text: '', invalid }
+
+      const notesExcluded = '[itemprop~="comment"],[itemprop~="review"],[itemprop~="aggregateRating"],[role="button"],#comments,.comments,.comment,.comment-content,.reviews,.review,.personal-notes,.viewer-notes,[data-private]'
+      const notesLabel = /^(?:(?:cook|recipe|chef(?:’s|'s)?) )?(?:notes|tips)\s*:?$/i
+      const recipeRows = '[itemprop~="recipeIngredient"],[itemprop~="recipeInstructions"],.wprm-recipe-ingredients,.wprm-recipe-instructions,.tasty-recipes-ingredients,.tasty-recipes-instructions'
+      const recipeRowsLabel = /^(?:ingredients|instructions|preparation|directions|method|steps|how to make)\s*:?$/i
+      const headingSelector = ':scope > :is(h2,h3,h4,h5,h6)'
       const card = cards[0]
-      const candidates = Array.from(card.querySelectorAll('.wprm-recipe-notes,.tasty-recipes-notes,section')).filter(block => {
-        if (block.closest(noteScopes) !== card) return false
+
+      function visibleNoteStyle(element: Element) {
+        if (element.matches(`${excluded},${notesExcluded}`)) return
+        const style = getComputedStyle(element)
+        if (style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)) return style
+      }
+
+      function formatNotes(body: Element, label: Element | null) {
+        let invalidText = false
+        function notesText(node: Node, preserveBreaks = false): string {
+          if (node.nodeType === 3) {
+            const text = node.textContent || ''
+            if (forbiddenNoteControls.test(text)) invalidText = true
+            return preserveBreaks ? text.replace(/\r\n?/g, '\n').replace(/[\t ]+/g, ' ') : text.replace(/[\t\r\n ]+/g, ' ')
+          }
+          if (!(node instanceof Element) || node === label || node.matches(noteScopes)) return ''
+          const style = visibleNoteStyle(node)
+          if (!style) return ''
+          if (node.tagName === 'BR') return '\n'
+          const keepBreaks = style.whiteSpace ? /^(?:pre(?:-line|-wrap)?|break-spaces)$|\bpreserve(?:-breaks)?\b/.test(style.whiteSpace) : preserveBreaks
+          const text = Array.from(node.childNodes, child => notesText(child, keepBreaks)).join('')
+          if (!text.trim()) return ''
+          if (node.tagName === 'LI') {
+            const list = node.parentElement
+            const start = Number(list?.getAttribute('start') ?? 1)
+            const index = list ? Array.from(list.children).filter(item => item.tagName === 'LI').indexOf(node) : 0
+            const marker = list?.tagName === 'OL' ? `${(Number.isSafeInteger(start) ? start : 1) + index}.` : '•'
+            return `\n${marker} ${text.trim()}`
+          }
+          const block = style.display
+            ? /^(?:block(?:\s|$)|flow-root$|flex$|grid$|table(?:-caption|-row)?$|list-item$)/.test(style.display)
+            : /^(P|DIV|SECTION|ARTICLE|BLOCKQUOTE|UL|OL|DL|DT|DD|H[1-6])$/.test(node.tagName)
+          return block ? `\n\n${text.trim()}\n\n` : text
+        }
+        const text = notesText(body).replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+        return { text, invalidText }
+      }
+
+      const candidates = Array.from(card.querySelectorAll('.wprm-recipe-notes-container,.wprm-recipe-notes,.tasty-recipes-notes,section'))
+      for (const block of candidates) {
+        if (block.closest(noteScopes) !== card || Array.from(blocks).some(parent => parent.contains(block))) continue
         // Preserve the original evidence when a wrapper also owns recipe rows.
         if (block.contains(root) || block.closest(recipeRows) || block.querySelector(recipeRows) ||
-          Array.from(block.querySelectorAll('h1,h2,h3,h4,h5,h6')).some(heading => recipeRowsLabel.test(heading.textContent?.trim() || ''))) return false
-        if (card.matches(wprm) && block.matches('.wprm-recipe-notes')) return true
-        if (card.matches(tasty) && block.matches('.tasty-recipes-notes')) return true
-        if (!card.matches(recipeScope) || block.tagName !== 'SECTION') return false
-        const heading = block.querySelector(':scope > :is(h2,h3,h4,h5,h6)')
-        return Boolean(heading && isVisible(heading) && notesLabel.test(heading.textContent?.trim() || ''))
-      })
-      cookNotes = candidates.filter(block => !candidates.some(parent => parent !== block && parent.contains(block))).map(block => {
-        for (let element: Element | null = block; element; element = element.parentElement) {
-          if (!isVisible(element) || element.matches(notesExcluded)) return ''
+          Array.from(block.querySelectorAll('h1,h2,h3,h4,h5,h6')).some(heading => recipeRowsLabel.test(heading.textContent?.trim() || ''))) continue
+        const heading = block.querySelector(headingSelector)
+        const label = heading && visibleNoteStyle(heading) && notesLabel.test(heading.textContent?.trim() || '') ? heading : null
+        let body: Element | null = null
+        if (card.matches(wprm)) {
+          if (block.matches('.wprm-recipe-notes-container')) body = block.querySelector(':scope > .wprm-recipe-notes')
+          if (block.matches('.wprm-recipe-notes')) body = block
         }
-        const heading = block.querySelector(':scope > :is(h2,h3,h4,h5,h6)')
-        const label = notesLabel.test(heading?.textContent?.trim() || '') ? heading : null
-        const text = notesText(block, label).replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
-        if (text) noteBlocks.add(block)
-        return text
-      }).filter(Boolean).join('\n\n')
+        if (card.matches(tasty) && block.matches('.tasty-recipes-notes')) body = block
+        if (card.matches(recipeScope) && block.tagName === 'SECTION' && label) body = block
+        if (!body) continue
+
+        let element: Element | null = body
+        while (element && visibleNoteStyle(element)) element = element.parentElement
+        if (element) continue
+        const formatted = formatNotes(body, label)
+        if (formatted.text || formatted.invalidText) blocks.add(block)
+        if (formatted.text) texts.push(formatted.text)
+        if (formatted.invalidText) invalid = true
+      }
+      return { blocks, text: invalid ? '' : texts.join('\n\n'), invalid }
     }
     const visible = root ? visibleText(root).trim() : ''
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -163,10 +204,10 @@ function launchBookmarklet(
     const fits = (value: Record<string, unknown>) => encoder.encode(JSON.stringify(value)).byteLength <= maxBytes
     if (!fits(capture)) throw new Error('oversized-capture')
     message = capture
-    if (cookNotes) {
+    if (cookNotes || notesOmitted) {
       const withNotes = { ...capture, cookNotes }
       const withNotice = { ...capture, cookNotesOmitted: true }
-      if (cookNotes.length <= maxNotesLength && fits(withNotes)) message = withNotes
+      if (!notesOmitted && cookNotes.length <= maxNotesLength && fits(withNotes)) message = withNotes
       else if (fits(withNotice)) message = withNotice
       // A recipe can fill the exact transport budget. Keep its original payload.
       else showSourceNotesNotice = true
@@ -200,7 +241,7 @@ function launchBookmarklet(
 export function createBookmarklet(): string {
   // javascript: URLs percent-decode before evaluation. Encoding preserves line
   // breaks/comments when the copied value passes through bookmark URL editors.
-  const script = `(${launchBookmarklet.toString()})(${JSON.stringify(BOOKMARKLET_ORIGIN)},${recipeEvidenceFromJsonLd.toString()},${BOOKMARKLET_MAX_BYTES},${BOOKMARKLET_TIMEOUT_MS},${MAX_COOK_NOTES_LENGTH});`
+  const script = `(${launchBookmarklet.toString()})(${JSON.stringify(BOOKMARKLET_ORIGIN)},${recipeEvidenceFromJsonLd.toString()},${BOOKMARKLET_MAX_BYTES},${BOOKMARKLET_TIMEOUT_MS},${MAX_COOK_NOTES_LENGTH},${FORBIDDEN_COOK_NOTES_CONTROLS.toString()});`
   return `javascript:${encodeURIComponent(script)}`
 }
 

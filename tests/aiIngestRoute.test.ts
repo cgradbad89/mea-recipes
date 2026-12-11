@@ -79,6 +79,7 @@ describe('POST /api/ai-ingest', () => {
 
   it.each([
     { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) },
+    { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: '\u000cInvalid text' },
     { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: { html: '<p>Note</p>' } },
     { text: 'Recipe text', sourceURL: 'https://recipes.example/one', cookNotes: 'A note' },
     { html: '<main>Recipe</main>', cookNotes: 'A note' },

@@ -624,17 +624,18 @@ retained as historical data and are not modified or deleted by this app.
 
    The bookmarklet separately captures Cook Notes from a labeled Notes or Tips section inside one
    Recipe microdata scope, or the notes block of a single WP Recipe Maker or Tasty Recipes card.
-   Notes preserve publisher wording, paragraph breaks and list markers as plain text. The bookmarklet
-   excludes hidden content, comment/review blocks and controls. Recognized note blocks are excluded
+   Notes preserve publisher wording, visible line and paragraph breaks, and list markers as plain
+   text. The bookmarklet excludes hidden content, comment/review blocks, controls, and marked private
+   annotations. Recognized note blocks are excluded
    from visible ingredient and instruction evidence. A wrapper containing recognizable recipe rows
    stays in the evidence and is skipped for note capture. The ingest route returns the bounded
    field directly, independent of model output. Cook Notes can be edited or cleared in Queue and
    previewed before publication. The optional `recipes/{id}.cookNotes` string displays immediately
    after Instructions and is hidden when blank. An absent field stays absent through publication.
    Cook Notes have the same 4,000-character limit as the description and remain outside flat `content`,
-   manual attribution, personal notes and Cooking Mode. Notes exceeding their field limit or the
-   remaining capture budget are omitted whole. The recipe can still import, with a notice to add the
-   notes in Queue review. Recopy the bookmarklet to capture notes.
+   manual attribution, personal notes and Cooking Mode. Invalid or oversized notes are omitted whole.
+   If optional extraction fails, the bookmarklet retains the original fallback evidence. The recipe
+   can still import, with a notice to add the notes in Queue review. Recopy the bookmarklet to capture notes.
 
    **Source precedence:** a single Recipe entity's fully valid nonempty ingredient array and
    instruction tree are authoritative independently. Rows retain text apart from surrounding
