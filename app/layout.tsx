@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { Cormorant_Garamond, DM_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import './globals.css'
 import { AuthProvider } from '@/lib/AuthContext'
 import { AppDataProvider } from '@/components/AppDataProvider'
@@ -7,17 +7,22 @@ import HubBanner from '@/components/HubBanner'
 import { Analytics } from '@vercel/analytics/next'
 import { SpeedInsights } from '@vercel/speed-insights/next'
 
-const cormorant = Cormorant_Garamond({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600', '700'],
-  style: ['normal', 'italic'],
+const cormorant = localFont({
+  src: [
+    { path: './fonts/cormorant-garamond.woff2', weight: '300 700', style: 'normal' },
+    { path: './fonts/cormorant-garamond-italic.woff2', weight: '300 700', style: 'italic' },
+  ],
   variable: '--font-cormorant',
+  display: 'swap',
+  adjustFontFallback: 'Times New Roman',
 })
 
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600'],
+const dmSans = localFont({
+  src: './fonts/dm-sans.woff2',
+  weight: '300 600',
+  style: 'normal',
   variable: '--font-dm-sans',
+  display: 'swap',
 })
 
 export const metadata: Metadata = {
