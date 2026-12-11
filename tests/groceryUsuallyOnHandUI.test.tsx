@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 const mocks = vi.hoisted(() => ({
   updateDoc: vi.fn().mockResolvedValue(undefined),
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getSaved: vi.fn(),
   user: { uid: 'user-1' },
   items: [] as Array<Record<string, unknown>>,
+  onItems: undefined as ((items: Array<Record<string, unknown>>) => void) | undefined,
   saved: [] as Array<Record<string, unknown>>,
 }))
 
@@ -28,9 +29,10 @@ vi.mock('firebase/firestore', () => ({
 }))
 
 vi.mock('@/lib/userdata', () => ({
-  subscribeGroceryItems: (_uid: string, onData: (items: unknown[]) => void) => {
+  subscribeGroceryItems: (_uid: string, onData: NonNullable<typeof mocks.onItems>) => {
+    mocks.onItems = onData
     onData(mocks.items)
-    return vi.fn()
+    return () => { mocks.onItems = undefined }
   },
   weekIDFromDate: () => '2026-08-17',
   getWeekPlan: vi.fn().mockResolvedValue(null),
@@ -245,6 +247,86 @@ describe('Usually On Hand section UI', () => {
 })
 
 describe('grocery display controls', () => {
+  const categoryItemLabels = (category: RegExp) => within(
+    screen.getByRole('button', { name: category }).parentElement!,
+  ).getAllByRole('button', { name: /^Mark .+ (un)?checked$/ }).map(button =>
+    button.getAttribute('aria-label'),
+  )
+
+  const shoppingItems = [
+    activeItem({ id: 'zucchini', name: 'zucchini', manualSection: 'Produce' }),
+    activeItem({ id: 'cream', name: 'cream', manualSection: 'Dairy & Eggs', isChecked: true }),
+    activeItem({ id: 'apple', name: 'apple', manualSection: 'Produce' }),
+    activeItem({ id: 'yogurt', name: 'yogurt', manualSection: 'Dairy & Eggs' }),
+    activeItem({ id: 'carrot', name: 'carrot', manualSection: 'Produce', isChecked: true }),
+    activeItem({ id: 'butter', name: 'butter', manualSection: 'Dairy & Eggs', isChecked: true }),
+    activeItem({ id: 'spinach', name: 'spinach', manualSection: 'Produce', isChecked: true }),
+    activeItem({ id: 'milk', name: 'milk', manualSection: 'Dairy & Eggs' }),
+  ]
+
+  it('keeps a newly checked item visible at the end of its Remaining category until unchecked', async () => {
+    mocks.items = shoppingItems
+    render(<GroceryPage />)
+    const apple = await screen.findByRole('button', { name: 'Mark apple checked' })
+
+    expect(screen.getByRole('button', { name: 'Remaining', pressed: true })).toBeTruthy()
+    expect(categoryItemLabels(/Produce/)).toEqual(['Mark apple checked', 'Mark zucchini checked'])
+    expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
+
+    fireEvent.click(apple)
+    await act(async () => {
+      mocks.onItems!(shoppingItems.map(item => ({
+        ...item, isChecked: item.id === 'apple' ? true : item.isChecked,
+      })))
+    })
+
+    const checkedApple = screen.getByRole('button', { name: 'Mark apple unchecked', pressed: true })
+    expect(checkedApple).toBe(apple)
+    expect(categoryItemLabels(/Produce/)).toEqual(['Mark zucchini checked', 'Mark apple unchecked'])
+    expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
+
+    fireEvent.click(checkedApple)
+    await act(async () => {
+      mocks.onItems!(shoppingItems.map(item => ({ ...item })))
+    })
+
+    expect(screen.getByRole('button', { name: 'Mark apple checked', pressed: false })).toBeTruthy()
+    expect(categoryItemLabels(/Produce/)).toEqual(['Mark apple checked', 'Mark zucchini checked'])
+    expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
+    const appleRef = {
+      kind: 'doc',
+      parts: [expect.anything(), 'users', 'user-1', 'pantry', 'root', 'groceryItems', 'apple'],
+    }
+    expect(mocks.updateDoc.mock.calls).toEqual([
+      [appleRef, { isChecked: true }],
+      [appleRef, { isChecked: false }],
+    ])
+  })
+
+  it('sorts both checked and unchecked items alphabetically within each normal category in All', async () => {
+    mocks.items = [
+      ...shoppingItems,
+      activeItem({ id: 'rice', name: 'rice' }),
+      activeItem({ isChecked: true }),
+    ]
+    mocks.saved = [savedItem(), savedItem({ id: 'rice', name: 'rice' })]
+    render(<GroceryPage />)
+
+    const all = await screen.findByRole('button', { name: 'All (10)' })
+    fireEvent.click(all)
+
+    expect(all.getAttribute('aria-pressed')).toBe('true')
+    expect(categoryItemLabels(/Produce/)).toEqual([
+      'Mark apple checked', 'Mark zucchini checked', 'Mark carrot unchecked', 'Mark spinach unchecked',
+    ])
+    expect(categoryItemLabels(/Dairy & Eggs/)).toEqual([
+      'Mark milk checked', 'Mark yogurt checked', 'Mark butter unchecked', 'Mark cream unchecked',
+    ])
+    fireEvent.click(await screen.findByRole('button', { name: 'Usually On Hand (2)' }))
+    expect(categoryItemLabels(/Usually On Hand \(2\)/)).toEqual(['Mark olive oil unchecked', 'Mark rice checked'])
+    expect(mocks.updateDoc).not.toHaveBeenCalled()
+  })
+
   it('exposes checked state and the item actions disclosure', async () => {
     mocks.items = [activeItem()]
     render(<GroceryPage />)
