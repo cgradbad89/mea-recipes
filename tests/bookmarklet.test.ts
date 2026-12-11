@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
 import { createBookmarklet, validateBookmarkletCaptureEvent, receiveBookmarkletCapture, BOOKMARKLET_MAX_BYTES, BOOKMARKLET_TIMEOUT_MS, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
 import { extractSourceRecipeFacts } from '@/lib/sourceRecipeFacts'
-import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions } from './helpers/bookmarkletFixture'
+import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipeSectionWithCookNotes, syntheticCookNotes, tastyRecipeHtml, wprmRecipeHtml } from './helpers/bookmarkletFixture'
+import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 
 let dom: JSDOM
 function launch(html = nachosHtml) {
@@ -52,6 +53,70 @@ describe('production bookmarklet transport', () => {
     expect(capture.capturedHtml).toContain(nachosInstructions[6])
   })
 
+  it('captures only formatted recipe notes in a labeled Recipe section', () => {
+    const { capture } = launch(recipeSectionWithCookNotes)
+    expect(capture.cookNotes).toBe(syntheticCookNotes)
+    expect(capture.capturedHtml).not.toMatch(/Recipe Tips|Use lime zest|A reader comment|A reader review/)
+    for (const row of [...nachosIngredients, ...nachosInstructions]) expect(capture.capturedHtml).toContain(row)
+  })
+
+  it.each([
+    {
+      publisher: 'WP Recipe Maker', html: wprmRecipeHtml,
+      expected: 'Fold in fresh lemon zest.\n\nCool before packing.\n\n• Save a spoonful of broth.\n• Season just before serving.',
+      rows: ['1 cup white beans', 'Simmer the white beans until soft.'],
+      notesOnly: /Fold in fresh|Cool before packing|own list|\bNotes\b/,
+    },
+    {
+      publisher: 'Tasty Recipes', html: tastyRecipeHtml,
+      expected: 'Use thin carrots.\n\nServe with lemon wedges.\n\nMake ahead\nChill once cool.\n\n2. Cover before leaving to chill.\n3. Uncover before reheating.',
+      rows: ['4 large carrots', 'Roast the carrots until browned.'],
+      notesOnly: /Use thin|lemon wedges|viewer annotation|\bNotes\b/,
+    },
+  ])('preserves block-styled spans and inline emphasis in $publisher notes', ({ html, expected, rows, notesOnly }) => {
+    const { capture } = launch(html)
+    expect(capture.cookNotes).toBe(expected)
+    expect(capture.capturedHtml).not.toMatch(notesOnly)
+    for (const row of rows) expect(capture.capturedHtml).toContain(row)
+  })
+
+  it.each([
+    nachosHtml.replace('</body>', '<section><h2>Notes</h2><p>Outside the recipe</p></section></body>'),
+    recipeSectionWithCookNotes.replace('<section><h2>Recipe Tips', '<section hidden><h2>Recipe Tips'),
+    recipeSectionWithCookNotes.replace('</body>', '<article itemtype="https://schema.org/Recipe"></article></body>'),
+    nachosHtml.replace('</main>', '<section class="reviews"><h2>Notes</h2>Reader tips</section></main>'),
+  ])('omits notes for unsupported or ambiguous content %#', html => {
+    const { capture } = launch(html)
+    expect(capture.type).toBe('mea-bookmarklet-capture')
+    expect(capture).not.toHaveProperty('cookNotes')
+  })
+
+  it('keeps original fallback evidence when a Notes wrapper contains marked recipe rows', () => {
+    const html = `<main itemtype="https://schema.org/Recipe"><section><h2>Notes</h2><p>Use lime zest.</p>
+      <p itemprop="recipeIngredient">1 cup black beans</p><p itemprop="recipeInstructions">Simmer the beans for 15 minutes.</p></section></main>`
+    const { capture } = launch(html)
+    expect(capture).not.toHaveProperty('cookNotes')
+    expect(capture.capturedHtml).toContain('1 cup black beans')
+    expect(capture.capturedHtml).toContain('Simmer the beans for 15 minutes.')
+  })
+
+  it.each([30, 0])('uses space for recipe evidence first when the transport has %i spare bytes', spareBytes => {
+    const html = (padding: number) => `<main itemtype="https://schema.org/Recipe"><p>${'x'.repeat(padding)}Tail evidence</p>
+      <section><h2>Notes</h2><p>${'y'.repeat(120)}</p></section></main>`
+    const { cookNotes, ...base } = launch(html(0)).capture
+    expect(cookNotes).toBe('y'.repeat(120))
+    const baseBytes = new TextEncoder().encode(JSON.stringify(base)).byteLength
+    dom.window.close()
+    const { capture, popup } = launch(html(BOOKMARKLET_MAX_BYTES - baseBytes - spareBytes))
+    expect(capture.type).toBe('mea-bookmarklet-capture')
+    expect(capture.capturedHtml).toContain('Tail evidence')
+    expect(capture).not.toHaveProperty('cookNotes')
+    expect(capture.cookNotesOmitted).toBe(spareBytes ? true : undefined)
+    const alert = vi.spyOn(dom.window, 'alert').mockImplementation(() => {})
+    dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: popup as never, origin: BOOKMARKLET_ORIGIN, data: { type: 'mea-bookmarklet-ack', version: 1, nonce: capture.nonce } }))
+    expect(alert).toHaveBeenCalledTimes(spareBytes ? 0 : 1)
+  })
+
   it('rejects oversized captures with an error message instead of slicing the tail', () => {
     const { capture } = launch(`<main>${'x'.repeat(BOOKMARKLET_MAX_BYTES)}scallions</main>`)
     expect(capture.type).toBe('mea-bookmarklet-error')
@@ -73,6 +138,11 @@ describe('production bookmarklet transport', () => {
       { ...event, data: { ...capture, sourceURL: 'https://user:secret@recipes.example/x' } },
       { ...event, data: { ...capture, capturedHtml: 123 } },
       { ...event, data: { ...capture, token: 'secret' } },
+      { ...event, data: { ...capture, cookNotes: ['not a string'] } },
+      { ...event, data: { ...capture, cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) } },
+      { ...event, data: { ...capture, cookNotes: '\u0001Invalid text' } },
+      { ...event, data: { ...capture, cookNotesOmitted: 'true' } },
+      { ...event, data: { ...capture, cookNotesOmitted: true, cookNotes: 'Conflicting notes' } },
       { ...event, data: { ...capture, capturedHtml: 'é'.repeat(BOOKMARKLET_MAX_BYTES) } },
     ]
     for (const candidate of invalid) expect(() => validateBookmarkletCaptureEvent(candidate as MessageEvent, opener, capture.nonce)).toThrow()

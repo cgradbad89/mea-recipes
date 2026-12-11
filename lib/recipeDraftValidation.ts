@@ -3,8 +3,9 @@ import type { QueuedRecipe } from './queue'
 import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
 import { isRecipeCategory } from './recipeCategories'
 import { slugify } from './utils'
+import { isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
 
-export type DraftFields = Pick<QueuedRecipe, 'title' | 'cuisine' | 'category' | 'ingredients' | 'instructions' | 'imageURL' | 'sourceURL' | 'description' | 'servings' | 'prepTime' | 'cookTime'>
+export type DraftFields = Pick<QueuedRecipe, 'title' | 'cuisine' | 'category' | 'ingredients' | 'instructions' | 'imageURL' | 'sourceURL' | 'description' | 'cookNotes' | 'servings' | 'prepTime' | 'cookTime'>
 export type DraftIssue = { field: keyof DraftFields; rowIndex?: number; message: string }
 export type RoundTripIssue = { field: 'ingredients' | 'instructions' | 'description'; rowIndex?: number; before: string; after: string[] }
 
@@ -71,6 +72,9 @@ export function validateManualDraft(draft: DraftFields, boundary: 'queue' | 'pub
   const limits = { title: 300, cuisine: 100, servings: 100, prepTime: 100, cookTime: 100, description: 4000, sourceURL: 2048, imageURL: 2048 } as const
   for (const [field, limit] of Object.entries(limits)) {
     if (value[field as keyof typeof limits].length > limit) error(field as keyof DraftFields, `Use at most ${limit.toLocaleString()} characters.`)
+  }
+  if (value.cookNotes !== undefined && !isValidCookNotes(value.cookNotes)) {
+    error('cookNotes', `Use plain text with at most ${MAX_COOK_NOTES_LENGTH.toLocaleString()} characters.`)
   }
   if (value.servings && numericServings(value.servings) === undefined) error('servings', 'Enter one positive servings count, such as 4 or 2.5; leave unknown servings blank.')
   for (const field of ['prepTime', 'cookTime'] as const) {

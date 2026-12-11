@@ -14,7 +14,7 @@ import { addToQueue, getQueue, updateQueueItem, publishQueuedRecipe, buildRecipe
 import { getRecipeById } from '@/lib/recipes'
 import { saveRecipeMeta } from '@/lib/userdata'
 import { parseRecipeContent } from '@/lib/recipeContent'
-import { nachosQueue } from './helpers/bookmarkletFixture'
+import { nachosQueue, syntheticCookNotes } from './helpers/bookmarkletFixture'
 
 const projectID = 'demo-mea-bookmarklet-persistence'
 let app: FirebaseApp | undefined
@@ -39,25 +39,45 @@ afterAll(async () => {
   }
 }, 15_000)
 
-it('persists and reads all 13/7 rows using real isolated Firestore SDK queue/edit/publication operations', async () => {
+it.each([
+  ['no notes', undefined],
+  ['edited notes', `${syntheticCookNotes}\n\nTaste before serving.`],
+  ['cleared notes', ''],
+] as const)('persists and reads all 13/7 rows and %s using the isolated Firestore SDK', async (label, cookNotes) => {
   const uid = `synthetic-${randomUUID()}`
   const { status: _status, ...capture } = nachosQueue
-  const id = await addToQueue(uid, capture)
+  const id = await addToQueue(uid, {
+    ...capture, title: `${capture.title} (${label})`, ...(cookNotes !== undefined ? { cookNotes: syntheticCookNotes } : {}),
+  })
   const before = await getQueue(uid)
   expect(before).toHaveLength(1)
   expect(before[0].createdAt).toBeInstanceOf(Timestamp)
   expect(before[0].ingredients).toEqual(nachosQueue.ingredients)
   expect(before[0].instructions).toEqual(nachosQueue.instructions)
+  expect(before[0].cookNotes).toBe(cookNotes !== undefined ? syntheticCookNotes : undefined)
   await updateQueueItem(uid, id, { ingredients: nachosQueue.ingredients, instructions: nachosQueue.instructions })
+  if (cookNotes !== undefined) {
+    expect((await getQueue(uid))[0].cookNotes).toBe(syntheticCookNotes)
+    await updateQueueItem(uid, id, { cookNotes })
+  }
   const reviewed = (await getQueue(uid))[0]
   const content = buildRecipeContent(reviewed)
   const publication = await publishQueuedRecipe(uid, id, {
-    title: nachosQueue.title, recipeID: '', content, category: 'Snacks', cuisine: 'mexican',
+    title: reviewed.title, recipeID: '', content, category: 'Snacks', cuisine: 'mexican',
+    ...(reviewed.cookNotes !== undefined ? { cookNotes: reviewed.cookNotes } : {}),
     imageURL: nachosQueue.imageURL, sourceURL: nachosQueue.sourceURL, sourceFile: '', labels: 'Recipes', hasImage: 'true', created: '', modified: '',
   }, uid)
   const stored = (await getDocFromServer(doc(sdk.db!, 'recipes', publication.recipeId))).data()!
   expect(stored.content).toBe(content)
   const loaded = await getRecipeById(publication.recipeId)
+  if (cookNotes === undefined) {
+    expect(stored).not.toHaveProperty('cookNotes')
+    expect(loaded).not.toHaveProperty('cookNotes')
+  } else {
+    expect(stored.cookNotes).toBe(cookNotes)
+    expect(loaded?.cookNotes).toBe(cookNotes)
+  }
+  expect(content).not.toContain(syntheticCookNotes)
   const parsed = parseRecipeContent(loaded!.content)
   expect(parsed.ingredients).toEqual(nachosQueue.ingredients)
   expect(parsed.instructions).toEqual(nachosQueue.instructions)
@@ -208,6 +228,7 @@ it('round-trips an original manual cookbook fixture through actual queue, atomic
   expect(parsed.instructions).toEqual(manualRecipeFixture.instructions)
   expect(parsed.description).toBe(manualRecipeFixture.description)
   expect(loaded!.sourceURL).toBe(manualRecipeFixture.sourceURL)
+  expect(loaded).not.toHaveProperty('cookNotes')
   expect(await publishQueuedRecipe(uid, id, write, uid)).toEqual({ recipeId: first.recipeId, created: false })
   const collision = await addToQueue(uid, draft)
   await expect(publishQueuedRecipe(uid, collision, write, uid)).rejects.toMatchObject({ code: 'recipe-already-exists' })
