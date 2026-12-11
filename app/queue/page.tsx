@@ -44,6 +44,7 @@ export default function QueuePage() {
   const [queueError, setQueueError] = useState('')
   const [bmIngesting, setBmIngesting] = useState(false)
   const [bmError, setBmError] = useState('')
+  const [showCookNotesNotice, setShowCookNotesNotice] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [actionError, setActionError] = useState('')
   const [capture, setCapture] = useState<BookmarkletCaptureV1 | null>(null)
@@ -127,7 +128,10 @@ export default function QueuePage() {
           instructions: data.instructions || [],
           sourceURL: capture.sourceURL,
         })
-        if (active) await loadQueue()
+        if (active) {
+          setShowCookNotesNotice(capture.cookNotesOmitted === true)
+          await loadQueue()
+        }
       } catch (error) {
         if (active) setBmError(error instanceof Error ? error.message : 'Couldn’t import this recipe')
       } finally {
@@ -195,6 +199,11 @@ export default function QueuePage() {
       {bmError && (
         <p role="alert" className="mb-6 rounded-xl border border-red-400/20 bg-red-400/5 px-4 py-3 text-red-400 text-sm font-body">
           Couldn’t import the bookmarklet recipe. {bmError}
+        </p>
+      )}
+      {showCookNotesNotice && (
+        <p role="status" className="mb-6 rounded-xl border border-amber/20 bg-amber/5 px-4 py-3 text-amber text-sm font-body">
+          Recipe added to the queue. The source Cook Notes were too large to copy. You can add them while reviewing the recipe.
         </p>
       )}
 

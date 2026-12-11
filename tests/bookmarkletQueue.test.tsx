@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createBookmarklet, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
+import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 import { nachosHtml, nachosQueue, recipeSectionWithCookNotes, syntheticCookNotes } from './helpers/bookmarkletFixture'
 
 const mocks = vi.hoisted(() => ({
@@ -38,10 +39,14 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); source?.window.close(); source = undefined; vi.unstubAllGlobals(); vi.useRealTimers() })
 
+const fallbackWithNotes = recipeSectionWithCookNotes.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/,
+  `<script type="application/ld+json">${JSON.stringify({ '@type': 'Recipe', name: nachosQueue.title, recipeIngredient: nachosQueue.ingredients })}</script>`)
 it.each([
-  ['with Cook Notes', recipeSectionWithCookNotes, syntheticCookNotes],
-  ['without Cook Notes', nachosHtml, undefined],
-])('executes the bookmarklet through Queue and its authenticated route %s', async (_label, html, cookNotes) => {
+  { label: 'with Cook Notes', html: recipeSectionWithCookNotes, cookNotes: syntheticCookNotes },
+  { label: 'without Cook Notes', html: nachosHtml },
+  { label: 'with fallback rows and separate Cook Notes', html: fallbackWithNotes, cookNotes: syntheticCookNotes, fallback: true },
+  { label: 'with fallback rows and a notice for oversized Cook Notes', html: fallbackWithNotes.replace('Chill the', 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1)), fallback: true, omitted: true },
+])('executes the bookmarklet through Queue and its authenticated route $label', async ({ html, cookNotes, fallback, omitted }) => {
   vi.useFakeTimers()
   source = new JSDOM(html, { url: nachosQueue.sourceURL, runScripts: 'outside-only' })
   Object.defineProperty(source.window, 'TextEncoder', { value: TextEncoder })
@@ -60,7 +65,7 @@ it.each([
   })
   const request = vi.fn(async (_url, init) => POST(new NextRequest('http://localhost/api/ai-ingest', init)))
   vi.stubGlobal('fetch', request)
-  mocks.generateAIObject.mockResolvedValue({ ...nachosQueue, ingredients: ['refried beans'], instructions: ['Cook a different dish.'] })
+  mocks.generateAIObject.mockResolvedValue(fallback ? nachosQueue : { ...nachosQueue, ingredients: ['refried beans'], instructions: ['Cook a different dish.'] })
   source.window.eval(decodeURIComponent(createBookmarklet().replace(/^javascript:/, '')))
   const view = render(<StrictMode><QueuePage /></StrictMode>)
   await act(async () => { vi.advanceTimersByTime(500) })
@@ -75,11 +80,20 @@ it.each([
   expect(body.url).toBeUndefined()
   expect(body.sourceURL).toBe(nachosQueue.sourceURL)
   expect(body.html).toContain('scallions')
+  expect(body.html).not.toMatch(/Toast the cumin|x{100}/)
   expect(body.cookNotes).toBe(cookNotes)
+  expect(body).not.toHaveProperty('cookNotesOmitted')
+  if (fallback) {
+    const { prompt } = mocks.generateAIObject.mock.calls[0][0]
+    for (const row of [...nachosQueue.ingredients, ...nachosQueue.instructions]) expect(prompt).toContain(row)
+    expect(prompt).not.toMatch(/Toast the cumin|Recipe Tips|x{100}/)
+  }
   expect(mocks.safeFetchText).not.toHaveBeenCalled()
   expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({ ingredients: nachosQueue.ingredients, instructions: nachosQueue.instructions, sourceURL: nachosQueue.sourceURL })
   if (cookNotes === undefined) expect(mocks.addToQueue.mock.calls[0][1]).not.toHaveProperty('cookNotes')
   else expect(mocks.addToQueue.mock.calls[0][1].cookNotes).toBe(cookNotes)
+  if (omitted) expect((await screen.findByRole('status')).textContent).toContain('The source Cook Notes were too large to copy.')
+  else expect(screen.queryByText(/too large to copy/)).toBeNull()
   expect(JSON.stringify(ack.mock.calls)).not.toContain('MEA-only-token')
 })
 

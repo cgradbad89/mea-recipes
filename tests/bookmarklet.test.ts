@@ -58,7 +58,10 @@ describe('production bookmarklet transport', () => {
     ['a WP Recipe Maker card', recipeCardWithCookNotes],
     ['a Tasty Recipes card', recipeCardWithCookNotes.replace('wprm-recipe-container', 'tasty-recipes').replace('wprm-recipe-notes', 'tasty-recipes-notes')],
   ])('captures only formatted recipe notes in %s', (_label, html) => {
-    expect(launch(html).capture.cookNotes).toBe(syntheticCookNotes)
+    const { capture } = launch(html)
+    expect(capture.cookNotes).toBe(syntheticCookNotes)
+    expect(capture.capturedHtml).not.toMatch(/Recipe Tips|Use lime zest|A reader comment|A reader review/)
+    for (const row of [...nachosIngredients, ...nachosInstructions]) expect(capture.capturedHtml).toContain(row)
   })
 
   it.each([
@@ -72,10 +75,30 @@ describe('production bookmarklet transport', () => {
     expect(capture).not.toHaveProperty('cookNotes')
   })
 
-  it('reports overly long Cook Notes without trimming them', () => {
-    const { capture } = launch(recipeSectionWithCookNotes.replace('Chill the', 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1)))
-    expect(capture).toMatchObject({ type: 'mea-bookmarklet-error', code: 'oversized-notes' })
+  it('keeps original fallback evidence when a Notes wrapper contains marked recipe rows', () => {
+    const html = `<main itemtype="https://schema.org/Recipe"><section><h2>Notes</h2><p>Use lime zest.</p>
+      <p itemprop="recipeIngredient">1 cup black beans</p><p itemprop="recipeInstructions">Simmer the beans for 15 minutes.</p></section></main>`
+    const { capture } = launch(html)
     expect(capture).not.toHaveProperty('cookNotes')
+    expect(capture.capturedHtml).toContain('1 cup black beans')
+    expect(capture.capturedHtml).toContain('Simmer the beans for 15 minutes.')
+  })
+
+  it.each([30, 0])('uses space for recipe evidence first when the transport has %i spare bytes', spareBytes => {
+    const html = (padding: number) => `<main itemtype="https://schema.org/Recipe"><p>${'x'.repeat(padding)}Tail evidence</p>
+      <section><h2>Notes</h2><p>${'y'.repeat(120)}</p></section></main>`
+    const { cookNotes, ...base } = launch(html(0)).capture
+    expect(cookNotes).toBe('y'.repeat(120))
+    const baseBytes = new TextEncoder().encode(JSON.stringify(base)).byteLength
+    dom.window.close()
+    const { capture, popup } = launch(html(BOOKMARKLET_MAX_BYTES - baseBytes - spareBytes))
+    expect(capture.type).toBe('mea-bookmarklet-capture')
+    expect(capture.capturedHtml).toContain('Tail evidence')
+    expect(capture).not.toHaveProperty('cookNotes')
+    expect(capture.cookNotesOmitted).toBe(spareBytes ? true : undefined)
+    const alert = vi.spyOn(dom.window, 'alert').mockImplementation(() => {})
+    dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: popup as never, origin: BOOKMARKLET_ORIGIN, data: { type: 'mea-bookmarklet-ack', version: 1, nonce: capture.nonce } }))
+    expect(alert).toHaveBeenCalledTimes(spareBytes ? 0 : 1)
   })
 
   it('rejects oversized captures with an error message instead of slicing the tail', () => {
@@ -101,6 +124,8 @@ describe('production bookmarklet transport', () => {
       { ...event, data: { ...capture, token: 'secret' } },
       { ...event, data: { ...capture, cookNotes: ['not a string'] } },
       { ...event, data: { ...capture, cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) } },
+      { ...event, data: { ...capture, cookNotesOmitted: 'true' } },
+      { ...event, data: { ...capture, cookNotesOmitted: true, cookNotes: 'Conflicting notes' } },
       { ...event, data: { ...capture, capturedHtml: 'é'.repeat(BOOKMARKLET_MAX_BYTES) } },
     ]
     for (const candidate of invalid) expect(() => validateBookmarkletCaptureEvent(candidate as MessageEvent, opener, capture.nonce)).toThrow()
