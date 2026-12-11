@@ -230,12 +230,15 @@ export default function GroceryPage() {
   const { categories: grouped, usuallyOnHand: usuallyOnHandItems } = useMemo(() => {
     const visible = items.filter(item => showCheckedItems || !item.isChecked || recentlyChecked.has(item.id))
     const sections = deriveGrocerySections(visible, savedItems, true)
-    const allSections = [...Object.values(sections.categories), sections.usuallyOnHand]
-    allSections.forEach(sectionItems => {
+    const compareNames = (a: GroceryItem, b: GroceryItem) =>
+      extractIngredientName(a.name).toLowerCase().localeCompare(extractIngredientName(b.name).toLowerCase())
+    Object.values(sections.categories).forEach(sectionItems => {
       sectionItems.sort((a, b) => {
-        return extractIngredientName(a.name).toLowerCase().localeCompare(extractIngredientName(b.name).toLowerCase())
+        const checkedOrder = Number(Boolean(a.isChecked)) - Number(Boolean(b.isChecked))
+        return checkedOrder || compareNames(a, b)
       })
     })
+    sections.usuallyOnHand.sort(compareNames)
     return sections
   }, [items, savedItems, showCheckedItems, recentlyChecked])
 
