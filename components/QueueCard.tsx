@@ -29,6 +29,7 @@ export function QueueCard({
     ingredients: item.ingredients || [], instructions: item.instructions || [],
     imageURL: item.imageURL || '', sourceURL: item.sourceURL || '',
     description: item.description || '', servings: item.servings || '',
+    ...(item.cookNotes !== undefined ? { cookNotes: item.cookNotes } : {}),
     prepTime: item.prepTime || '', cookTime: item.cookTime || '',
   })
   const editSnapshot = useRef(draft)
@@ -69,8 +70,10 @@ export function QueueCard({
     setSaving(true)
     setEditError('')
     try {
+      const { cookNotes, ...editedDraft } = draft
       await updateQueueItem(uid, item.id!, {
-        ...draft,
+        ...editedDraft,
+        ...(cookNotes !== editSnapshot.current.cookNotes ? { cookNotes } : {}),
         suggestedCookingMethods: methods.picker.suggestions,
         ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
@@ -113,6 +116,7 @@ export function QueueCard({
         recipeID: slugify(title),
         title: title.trim(),
         content,
+        ...(draft.cookNotes !== undefined ? { cookNotes: draft.cookNotes } : {}),
         category: category as RecipeCategory,
         cuisine: cuisine.toLowerCase(),
         imageURL,
@@ -182,8 +186,8 @@ export function QueueCard({
       <div className="p-5">
         {editing ? (
           <div className="space-y-3">
-            <RecipeDraftFields value={draft} onChange={setDraft} errors={issues} disabled={saving || publishing} methods={methods.picker} methodsNeedReview={methods.needsReview} />
-            <RecipePublicationPreview content={content} issues={roundTrip} />
+            <RecipeDraftFields value={draft} onChange={setDraft} errors={issues} disabled={saving || publishing} methods={methods.picker} methodsNeedReview={methods.needsReview} showCookNotes />
+            <RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} />
             <div className="flex gap-2 pt-1">
               <button disabled={saving} onClick={() => { setDraft(editSnapshot.current); setEditing(false) }} className="btn-ghost flex items-center gap-1.5 text-xs"><X size={12} />Cancel</button>
               <button onClick={handleSaveEdit} disabled={saving} className="btn-primary flex items-center gap-1.5 text-xs">
@@ -240,7 +244,7 @@ export function QueueCard({
           </>
         )}
 
-        {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} /></div>}
+        {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} /></div>}
         {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
 
         {/* Actions */}

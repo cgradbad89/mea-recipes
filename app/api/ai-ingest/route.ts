@@ -11,6 +11,7 @@ import { extractSourceRecipeFacts, normalizeRecipeImageUrl, publisherNutritionFr
 import { load } from 'cheerio'
 import type { SourceRecipeFacts } from '@/lib/sourceRecipeFacts'
 import { suggestCookingMethods } from '@/lib/cookingMethods'
+import { isValidCookNotes } from '@/lib/cookNotes'
 
 const AI_INGEST_MAX_BODY_BYTES = 2_000_000
 const MAX_URL_LENGTH = 2_048
@@ -31,6 +32,7 @@ type AIIngestRequest = ImportSourceMetadata & {
   imageURL?: string
   prepTime?: string
   cookTime?: string
+  cookNotes?: string
   sourceNutrition?: unknown
 }
 
@@ -45,6 +47,7 @@ const REQUEST_SCHEMA: z.ZodType<AIIngestRequest> = z.object({
   imageURL: z.string().max(MAX_METADATA_LENGTH).optional(),
   prepTime: z.string().max(MAX_METADATA_LENGTH).optional(),
   cookTime: z.string().max(MAX_METADATA_LENGTH).optional(),
+  cookNotes: z.string().refine(isValidCookNotes).optional(),
   sourceNutrition: z.unknown().optional(),
 })
 
@@ -78,6 +81,9 @@ export async function POST(req: NextRequest) {
     const mode = activeModes[0]
     if (body.sourceURL && mode !== 'html' && mode !== 'text') {
       return NextResponse.json({ error: 'Source attribution is only supported with captured HTML or text.' }, { status: 400 })
+    }
+    if (body.cookNotes !== undefined && (mode !== 'html' || !body.sourceURL)) {
+      return NextResponse.json({ error: 'Cook Notes require captured HTML and source attribution.' }, { status: 400 })
     }
     const {
       imageURL: providedImage,
@@ -204,6 +210,7 @@ export async function POST(req: NextRequest) {
         imageURL: normalizeRecipeImageUrl(providedImage, url) || sourceFacts.imageURL || normalizeRecipeImageUrl(parsed.imageURL, url),
         prepTime: providedPrep || (typeof sourceFacts.recipe?.prepTime === 'string' ? sourceFacts.recipe.prepTime : '') || parsed.prepTime || '',
         cookTime: providedCook || (typeof sourceFacts.recipe?.cookTime === 'string' ? sourceFacts.recipe.cookTime : '') || parsed.cookTime || '',
+        ...(body.cookNotes !== undefined ? { cookNotes: body.cookNotes } : {}),
         ...(sourceNutrition ? { sourceNutrition } : {}),
       })
     } catch (err) {

@@ -84,11 +84,12 @@ function RecipeRows({ kind, value, onChange, errors }: { kind: 'ingredients' | '
   </section>
 }
 
-export default function RecipeDraftFields({ value, onChange, errors, disabled, methods, methodsNeedReview }: {
-  value: DraftFields; onChange: (next: DraftFields) => void; errors: readonly DraftIssue[]; disabled: boolean; methods: CookingMethodPickerProps; methodsNeedReview: boolean
+export default function RecipeDraftFields({ value, onChange, errors, disabled, methods, methodsNeedReview, showCookNotes }: {
+  value: DraftFields; onChange: (next: DraftFields) => void; errors: readonly DraftIssue[]; disabled: boolean; methods: CookingMethodPickerProps; methodsNeedReview: boolean; showCookNotes?: boolean
 }) {
   const id = useId()
   const [previewImage, setPreviewImage] = useState('')
+  const cookNotesError = errors.find(issue => issue.field === 'cookNotes')
   const field = (name: Exclude<keyof DraftFields, 'ingredients' | 'instructions'>, label: string, placeholder?: string) => {
     const issues = errors.filter(issue => issue.field === name)
     return <div className="min-w-0">
@@ -114,6 +115,12 @@ export default function RecipeDraftFields({ value, onChange, errors, disabled, m
     <p className="draft-help">Leave unknown times and servings blank. If only total time is reported, include it in Description / source notes; do not invent a prep/cook breakdown.</p>
     <RecipeRows errors={errors.filter(issue => issue.field === 'ingredients')} kind="ingredients" value={value.ingredients} onChange={ingredients => onChange({ ...value, ingredients })} />
     <RecipeRows errors={errors.filter(issue => issue.field === 'instructions')} kind="instructions" value={value.instructions} onChange={instructions => onChange({ ...value, instructions })} />
+    {showCookNotes && <div>
+      <label htmlFor={`${id}-cook-notes`} className="draft-label block mb-2">Cook Notes</label>
+      <textarea id={`${id}-cook-notes`} value={value.cookNotes ?? ''} onChange={event => onChange({ ...value, cookNotes: event.target.value })} className="input-field resize-y" rows={4}
+        aria-invalid={Boolean(cookNotesError)} aria-describedby={cookNotesError ? `${id}-cook-notes-error` : undefined} />
+      {cookNotesError && <p id={`${id}-cook-notes-error`} className="text-red-400 text-sm">{cookNotesError.message}</p>}
+    </div>}
     <section className="border border-border bg-card rounded-xl p-4 space-y-2">
       <CookingMethodPicker {...methods} disabled={disabled} />
       <p className="draft-help">Suggestions come from your instruction rows. Keep the methods you use, or confirm no methods.</p>
@@ -133,7 +140,7 @@ export default function RecipeDraftFields({ value, onChange, errors, disabled, m
   </fieldset>
 }
 
-export function RecipePublicationPreview({ content, issues }: { content: string; issues: readonly RoundTripIssue[] }) {
+export function RecipePublicationPreview({ content, issues, cookNotes }: { content: string; issues: readonly RoundTripIssue[]; cookNotes?: string }) {
   const parsed = parseRecipeContent(content)
   return <details className="border border-border rounded-xl p-4 font-body text-sm">
     <summary className="min-h-11 cursor-pointer text-amber">Publication preview{issues.length ? ' · changes required before publishing' : ''}</summary>
@@ -142,5 +149,9 @@ export function RecipePublicationPreview({ content, issues }: { content: string;
     <p className="text-muted whitespace-pre-wrap my-3">{parsed.description}</p>
     <h4 className="draft-label">Published ingredients</h4><ul className="list-disc pl-5 text-muted">{parsed.ingredients.map((line, i) => <li key={i}>{line}</li>)}</ul>
     <h4 className="draft-label mt-3">Published instructions</h4><ol className="list-decimal pl-5 text-muted">{parsed.instructions.map((line, i) => <li key={i}>{line}</li>)}</ol>
+    {cookNotes?.trim() && <>
+      <h4 className="draft-label mt-3">Cook Notes</h4>
+      <p className="text-muted whitespace-pre-wrap break-words">{cookNotes}</p>
+    </>}
   </details>
 }

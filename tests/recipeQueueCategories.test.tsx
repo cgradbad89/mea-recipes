@@ -85,6 +85,36 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
+it.each(['Retest the seasoning.\n\n• Finish with lime.', ''])('saves and publishes the reviewed Cook Notes value %j', async cookNotes => {
+  const item = { ...queued('Sides'), cookNotes: 'Original source tip.' }
+  render(<QueueCard item={item} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+  const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Cook Notes' })
+  expect(textarea.value).toBe(item.cookNotes)
+  fireEvent.change(textarea, { target: { value: cookNotes } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({ cookNotes }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish to collection' }))
+  await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce())
+  const published = mocks.publishQueuedRecipe.mock.calls[0][2]
+  expect(published.cookNotes).toBe(cookNotes)
+  expect(published.content).toContain('INSTRUCTIONS\nStep 1\nCook it until tender.')
+  expect(published.content).not.toMatch(/Original source tip|Retest the seasoning/)
+  expect(mocks.prepareCookingStepIngredientMap).toHaveBeenCalledWith(published.content, 'token')
+})
+
+it('keeps Cook Notes absent when saving an unrelated edit to a legacy queue item', async () => {
+  renderCard('Sides')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Cuisine' }), { target: { value: 'italian' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalledOnce())
+  expect(mocks.updateQueueItem.mock.calls[0][2]).not.toHaveProperty('cookNotes')
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish to collection' }))
+  await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce())
+  expect(mocks.publishQueuedRecipe.mock.calls[0][2]).not.toHaveProperty('cookNotes')
+})
+
 describe('queue category review boundary', () => {
   it('recomputes draft evidence and publishes only the reviewed methods', async () => {
     const item = { ...queued('Sides'), instructions: ['Air fry for 9 minutes.'] }

@@ -118,7 +118,7 @@ shared this Firestore project, but MEA Recipes web now owns the supported data b
 
 ### `recipes/{id}` — shared recipe catalog (`lib/recipes.ts`)
 Doc ID = slugified title. Fields (see `types/recipe.ts` → `Recipe`):
-`recipeID, title, content, category, cuisine, imageURL, sourceURL, sourceFile, labels,
+`recipeID, title, content, cookNotes?, category, cuisine, imageURL, sourceURL, sourceFile, labels,
 hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingMethods?, cookingStepIngredientMap?, servings?, nutrition?, nutritionStatus?, defaultRole?`.
 - Existing document IDs and `/recipes/[id]` URLs remain title slugs for backward compatibility.
   New-recipe creation uses `createRecipe` and a Firestore transaction that requires the slug ID to
@@ -412,7 +412,7 @@ source('usda'|'ai_estimate'|'manual'), created_at`.
 
 ### `users/{uid}/recipeQueue/{id}` — recipe review queue (`QueuedRecipe`, `lib/queue.ts`)
 Staging area for manual and AI-parsed/generated recipes before publishing into `recipes`. Fields:
-`title, cuisine, category, ingredients[], instructions[], imageURL, sourceURL, description,
+`title, cuisine, category, ingredients[], instructions[], imageURL, sourceURL, description, cookNotes?,
 servings, prepTime, cookTime, sourceNutrition?, cookingMethods?, suggestedCookingMethods?,
 status('pending'|'published'), publishedRecipeId?, publishedAt?, createdAt?`.
 `suggestedCookingMethods` holds `{method, stepIndex}` evidence, with zero-based
@@ -423,7 +423,7 @@ canonical method array on the shared recipe.
 `buildRecipeContent()` serializes the structured fields back into the unchanged flat `content` format.
 Queue editing uses the same structured row editor as Add Recipe; it never joins/splits untouched
 instruction rows. Changed fields are validated before a queue edit is saved; unchanged legacy/import
-values are retained for review rather than subjected to new manual minima. Description/source notes, source URL, prep/cook and servings are editable.
+values are retained for review rather than subjected to new manual minima. Description/source notes, Cook Notes, source URL, prep/cook and servings are editable.
 `QueuedRecipe.servings` remains a string. Before publication a supplied single finite positive decimal
 count is forwarded as existing numeric `Recipe.servings`, while the original `Serves:` representation
 remains in content. Blank is unknown; ranges/prose require explicit correction, never `parseFloat`
@@ -604,7 +604,7 @@ retained as historical data and are not modified or deleted by this app.
    **Browser Bookmarklet capture V1 (2026-10-04):** the self-contained production generator in
    `lib/bookmarklet.ts` captures allowlisted Recipe JSON-LD plus safe rendered text from the
    currently authenticated source browser. It prefers a unique generic Recipe scope, then a
-   unique main/article, then visible body text; no site-specific selectors are used. Scripts,
+   unique main/article, then visible body text for ingredient and instruction evidence. Scripts,
    application-state properties, forms, hidden text, cookies, storage and authentication tokens
    are excluded. Captured attribution/image URLs omit queries/fragments and disallow embedded
    credentials. Capture opens `/queue?capture=1&nonce=<128-bit random hex>` and sends the body only
@@ -618,9 +618,19 @@ retained as historical data and are not modified or deleted by this app.
    their code must be replaced. Capture failure never downgrades to server URL fetching.
 
    After MEA authentication, Queue sends `{html: capturedHtml, sourceURL, imageURL?, prepTime?,
-   cookTime?}` to the existing route. Nutrition travels in allowlisted Recipe JSON-LD (optional
+   cookTime?, cookNotes?}` to the existing route. Nutrition travels in allowlisted Recipe JSON-LD (optional
    complete nutrition metadata is also validated). `sourceURL` is attribution only in HTML/text
    mode, never a fetch instruction. The 2,000,000-byte raw request cap remains unchanged.
+
+   The bookmarklet separately captures Cook Notes from a labeled Notes or Tips section inside one
+   Recipe microdata scope, or the notes block of a single WP Recipe Maker or Tasty Recipes card.
+   Notes preserve publisher wording, paragraph breaks and list markers as plain text. The bookmarklet
+   excludes hidden content, comment/review blocks and controls. The ingest route returns the bounded
+   field directly, independent of model output. Cook Notes can be edited or cleared in Queue and
+   previewed before publication. The optional `recipes/{id}.cookNotes` string displays immediately
+   after Instructions and is hidden when blank. An absent field stays absent through publication.
+   Cook Notes have the same 4,000-character limit as the description and remain outside flat `content`,
+   manual attribution, personal notes and Cooking Mode. Recopy the bookmarklet to capture them.
 
    **Source precedence:** a single Recipe entity's fully valid nonempty ingredient array and
    instruction tree are authoritative independently. Rows retain text apart from surrounding

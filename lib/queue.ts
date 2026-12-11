@@ -11,6 +11,7 @@ import {
 } from './recipes'
 import type { RecipeNutrition } from '@/types/recipe'
 import { readCookingMethods, suggestCookingMethods, validateCookingMethods, type RecipeDraftCookingMethods } from './cookingMethods'
+import { isValidCookNotes } from './cookNotes'
 
 export interface QueuedRecipe extends RecipeDraftCookingMethods {
   id?: string
@@ -23,6 +24,7 @@ export interface QueuedRecipe extends RecipeDraftCookingMethods {
   imageURL: string
   sourceURL: string
   description: string
+  cookNotes?: string
   servings: string
   prepTime: string
   cookTime: string
@@ -40,12 +42,14 @@ function queuePath(uid: string) {
 }
 
 function queueWriteFields(patch: Partial<QueuedRecipe>) {
-  const { cookingMethods, ...fields } = patch
+  const { cookingMethods, cookNotes, ...fields } = patch
+  if (cookNotes !== undefined && !isValidCookNotes(cookNotes)) throw new Error('Invalid Cook Notes.')
   delete fields.suggestedCookingMethods
   // Evidence is derived from the instruction rows that actually reach storage.
   // A metadata-only patch leaves the existing evidence alone.
   return {
     ...fields,
+    ...(cookNotes !== undefined ? { cookNotes } : {}),
     ...(cookingMethods !== undefined ? { cookingMethods: validateCookingMethods(cookingMethods) } : {}),
     ...(fields.instructions !== undefined ? { suggestedCookingMethods: suggestCookingMethods(fields.instructions) } : {}),
   }

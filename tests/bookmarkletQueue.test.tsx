@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createBookmarklet, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
-import { nachosHtml, nachosQueue } from './helpers/bookmarkletFixture'
+import { nachosHtml, nachosQueue, recipeSectionWithCookNotes, syntheticCookNotes } from './helpers/bookmarkletFixture'
 
 const mocks = vi.hoisted(() => ({
   user: null as null | { uid: string; getIdToken: () => Promise<string> },
@@ -38,9 +38,12 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); source?.window.close(); source = undefined; vi.unstubAllGlobals(); vi.useRealTimers() })
 
-it('executes production bookmarklet → Queue listener → authenticated route → queue with complete 13/7 before auth is ready', async () => {
+it.each([
+  ['with Cook Notes', recipeSectionWithCookNotes, syntheticCookNotes],
+  ['without Cook Notes', nachosHtml, undefined],
+])('executes the bookmarklet through Queue and its authenticated route %s', async (_label, html, cookNotes) => {
   vi.useFakeTimers()
-  source = new JSDOM(nachosHtml, { url: nachosQueue.sourceURL, runScripts: 'outside-only' })
+  source = new JSDOM(html, { url: nachosQueue.sourceURL, runScripts: 'outside-only' })
   Object.defineProperty(source.window, 'TextEncoder', { value: TextEncoder })
   Object.defineProperty(window, 'opener', { configurable: true, value: source.window })
   const popup = { closed: false, location: { href: '' }, postMessage: (data: unknown, origin: string) => {
@@ -72,8 +75,11 @@ it('executes production bookmarklet → Queue listener → authenticated route �
   expect(body.url).toBeUndefined()
   expect(body.sourceURL).toBe(nachosQueue.sourceURL)
   expect(body.html).toContain('scallions')
+  expect(body.cookNotes).toBe(cookNotes)
   expect(mocks.safeFetchText).not.toHaveBeenCalled()
   expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({ ingredients: nachosQueue.ingredients, instructions: nachosQueue.instructions, sourceURL: nachosQueue.sourceURL })
+  if (cookNotes === undefined) expect(mocks.addToQueue.mock.calls[0][1]).not.toHaveProperty('cookNotes')
+  else expect(mocks.addToQueue.mock.calls[0][1].cookNotes).toBe(cookNotes)
   expect(JSON.stringify(ack.mock.calls)).not.toContain('MEA-only-token')
 })
 

@@ -30,6 +30,7 @@ import { AIContentFilteredError } from '@/lib/ai'
 import { NoOutputGeneratedError } from 'ai'
 import { suggestCookingMethods } from '@/lib/cookingMethods'
 import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
+import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 
 const parsedRecipe = {
   title: 'Cacio e Pepe',
@@ -74,6 +75,17 @@ describe('POST /api/ai-ingest', () => {
     RECIPE_CATEGORIES.forEach(category => expect(SYSTEM_PROMPT).toContain(category))
     expect(SYSTEM_PROMPT).not.toContain('Pasta Noodles & Rice')
     expect(SYSTEM_PROMPT).not.toContain('Breakfast Snacks & Sides')
+  })
+
+  it.each([
+    { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) },
+    { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: { html: '<p>Note</p>' } },
+    { text: 'Recipe text', sourceURL: 'https://recipes.example/one', cookNotes: 'A note' },
+    { html: '<main>Recipe</main>', cookNotes: 'A note' },
+  ])('rejects Cook Notes outside their size, shape or attributed HTML boundary %#', async body => {
+    expect((await POST(jsonRequest(body))).status).toBe(400)
+    expect(mocks.generateAIObject).not.toHaveBeenCalled()
+    expect(mocks.safeFetchText).not.toHaveBeenCalled()
   })
 
   it('suggests methods from complete structured instructions rather than replaced AI rows', async () => {

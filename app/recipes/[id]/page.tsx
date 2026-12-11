@@ -770,6 +770,13 @@ export default function RecipeDetailPage() {
         </section>
       )}
 
+      {displayRecipe.cookNotes?.trim() && (
+        <section className="detail-section mb-8" aria-labelledby="recipe-cook-notes">
+          <h2 id="recipe-cook-notes" className="font-display text-2xl text-cream font-light mb-4">Cook Notes</h2>
+          <p className="text-sm font-body text-muted leading-relaxed whitespace-pre-wrap break-words">{displayRecipe.cookNotes}</p>
+        </section>
+      )}
+
       {ingredients.length === 0 && instructions.length === 0 && displayRecipe.content && (
         <section className="mb-8">
           <h2 className="font-display text-2xl text-cream font-light mb-4">Recipe</h2>

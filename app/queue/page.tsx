@@ -117,6 +117,7 @@ export default function QueuePage() {
           category: data.category || '',
           imageURL: data.imageURL || '',
           description: data.description || '',
+          ...(data.cookNotes !== undefined ? { cookNotes: data.cookNotes } : {}),
           servings: data.servings || '',
           prepTime: data.prepTime || '',
           cookTime: data.cookTime || '',

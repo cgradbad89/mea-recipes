@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
 import { createBookmarklet, validateBookmarkletCaptureEvent, receiveBookmarkletCapture, BOOKMARKLET_MAX_BYTES, BOOKMARKLET_TIMEOUT_MS, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
 import { extractSourceRecipeFacts } from '@/lib/sourceRecipeFacts'
-import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions } from './helpers/bookmarkletFixture'
+import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipeCardWithCookNotes, recipeSectionWithCookNotes, syntheticCookNotes } from './helpers/bookmarkletFixture'
+import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 
 let dom: JSDOM
 function launch(html = nachosHtml) {
@@ -52,6 +53,31 @@ describe('production bookmarklet transport', () => {
     expect(capture.capturedHtml).toContain(nachosInstructions[6])
   })
 
+  it.each([
+    ['a labeled Recipe section', recipeSectionWithCookNotes],
+    ['a WP Recipe Maker card', recipeCardWithCookNotes],
+    ['a Tasty Recipes card', recipeCardWithCookNotes.replace('wprm-recipe-container', 'tasty-recipes').replace('wprm-recipe-notes', 'tasty-recipes-notes')],
+  ])('captures only formatted recipe notes in %s', (_label, html) => {
+    expect(launch(html).capture.cookNotes).toBe(syntheticCookNotes)
+  })
+
+  it.each([
+    nachosHtml.replace('</body>', '<section><h2>Notes</h2><p>Outside the recipe</p></section></body>'),
+    recipeSectionWithCookNotes.replace('<section><h2>Recipe Tips', '<section hidden><h2>Recipe Tips'),
+    recipeSectionWithCookNotes.replace('</body>', '<article itemtype="https://schema.org/Recipe"></article></body>'),
+    nachosHtml.replace('</main>', '<section class="reviews"><h2>Notes</h2>Reader tips</section></main>'),
+  ])('omits notes for unsupported or ambiguous content %#', html => {
+    const { capture } = launch(html)
+    expect(capture.type).toBe('mea-bookmarklet-capture')
+    expect(capture).not.toHaveProperty('cookNotes')
+  })
+
+  it('reports overly long Cook Notes without trimming them', () => {
+    const { capture } = launch(recipeSectionWithCookNotes.replace('Chill the', 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1)))
+    expect(capture).toMatchObject({ type: 'mea-bookmarklet-error', code: 'oversized-notes' })
+    expect(capture).not.toHaveProperty('cookNotes')
+  })
+
   it('rejects oversized captures with an error message instead of slicing the tail', () => {
     const { capture } = launch(`<main>${'x'.repeat(BOOKMARKLET_MAX_BYTES)}scallions</main>`)
     expect(capture.type).toBe('mea-bookmarklet-error')
@@ -73,6 +99,8 @@ describe('production bookmarklet transport', () => {
       { ...event, data: { ...capture, sourceURL: 'https://user:secret@recipes.example/x' } },
       { ...event, data: { ...capture, capturedHtml: 123 } },
       { ...event, data: { ...capture, token: 'secret' } },
+      { ...event, data: { ...capture, cookNotes: ['not a string'] } },
+      { ...event, data: { ...capture, cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) } },
       { ...event, data: { ...capture, capturedHtml: 'é'.repeat(BOOKMARKLET_MAX_BYTES) } },
     ]
     for (const candidate of invalid) expect(() => validateBookmarkletCaptureEvent(candidate as MessageEvent, opener, capture.nonce)).toThrow()

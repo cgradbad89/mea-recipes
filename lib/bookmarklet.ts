@@ -1,5 +1,6 @@
 import type { RecipeNutrition } from '@/types/recipe'
 import { recipeEvidenceFromJsonLd, publisherNutritionFromStructuredData } from './sourceRecipeFacts'
+import { isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
 
 export const BOOKMARKLET_ORIGIN = 'https://mea-recipes.vercel.app'
 export const BOOKMARKLET_MAX_BYTES = 1_500_000
@@ -13,6 +14,7 @@ export interface BookmarkletCaptureV1 {
   imageURL?: string
   prepTime?: string
   cookTime?: string
+  cookNotes?: string
   sourceNutrition?: RecipeNutrition
 }
 
@@ -22,6 +24,7 @@ function launchBookmarklet(
   projectRecipes: typeof recipeEvidenceFromJsonLd,
   maxBytes: number,
   timeoutMs: number,
+  maxNotesLength: number,
 ) {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, '0')).join('')
   const destination = `${targetOrigin}/queue?capture=1&nonce=${nonce}`
@@ -63,16 +66,66 @@ function launchBookmarklet(
     const mains = document.querySelectorAll('main')
     const articles = document.querySelectorAll('article')
     const root = scopes.length === 1 ? scopes[0] : mains.length === 1 ? mains[0] : articles.length === 1 ? articles[0] : document.body
+    const excluded = 'script,style,noscript,template,form,input,textarea,select,button,nav,header,footer,aside,[hidden],[aria-hidden="true"],[contenteditable]'
+    function isVisible(element: Element): boolean {
+      const style = getComputedStyle(element)
+      return !element.matches(excluded) && style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)
+    }
     function visibleText(node: Node): string {
       if (node.nodeType === 3) return node.textContent || ''
       if (!(node instanceof Element)) return ''
-      if (node.matches('script,style,noscript,template,form,input,textarea,select,button,nav,header,footer,aside,[hidden],[aria-hidden="true"],[contenteditable]')) return ''
+      if (node.matches(excluded)) return ''
       const style = getComputedStyle(node)
       if (style.display === 'none' || style.visibility === 'hidden') return ''
       const block = /^(P|DIV|SECTION|ARTICLE|MAIN|LI|H[1-6]|BR|TR)$/.test(node.tagName)
       const text = Array.from(node.childNodes, visibleText).join('')
       return block ? `\n${text}\n` : text
     }
+    // Only known note blocks owned by one recipe card, or a labeled section
+    // inside a unique Recipe microdata scope, can supply Cook Notes.
+    const wprm = '.wprm-recipe-container'
+    const tasty = '.tasty-recipes'
+    const recipeScope = '[itemtype~="https://schema.org/Recipe"],[itemtype~="http://schema.org/Recipe"]'
+    const noteScopes = `${wprm},${tasty},${recipeScope}`
+    const cards = Array.from(document.querySelectorAll(noteScopes)).filter(card => !card.parentElement?.closest(noteScopes))
+    const notesExcluded = '[itemprop~="comment"],[itemprop~="review"],[itemprop~="aggregateRating"],[role="button"],#comments,.comments,.comment,.comment-content,.reviews,.review'
+    const notesLabel = /^(?:(?:cook|recipe|chef(?:’s|'s)?) )?(?:notes|tips)\s*:?$/i
+    function notesText(node: Node, label: Element | null): string {
+      if (node.nodeType === 3) return (node.textContent || '').replace(/[\t\r\n\f ]+/g, ' ')
+      if (!(node instanceof Element) || node === label || !isVisible(node) || node.matches(`${notesExcluded},${noteScopes}`)) return ''
+      if (node.tagName === 'BR') return '\n'
+      const text = Array.from(node.childNodes, child => notesText(child, label)).join('')
+      if (!text.trim()) return ''
+      if (node.tagName === 'LI') {
+        const list = node.parentElement
+        const start = Number(list?.getAttribute('start') ?? 1)
+        const index = list ? Array.from(list.children).filter(item => item.tagName === 'LI').indexOf(node) : 0
+        const marker = list?.tagName === 'OL' ? `${(Number.isSafeInteger(start) ? start : 1) + index}.` : '•'
+        return `\n${marker} ${text.trim()}`
+      }
+      return /^(P|DIV|SECTION|BLOCKQUOTE|UL|OL|H[1-6])$/.test(node.tagName) ? `\n\n${text.trim()}\n\n` : text
+    }
+    let cookNotes = ''
+    if (cards.length === 1 && recipes.length <= 1) {
+      const card = cards[0]
+      const candidates = Array.from(card.querySelectorAll('.wprm-recipe-notes,.tasty-recipes-notes,section')).filter(block => {
+        if (block.closest(noteScopes) !== card) return false
+        if (card.matches(wprm) && block.matches('.wprm-recipe-notes')) return true
+        if (card.matches(tasty) && block.matches('.tasty-recipes-notes')) return true
+        if (!card.matches(recipeScope) || block.tagName !== 'SECTION') return false
+        const heading = block.querySelector(':scope > :is(h2,h3,h4,h5,h6)')
+        return Boolean(heading && isVisible(heading) && notesLabel.test(heading.textContent?.trim() || ''))
+      })
+      cookNotes = candidates.filter(block => !candidates.some(parent => parent !== block && parent.contains(block))).map(block => {
+        for (let element: Element | null = block; element; element = element.parentElement) {
+          if (!isVisible(element) || element.matches(notesExcluded)) return ''
+        }
+        const heading = block.querySelector(':scope > :is(h2,h3,h4,h5,h6)')
+        const label = notesLabel.test(heading?.textContent?.trim() || '') ? heading : null
+        return notesText(block, label).replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+      }).filter(Boolean).join('\n\n')
+    }
+    if (cookNotes.length > maxNotesLength) throw new Error('oversized-notes')
     const visible = root ? visibleText(root).trim() : ''
     const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const structured = recipes.map(r => `<script type="application/ld+json">${JSON.stringify(r).replace(/</g, '\\u003c')}</script>`).join('\n')
@@ -95,10 +148,10 @@ function launchBookmarklet(
     }
     const prepTime = duration(recipes.find(r => typeof r.prepTime === 'string' && r.prepTime.trim())?.prepTime)
     const cookTime = duration(recipes.find(r => typeof r.cookTime === 'string' && r.cookTime.trim())?.cookTime)
-    message = { type: 'mea-bookmarklet-capture', version: 1, nonce, sourceURL, capturedHtml, imageURL, prepTime, cookTime }
+    message = { type: 'mea-bookmarklet-capture', version: 1, nonce, sourceURL, capturedHtml, imageURL, prepTime, cookTime, ...(cookNotes ? { cookNotes } : {}) }
     if (new TextEncoder().encode(JSON.stringify(message)).byteLength > maxBytes) throw new Error('oversized-capture')
   } catch (error) {
-    const code = error instanceof Error && ['oversized-capture', 'empty-capture', 'invalid-source'].includes(error.message) ? error.message : 'capture-failed'
+    const code = error instanceof Error && ['oversized-capture', 'oversized-notes', 'empty-capture', 'invalid-source'].includes(error.message) ? error.message : 'capture-failed'
     message = { type: 'mea-bookmarklet-error', version: 1, nonce, sourceURL, code }
   }
   let timer: ReturnType<typeof setInterval>
@@ -124,7 +177,7 @@ function launchBookmarklet(
 export function createBookmarklet(): string {
   // javascript: URLs percent-decode before evaluation. Encoding preserves line
   // breaks/comments when the copied value passes through bookmark URL editors.
-  const script = `(${launchBookmarklet.toString()})(${JSON.stringify(BOOKMARKLET_ORIGIN)},${recipeEvidenceFromJsonLd.toString()},${BOOKMARKLET_MAX_BYTES},${BOOKMARKLET_TIMEOUT_MS});`
+  const script = `(${launchBookmarklet.toString()})(${JSON.stringify(BOOKMARKLET_ORIGIN)},${recipeEvidenceFromJsonLd.toString()},${BOOKMARKLET_MAX_BYTES},${BOOKMARKLET_TIMEOUT_MS},${MAX_COOK_NOTES_LENGTH});`
   return `javascript:${encodeURIComponent(script)}`
 }
 
@@ -139,18 +192,20 @@ export function validateBookmarkletCaptureEvent(event: MessageEvent, opener: Win
   if (value.type === 'mea-bookmarklet-error') {
     const failures: Record<string, string> = {
       'oversized-capture': 'The captured recipe is too large. No content was trimmed.',
+      'oversized-notes': `The captured Cook Notes exceed ${MAX_COOK_NOTES_LENGTH.toLocaleString()} characters. No content was trimmed.`,
       'empty-capture': 'No recipe content was captured. Open the full recipe and try again.',
       'invalid-source': 'The source page must have an HTTP(S) URL without credentials.',
       'capture-failed': 'Recipe capture failed. Open the full recipe and try again.',
     }
     throw new Error(failures[value.code] || 'Invalid bookmarklet capture.')
   }
-  const allowed = ['type', 'version', 'nonce', 'sourceURL', 'capturedHtml', 'imageURL', 'prepTime', 'cookTime', 'sourceNutrition']
+  const allowed = ['type', 'version', 'nonce', 'sourceURL', 'capturedHtml', 'imageURL', 'prepTime', 'cookTime', 'sourceNutrition', 'cookNotes']
   if (value.type !== 'mea-bookmarklet-capture' || Object.keys(value).some(key => !allowed.includes(key)) || typeof value.capturedHtml !== 'string' || !value.capturedHtml.trim()) throw new Error('Invalid bookmarklet capture payload.')
   for (const key of ['imageURL', 'prepTime', 'cookTime']) {
     if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 2_048)) throw new Error('Invalid bookmarklet metadata.')
   }
   if (new TextEncoder().encode(JSON.stringify(value)).byteLength > BOOKMARKLET_MAX_BYTES) throw new Error('The captured recipe is too large. No content was trimmed.')
+  if (value.cookNotes !== undefined && !isValidCookNotes(value.cookNotes)) throw new Error('Invalid bookmarklet Cook Notes.')
   if (value.sourceNutrition !== undefined && !publisherNutritionFromStructuredData(nutritionMetadata(value.sourceNutrition))) throw new Error('Invalid bookmarklet nutrition.')
   return value as BookmarkletCaptureV1
 }
@@ -167,6 +222,7 @@ export function bookmarkletIngestRequest(capture: BookmarkletCaptureV1) {
   return {
     html: capture.capturedHtml, sourceURL: capture.sourceURL,
     imageURL: capture.imageURL, prepTime: capture.prepTime, cookTime: capture.cookTime,
+    ...(capture.cookNotes !== undefined ? { cookNotes: capture.cookNotes } : {}),
     ...(capture.sourceNutrition ? { sourceNutrition: nutritionMetadata(capture.sourceNutrition) } : {}),
   }
 }

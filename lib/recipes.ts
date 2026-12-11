@@ -19,6 +19,7 @@ import type { CookingStepIngredientMap, Recipe, RecipeNutrition } from '@/types/
 import { perServingFromTotal, servingSizeLabel } from './nutrition'
 import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
 import { readCookingMethods, validateCookingMethods, type CookingMethodSuggestion } from './cookingMethods'
+import { isValidCookNotes } from './cookNotes'
 import {
   buildHashedDeterministicCookingStepMap,
   hasAiEligibleCookingSteps,
@@ -39,6 +40,7 @@ function docToRecipe(id: string, data: DocumentData): Recipe {
     recipeID: data.recipeID || id,
     title: data.title || '',
     content: data.content || '',
+    ...(isValidCookNotes(data.cookNotes) ? { cookNotes: data.cookNotes } : {}),
     category: data.category || '',
     cuisine: data.cuisine || '',
     imageURL: data.imageURL || '',
@@ -131,11 +133,13 @@ function sharedRecipeDocument(recipe: SharedRecipeWrite, id: string, addedByUid?
   if (recipe.servings !== undefined && (!Number.isFinite(recipe.servings) || recipe.servings <= 0)) {
     throw new Error('Recipe servings must be a finite positive count.')
   }
-  const { cookingMethods, ...fields } = recipe
+  const { cookingMethods, cookNotes, ...fields } = recipe
+  if (cookNotes !== undefined && !isValidCookNotes(cookNotes)) throw new Error('Invalid Cook Notes.')
   // Draft evidence belongs to the queue even if a caller supplies a wider object.
   delete (fields as { suggestedCookingMethods?: CookingMethodSuggestion[] }).suggestedCookingMethods
   return {
     ...fields,
+    ...(cookNotes !== undefined ? { cookNotes } : {}),
     ...(cookingMethods !== undefined ? { cookingMethods: validateCookingMethods(cookingMethods) } : {}),
     id,
     recipeID: id,

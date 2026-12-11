@@ -84,6 +84,7 @@ export interface Recipe extends RecipeCookingMethods {
   recipeID: string
   title: string
   content: string
+  cookNotes?: string
   // Production Firestore still contains legacy category strings. Keep the read
   // model tolerant; canonical runtime values and shared writes use RecipeCategory.
   category: string
