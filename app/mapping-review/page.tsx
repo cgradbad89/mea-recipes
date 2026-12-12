@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ClipboardCheck } from 'lucide-react'
 import { useAuth } from '@/lib/AuthContext'
 import { useAdminAccess } from '@/hooks/useAdminAccess'
@@ -16,22 +16,32 @@ export default function MappingReviewQueuePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown>(null)
 
-  const load = useCallback(async () => {
+  const [next, setNext] = useState<string | null>(null)
+  const [after, setAfter] = useState<string | null>(null)
+  const sequence = useRef<symbol | null>(null)
+  const load = useCallback(async (cursor: string | null) => {
     if (!user) return
+    const request = Symbol()
+    sequence.current = request
     setLoading(true)
     setError(null)
+    setAfter(cursor)
     try {
       const token = await user.getIdToken()
-      setEntries(await fetchMappingReviewQueue(token))
+      const page = await fetchMappingReviewQueue(token, cursor)
+      if (request !== sequence.current) return
+      setEntries(previous => cursor ? [...previous, ...page.entries] : page.entries)
+      setNext(page.next)
     } catch (err) {
-      setError(err)
+      if (request === sequence.current) setError(err)
     } finally {
-      setLoading(false)
+      if (request === sequence.current) setLoading(false)
     }
   }, [user])
 
   useEffect(() => {
-    if (checked && isAdmin) void load()
+    if (checked && isAdmin) void load(null)
+    return () => { sequence.current = null }
   }, [checked, isAdmin, load])
 
   if (authLoading || !checked) {
@@ -64,10 +74,10 @@ export default function MappingReviewQueuePage() {
       <LoadingErrorRetry
         loading={loading}
         error={error}
-        retry={() => { void load() }}
+        retry={() => { void load(after) }}
         errorPrefix="Couldn’t load the mapping review queue."
       >
-        {entries.length === 0 ? (
+        {entries.length === 0 && !next ? (
           <div className="text-center py-24 border border-border rounded-2xl">
             <ClipboardCheck size={40} className="text-faint mx-auto mb-4" />
             <p className="font-display text-2xl text-faint font-light mb-2">Nothing to review</p>
@@ -80,6 +90,7 @@ export default function MappingReviewQueuePage() {
             ))}
           </div>
         )}
+        {next && <button type="button" className="btn-ghost mt-4" onClick={() => void load(next)}>Load more recipes</button>}
       </LoadingErrorRetry>
     </div>
   )

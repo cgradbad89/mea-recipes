@@ -62,3 +62,7 @@ Owner-keyed favorite state in components/AppDataProvider.tsx:190 masks a previou
 | N-2 | Shared sign-in banner | The live banner promises iPhone sync although the PRD describes the native client as deprecated. | Low | S | Describe supported web/device behavior. |
 
 The owner delegated the selection. Both copy fixes were selected.
+
+## Cooking Mode source attribution
+
+A read-only field projection of the public Air Fried Sweet Potato Fries with Rosemary and Garlic document was evaluated with the same parser and resolver used by Cooking Mode. The resolver selected its persisted deterministic-v4 map, with zero ingredient references for the eighth of ten instructions. That stored map accounts for the missing dipping-sauce ingredients. M-17 stopped here. The check used one recipe-document read.

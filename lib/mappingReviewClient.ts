@@ -51,9 +51,9 @@ async function call<T>(token: string, path: string, init?: RequestInit): Promise
   return body as T
 }
 
-export async function fetchMappingReviewQueue(token: string): Promise<MappingReviewQueueEntry[]> {
-  const result = await call<{ entries: MappingReviewQueueEntry[] }>(token, '/api/mapping-review/queue')
-  return result.entries
+export function fetchMappingReviewQueue(token: string, after: string | null = null) {
+  const suffix = after ? '?after=' + encodeURIComponent(after) : ''
+  return call<{ entries: MappingReviewQueueEntry[]; next: string | null }>(token, '/api/mapping-review/queue' + suffix)
 }
 
 export interface MappingReviewRecipeResponse {

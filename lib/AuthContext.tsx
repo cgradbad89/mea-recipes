@@ -15,6 +15,7 @@ import {
   sendPasswordResetEmail,
   signOut as firebaseSignOut
 } from 'firebase/auth'
+import { clearPublicRecipeCache } from './publicRecipeCache'
 import { auth, googleProvider } from '@/lib/firebase'
 
 interface AuthContextType {
@@ -151,7 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     try {
-      await firebaseSignOut(auth)
+      try { await clearPublicRecipeCache() } finally { await firebaseSignOut(auth) }
     } catch (err) {
       console.error('Sign out error:', err)
     }

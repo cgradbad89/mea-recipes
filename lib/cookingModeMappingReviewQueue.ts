@@ -14,6 +14,7 @@ import 'server-only'
 // existing, already-tested persistence services — no new mutation, no new
 // candidate/decision logic.
 
+import { FieldPath } from 'firebase-admin/firestore'
 import { getAdminDb } from '@/lib/firebaseAdmin'
 import { MAPPING_PROPOSALS_SUBCOLLECTION, resolveMappingFirestore } from '@/lib/cookingModeMappingFirestore'
 import type { MappingFirestoreLike } from '@/lib/cookingModeMappingFirestore'
@@ -169,4 +170,23 @@ export async function loadMappingReviewQueue(
   }
 
   return entries.sort((a, b) => a.recipeTitle.localeCompare(b.recipeTitle))
+}
+
+// A page consumes up to 12 raw proposal headers plus one lookahead. Keep all
+// revisions for a recipe together so approval/staleness is evaluated correctly.
+export async function loadMappingReviewQueuePage(after: string | null) {
+  const db = getAdminDb()
+  const query = db.collectionGroup(MAPPING_PROPOSALS_SUBCOLLECTION).orderBy(FieldPath.documentId())
+  const docs = (await (after ? query.startAfter(db.doc(after)) : query).limit(13).get()).docs
+  let page = docs.slice(0, 12)
+  if (docs.length > 12) {
+    const trailing = docs[12].ref.parent.path
+    page = page.filter(doc => doc.ref.parent.path !== trailing)
+    if (!page.length) {
+      // One recipe alone exceeds the page size. Read its full history once.
+      page = (await docs[0].ref.parent.orderBy(FieldPath.documentId()).get()).docs
+    }
+  }
+  const entries = await loadMappingReviewQueue({ listHeaders: async () => page.map(doc => doc.data() as PersistedMappingProposalV1) })
+  return { entries, next: docs.length > 12 ? page[page.length - 1].ref.path : null }
 }

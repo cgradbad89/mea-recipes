@@ -14,6 +14,7 @@ import { deleteDoc,
   type Transaction,
 } from 'firebase/firestore'
 import { db } from './firebase'
+import { readPublicRecipes } from './publicRecipeCache'
 import { legacyRecipeSlug, slugify } from './utils'
 import type { CookingStepIngredientMap, Recipe, RecipeNutrition } from '@/types/recipe'
 import { perServingFromTotal, servingSizeLabel } from './nutrition'
@@ -74,7 +75,7 @@ let recipesCacheRevision = 0
 export async function getAllRecipes(): Promise<Recipe[]> {
   if (_recipesCache) return _recipesCache
   const revision = recipesCacheRevision
-  const snap = await getDocs(collection(db, COLLECTION))
+  const snap = await readPublicRecipes()
   const results = snap.docs
     .map(d => docToRecipe(d.id, d.data()))
     .filter(r => r.title)

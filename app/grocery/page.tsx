@@ -3,6 +3,7 @@
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties } from 'react'
+import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import {
   doc, updateDoc, deleteDoc, setDoc, serverTimestamp
@@ -72,7 +73,7 @@ function extractIngredientName(name: string): string {
 
 export default function GroceryPage() {
   const { user } = useAuth()
-  const { metas, recipes, recipesLoading, recipesError } = useAppData()
+  const { metas, recipes, recipesLoading, recipesError, requestCatalog } = useAppData()
   const [items, setItems] = useState<GroceryItem[]>([])
   const [loading, setLoading] = useState(true)
   const [snapshotOwner, setSnapshotOwner] = useState<string | null>(null)
@@ -200,6 +201,7 @@ export default function GroceryPage() {
       if (!active) return
       setSnapshotOwner(owner)
       setItems(data)
+      if (data.length) requestCatalog?.()
       setLoading(false)
       setSubscriptionError('')
     }, error => {
@@ -209,7 +211,7 @@ export default function GroceryPage() {
       setLoading(false)
     })
     return () => { active = false; unsub() }
-  }, [user, subscriptionAttempt])
+  }, [user, subscriptionAttempt, requestCatalog])
 
   useEffect(() => {
     const stored = localStorage.getItem('mea-grocery-last-cleaned')
@@ -883,6 +885,7 @@ export default function GroceryPage() {
           <ShoppingCart size={40} className="text-faint mx-auto mb-4" />
           <p className="font-display text-2xl text-faint font-light mb-2">List is empty</p>
           <p className="text-faint text-sm font-body">Add recipes to your meal plan to populate your grocery list</p>
+          <Link href="/plan" className="btn-ghost mt-3 inline-flex">Open Meal Plan</Link>
         </div>
       )}
 

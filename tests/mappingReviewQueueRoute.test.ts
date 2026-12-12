@@ -3,12 +3,12 @@ import { NextRequest } from 'next/server'
 
 const mocks = vi.hoisted(() => ({
   verifyAdminToken: vi.fn(),
-  loadMappingReviewQueue: vi.fn(),
+  loadMappingReviewQueuePage: vi.fn(),
 }))
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/lib/firebaseAdmin', () => ({ verifyAdminToken: mocks.verifyAdminToken }))
-vi.mock('@/lib/cookingModeMappingReviewQueue', () => ({ loadMappingReviewQueue: mocks.loadMappingReviewQueue }))
+vi.mock('@/lib/cookingModeMappingReviewQueue', () => ({ loadMappingReviewQueuePage: mocks.loadMappingReviewQueuePage }))
 
 import { GET } from '@/app/api/mapping-review/queue/route'
 
@@ -21,27 +21,27 @@ function request() {
 describe('GET /api/mapping-review/queue', () => {
   beforeEach(() => {
     mocks.verifyAdminToken.mockReset()
-    mocks.loadMappingReviewQueue.mockReset()
+    mocks.loadMappingReviewQueuePage.mockReset()
   })
 
   it('rejects a request with no verified admin identity', async () => {
     mocks.verifyAdminToken.mockResolvedValueOnce(null)
     const response = await GET(request())
     expect(response.status).toBe(401)
-    expect(mocks.loadMappingReviewQueue).not.toHaveBeenCalled()
+    expect(mocks.loadMappingReviewQueuePage).not.toHaveBeenCalled()
   })
 
   it('returns the queue for a verified admin', async () => {
     mocks.verifyAdminToken.mockResolvedValueOnce('admin-uid')
-    mocks.loadMappingReviewQueue.mockResolvedValueOnce([{ recipeId: 'r1', recipeTitle: 'R1', status: 'NEEDS_REVIEW' }])
+    mocks.loadMappingReviewQueuePage.mockResolvedValueOnce({ next: null, entries: [{ recipeId: 'r1', recipeTitle: 'R1', status: 'NEEDS_REVIEW' }] })
     const response = await GET(request())
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toEqual({ entries: [{ recipeId: 'r1', recipeTitle: 'R1', status: 'NEEDS_REVIEW' }] })
+    await expect(response.json()).resolves.toEqual({ next: null, entries: [{ recipeId: 'r1', recipeTitle: 'R1', status: 'NEEDS_REVIEW' }] })
   })
 
   it('sanitizes a service failure instead of leaking internals', async () => {
     mocks.verifyAdminToken.mockResolvedValueOnce('admin-uid')
-    mocks.loadMappingReviewQueue.mockRejectedValueOnce(new Error('Firestore boom: recipes/xyz'))
+    mocks.loadMappingReviewQueuePage.mockRejectedValueOnce(new Error('Firestore boom: recipes/xyz'))
     const response = await GET(request())
     expect(response.status).toBe(500)
     const body = await response.json()

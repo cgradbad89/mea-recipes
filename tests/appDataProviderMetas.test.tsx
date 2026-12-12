@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { PathnameContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
 import { StrictMode, useLayoutEffect } from 'react'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +54,13 @@ beforeEach(() => {
   mocks.recipesRead.mockReset().mockResolvedValue([])
 })
 afterEach(cleanup)
+
+it('defers the full catalog on direct Grocery entry until the first populated snapshot requests it', async () => {
+  render(<PathnameContext.Provider value="/grocery">{provider()}</PathnameContext.Provider>)
+  expect(mocks.recipesRead).not.toHaveBeenCalled()
+  await act(async () => current.requestCatalog())
+  expect(mocks.recipesRead).toHaveBeenCalledOnce()
+})
 
 it('keeps the post-publication catalog when an older recipe load resolves later', async () => {
   let finishInitial!: (value: Array<{ id: string }>) => void

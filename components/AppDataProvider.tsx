@@ -1,6 +1,7 @@
 'use client'
 
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef, ReactNode } from 'react'
+import { usePathname } from 'next/navigation'
 import { collection, getDocs } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/lib/AuthContext'
@@ -25,6 +26,7 @@ export interface WeekPlanData {
 }
 
 interface AppDataContextType {
+  requestCatalog: () => void
   recipes: Recipe[]
   recipesLoading: boolean
   recipesError: string | null
@@ -56,7 +58,7 @@ interface AppDataContextType {
 }
 
 const AppDataContext = createContext<AppDataContextType>({
-  recipes: [], recipesLoading: true, recipesError: null, refetchRecipes: async () => {},
+  requestCatalog: () => {}, recipes: [], recipesLoading: true, recipesError: null, refetchRecipes: async () => {},
   metas: {}, metasLoading: true, metasError: null, refetchMetas: async () => {},
   favorites: new Set(), favoritesLoading: true, favoritesError: null, refetchFavorites: async () => {},
   toggleFavorite: async () => {}, isFavorite: () => false,
@@ -79,6 +81,12 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [recipesLoading, setRecipesLoading] = useState(true)
   const [recipesError, setRecipesError] = useState<string | null>(null)
   const recipesRequestRef = useRef(0)
+  const pathname = usePathname()
+  const [catalogRequested, setCatalogRequested] = useState(false)
+  const requestCatalog = useCallback(() => setCatalogRequested(true), [])
+  useEffect(() => {
+    if (pathname !== '/grocery') requestCatalog()
+  }, [pathname, requestCatalog])
 
   const refetchRecipes = useCallback(async () => {
     const request = ++recipesRequestRef.current
@@ -98,9 +106,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    if (!catalogRequested) return
     void refetchRecipes()
     return () => { recipesRequestRef.current += 1 }
-  }, [refetchRecipes])
+  }, [refetchRecipes, catalogRequested])
 
   // --- Metas (User-scoped) ---
   const metasOwnerUid = user?.uid ?? null
@@ -379,7 +388,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   return (
     <AppDataContext.Provider
       value={{
-        recipes, recipesLoading, recipesError, refetchRecipes,
+        requestCatalog, recipes, recipesLoading, recipesError, refetchRecipes,
         metas, metasLoading, metasError, refetchMetas,
         favorites, favoritesLoading: currentFavoritesLoading, favoritesError, refetchFavorites, toggleFavorite, isFavorite,
         wantToTry, wantToTryLoading: currentWantToTryLoading, wantToTryError, refetchWantToTry, toggleWantToTry, isWantToTry,
