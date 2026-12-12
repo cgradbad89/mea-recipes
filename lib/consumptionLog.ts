@@ -110,6 +110,27 @@ export async function addLogEntry(userId: string, entry: NewLogEntry, entryId?: 
   return ref.id
 }
 
+// Both MFP importers store mfp-YYYY-MM-DD-<entry or meal> in the id field.
+// The diary day is Eastern and the ID prefix is stable even on older rows
+// whose source field was recorded as manual.
+export async function latestMfpDiaryDate(uid: string): Promise<string | null> {
+  const snap = await getDocs(query(logPath(uid),
+    where('id', '>=', 'mfp-0000-'), where('id', '<', 'mfp-:'),
+    orderBy('id', 'desc'), qLimit(1)))
+  const entry = snap.docs[0]
+  if (!entry) return null
+  const date = /^mfp-(\d{4}-\d{2}-\d{2})-/.exec(entry.get('id'))?.[1]
+  if (!date) throw new Error('Unrecognized MyFitnessPal diary date')
+  return date
+}
+
+export function mfpDateIsStale(lastDate: string, now = new Date()): boolean {
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now)
+  return Date.parse(today) - Date.parse(lastDate) >= 3 * 86_400_000
+}
+
 export async function getTodayEntries(userId: string): Promise<ConsumptionEntry[]> {
   const { start, end } = dayBounds(new Date())
   return getEntriesForRange(userId, start, end)

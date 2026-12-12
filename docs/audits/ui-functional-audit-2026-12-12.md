@@ -66,3 +66,7 @@ The owner delegated the selection. Both copy fixes were selected.
 ## Cooking Mode source attribution
 
 A read-only field projection of the public Air Fried Sweet Potato Fries with Rosemary and Garlic document was evaluated with the same parser and resolver used by Cooking Mode. The resolver selected its persisted deterministic-v4 map, with zero ingredient references for the eighth of ten instructions. That stored map accounts for the missing dipping-sauce ingredients. M-17 stopped here. The check used one recipe-document read.
+
+## MyFitnessPal lookup
+
+The source/date composite proposed during investigation is unnecessary. The original importer and its successor both prefix document IDs with the ISO diary date. The emulator rejects descending document-name scans. A descending limit-one query on the independently stored, single-field-indexed `id` reads the last imported day, including older meal-keyed records. The sync, its credentials and the shared project indexes are unchanged.

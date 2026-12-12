@@ -202,3 +202,18 @@ it('retries a food submission using its original ID and allows a separate identi
   await addLogEntry(uid, entry, 'second')
   expect((await getDocs(logPath(uid))).docs.map(d => d.id)).toEqual(['first', 'second'])
 })
+
+it('finds the latest current or legacy MFP entry by diary date with unrelated rows present', async () => {
+  const { latestMfpDiaryDate, logPath, mfpDateIsStale } = await import('@/lib/consumptionLog')
+  const { doc, setDoc } = await import('firebase/firestore')
+  const { uid } = freshIDs()
+  expect(await latestMfpDiaryDate(uid)).toBeNull()
+  const log = logPath(uid)
+  await setDoc(doc(log, 'mfp-2026-03-07-lunch'), { id: 'mfp-2026-03-07-lunch', source: 'manual' })
+  await setDoc(doc(log, 'newer-manual'), { source: 'manual' })
+  expect(await latestMfpDiaryDate(uid)).toBe('2026-03-07')
+  await setDoc(doc(log, 'mfp-2026-03-08-42'), { id: 'mfp-2026-03-08-42', source: 'mfp' })
+  expect(await latestMfpDiaryDate(uid)).toBe('2026-03-08')
+  expect(mfpDateIsStale('2026-03-07', new Date('2026-03-10T03:59:00Z'))).toBe(false)
+  expect(mfpDateIsStale('2026-03-07', new Date('2026-03-10T04:00:00Z'))).toBe(true)
+})

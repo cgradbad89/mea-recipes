@@ -1,5 +1,6 @@
 'use client'
 
+import MfpDiaryStatus from '@/components/MfpDiaryStatus'
 import SignInPrompt from '@/components/SignInPrompt'
 
 // Nutrition page (Session B-1): shell + Today tab. Insights tab is a stub here
@@ -10,7 +11,7 @@ import SignInPrompt from '@/components/SignInPrompt'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
   Apple, Plus, Target, Trash2, Pencil, Check, X, ChefHat, Loader2,
-  ChevronLeft, ChevronRight, TriangleAlert,
+  ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { useAuth } from '@/lib/AuthContext'
 import {
@@ -36,14 +37,6 @@ const MEAL_ORDER: Meal[] = ['breakfast', 'lunch', 'snack', 'dinner']
 // visible instead of silently masquerading as dinner. Empty → not rendered.
 type MealBucket = Meal | 'uncategorized'
 const BUCKET_ORDER: MealBucket[] = [...MEAL_ORDER, 'uncategorized']
-
-// MFP sync staleness: if no source==='mfp' entry exists anywhere in the most
-// recent N days (today inclusive), the daily cron has likely stopped producing
-// data (expired session cookie) and a dismissible banner says so. Derived from
-// the same single range fetch the Today view already makes — never stored,
-// never a separate query.
-const MFP_STALE_AFTER_DAYS = 2
-const MFP_BANNER_DISMISS_KEY = 'nutrition-mfp-stale-dismissed'
 
 // Floors fill toward a target; ceilings warn when exceeded. Per the prompt:
 // protein & fiber are floors; calories, carbs, fat & sugar are ceilings.
@@ -72,11 +65,6 @@ function viewedDayLabel(d: Date): string {
   const opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' }
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric'
   return d.toLocaleDateString(undefined, opts)
-}
-
-function entryDateMillis(e: ConsumptionEntry): number {
-  const d = e.date as { toMillis?: () => number } | null | undefined
-  return d?.toMillis ? d.toMillis() : 0
 }
 
 const ZERO: NutritionMacros = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0 }
@@ -112,11 +100,7 @@ export default function NutritionPage() {
   // screen is for a different day and must be gated behind the loader.
   const [loadedDate, setLoadedDate] = useState<number | null>(null)
 
-  // MFP sync staleness (see MFP_STALE_AFTER_DAYS). Assessed only from the
-  // today-anchored fetch; day navigation neither sets nor clears it.
-  const [mfpStale, setMfpStale] = useState(false)
-  const [mfpBannerDismissed, setMfpBannerDismissed] = useState(() =>
-    typeof window !== 'undefined' && window.sessionStorage.getItem(MFP_BANNER_DISMISS_KEY) === '1')
+  const [mfpRevision, setMfpRevision] = useState(0)
 
   // Guards rapid day-switching: only the most recent fetch may write state.
   const fetchSeq = useRef(0)
@@ -126,28 +110,19 @@ export default function NutritionPage() {
     const seq = ++fetchSeq.current
     setRefreshError('')
     const { start, end } = dayBounds(viewedDate)
-    const todayStart = startOfLocalDay(new Date())
-    const viewingToday = start.getTime() === todayStart.getTime()
-    // When viewing today, widen the SAME single range query backward to cover
-    // the MFP staleness window (yesterday + today for N=2) so the sync banner
-    // is derived with no extra Firestore query. Display still filters to the
-    // viewed day only.
-    const fetchStart = viewingToday ? addDays(todayStart, -(MFP_STALE_AFTER_DAYS - 1)) : start
     try {
       const [all, g, act] = await Promise.all([
-        getEntriesForRange(user.uid, fetchStart, end),
+        getEntriesForRange(user.uid, start, end),
         getGoals(user.uid),
-        getHealthMetricsForRange(user.uid, fetchStart, end),
+        getHealthMetricsForRange(user.uid, start, end),
       ])
       if (seq !== fetchSeq.current) return
-      setEntries(viewingToday ? all.filter(e => entryDateMillis(e) >= start.getTime()) : all)
-      const viewedISO = localISODate(start)
-      setHealthMetrics(viewingToday ? act.filter(m => m.date === viewedISO) : act)
+      setEntries(all)
+      setHealthMetrics(act)
       setGoals(g)
       // Stamp which day this data is for (only for the winning fetch, inside the
       // seq guard) so the render can tell it matches the currently viewed day.
       setLoadedDate(start.getTime())
-      if (viewingToday) setMfpStale(!all.some(e => e.source === 'mfp'))
     } catch (err) {
       console.error('Failed to refresh nutrition data:', err)
       if (seq !== fetchSeq.current) return
@@ -195,7 +170,10 @@ export default function NutritionPage() {
   const handleDelete = async (id: string) => {
     if (!user) return
     setEntries(prev => prev.filter(e => e.id !== id))   // optimistic — rings update at once
-    try { await deleteLogEntry(user.uid, id) } catch { refresh() }
+    try {
+      await deleteLogEntry(user.uid, id)
+      if (id.startsWith('mfp-')) setMfpRevision(value => value + 1)
+    } catch { refresh() }
   }
 
   const handleUpdateServings = async (entry: ConsumptionEntry, newServings: number) => {
@@ -267,26 +245,7 @@ export default function NutritionPage() {
         </p>
       )}
 
-      {/* MFP sync staleness warning — non-blocking, session-dismissible */}
-      {mfpStale && !mfpBannerDismissed && (
-        <div className="flex items-start gap-3 bg-amber/5 border border-amber/20 rounded-xl px-4 py-3 mb-6">
-          <TriangleAlert size={15} className="text-amber shrink-0 mt-0.5" />
-          <p className="text-muted text-xs font-body flex-1">
-            The MyFitnessPal sync hasn&apos;t produced any entries in the last {MFP_STALE_AFTER_DAYS} days
-            — the session cookie may need refreshing. Food you log here directly is unaffected.
-          </p>
-          <button
-            onClick={() => {
-              setMfpBannerDismissed(true)
-              try { window.sessionStorage.setItem(MFP_BANNER_DISMISS_KEY, '1') } catch { /* private mode */ }
-            }}
-            aria-label="Dismiss sync warning"
-            className="text-faint hover:text-cream transition-colors shrink-0"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {user && <MfpDiaryStatus key={user.uid} uid={user.uid} revision={mfpRevision} />}
 
       {/* Tabs + day navigation (Today tab only) */}
       <div className="flex items-center justify-between gap-2 mb-8 border-b border-border flex-wrap">
