@@ -4,6 +4,9 @@ import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
 import { isRecipeCategory } from './recipeCategories'
 import { slugify } from './utils'
 import { isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
+import { formatRecipeServings, numericServings } from './recipeServings'
+
+export { numericServings } from './recipeServings'
 
 export type DraftFields = Pick<QueuedRecipe, 'title' | 'cuisine' | 'category' | 'ingredients' | 'instructions' | 'imageURL' | 'sourceURL' | 'description' | 'cookNotes' | 'servings' | 'prepTime' | 'cookTime'>
 export type DraftIssue = { field: keyof DraftFields; rowIndex?: number; message: string }
@@ -15,13 +18,6 @@ export function createBlankManualDraft(): DraftFields {
 
 export function splitIngredientLines(text: string): string[] {
   return text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).filter(Boolean)
-}
-
-export function numericServings(value: string): number | undefined {
-  const trimmed = value.trim()
-  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) return undefined
-  const count = Number(trimmed)
-  return Number.isFinite(count) && count > 0 ? count : undefined
 }
 
 export function isDraftDuration(value: string): boolean {
@@ -76,7 +72,9 @@ export function validateManualDraft(draft: DraftFields, boundary: 'queue' | 'pub
   if (value.cookNotes !== undefined && !isValidCookNotes(value.cookNotes)) {
     error('cookNotes', `Use plain text with at most ${MAX_COOK_NOTES_LENGTH.toLocaleString()} characters.`)
   }
-  if (value.servings && numericServings(value.servings) === undefined) error('servings', 'Enter one positive servings count, such as 4 or 2.5; leave unknown servings blank.')
+  const servings = numericServings(value.servings)
+  if (value.servings && servings === undefined) error('servings', 'Enter one positive servings count, such as 4 or 2.5; leave unknown servings blank.')
+  if (servings !== undefined) value.servings = formatRecipeServings(servings)
   for (const field of ['prepTime', 'cookTime'] as const) {
     if (value[field] && !isDraftDuration(value[field])) error(field, 'Use a nonnegative duration such as 0 min, 30 min or 1 hr 15 min. Leave unknown times blank.')
   }

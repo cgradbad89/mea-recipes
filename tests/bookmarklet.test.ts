@@ -6,8 +6,8 @@ import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipe
 import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
 
 let dom: JSDOM
-function launch(html = nachosHtml) {
-  dom = new JSDOM(html, { url: 'https://recipes.example/authenticated/nachos?auth_token=secret#private', runScripts: 'outside-only' })
+function launch(html = nachosHtml, url = 'https://recipes.example/authenticated/nachos?auth_token=secret#private') {
+  dom = new JSDOM(html, { url, runScripts: 'outside-only' })
   Object.defineProperty(dom.window, 'TextEncoder', { value: TextEncoder })
   const popup = { postMessage: vi.fn(), closed: false, location: { href: '' } }
   const open = vi.spyOn(dom.window, 'open').mockReturnValue(popup as never)
@@ -17,6 +17,24 @@ function launch(html = nachosHtml) {
 }
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => { dom?.window.close(); vi.useRealTimers() })
+
+const nytRecipeUrl = 'https://cooking.nytimes.com/recipes/synthetic-beans'
+const genericRecipe = '<script type="application/ld+json">{"@type":"Recipe","name":"Synthetic Beans"}</script>'
+const visibleRecipe = '<h1>Synthetic Beans</h1><h2>Ingredients</h2><p>1 cup beans</p><h2>Instructions</h2><p>Simmer the beans.</p>'
+function syntheticNytState(url = nytRecipeUrl, tip = 'Rinse the beans.') {
+  const state = { props: { pageProps: { scoopRecipe: {
+    url,
+    tips: [
+      { details: { doc: { type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: tip }] },
+        { type: 'paragraph', children: [{ type: 'text', text: 'Then ' }, { type: 'text', text: 'drain well.' }] },
+      ] } }, privateNotes: ['Synthetic private state adjacent to a tip'] },
+      { details: { doc: [{ type: 'paragraph', content: [{ type: 'text', text: 'Serve warm.' }] }] } },
+    ],
+    cookingNotes: ['Synthetic reader state'], privateNotes: ['Synthetic private state'],
+  }, otherState: 'Synthetic unrelated state' } } }
+  return `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(state)}</script>`
+}
 
 describe('production bookmarklet transport', () => {
   it('captures the full authenticated 13/7 fixture without body/history query parameters or credentials', () => {
@@ -69,6 +87,83 @@ describe('production bookmarklet transport', () => {
     expect(capture.cookNotes).toBe(syntheticCookNotes)
     expect(capture.capturedHtml).not.toMatch(/Recipe Tips|Use lime zest|A reader comment|A reader review/)
     for (const row of [...nachosIngredients, ...nachosInstructions]) expect(capture.capturedHtml).toContain(row)
+  })
+
+  it('reads only the current NYT recipe tip documents, without exposing other state or private notes', () => {
+    const html = genericRecipe + syntheticNytState('/recipes/synthetic-beans') + `<main>${visibleRecipe}
+      <section><h2>Private Notes</h2><h3>Tips</h3><p>Private draft</p></section>
+      <section><h2>Cooking Notes</h2><h3>Pro Tips</h3><p>Reader annotation</p></section></main>`
+    const { capture } = launch(html, nytRecipeUrl + '?from=search')
+    expect(capture.cookNotes).toBe('Rinse the beans.\n\nThen drain well.\n\nServe warm.')
+    expect(capture.capturedHtml).not.toMatch(/Rinse the beans|Synthetic (?:reader|private|unrelated) state/)
+  })
+
+  it.each([
+    [nytRecipeUrl, 'https://cooking.nytimes.com/recipes/synthetic-other'],
+    [nytRecipeUrl, 'https://other.example/recipes/synthetic-beans'],
+    ['https://example.test/recipes/synthetic-beans', 'https://example.test/recipes/synthetic-beans'],
+  ])('uses visible tips for %s when embedded tips claim %s', (page, embedded) => {
+    const html = genericRecipe + syntheticNytState(embedded) + `<main>${visibleRecipe}<h2>Tips</h2><p>Use fresh herbs.</p></main>`
+    const { capture } = launch(html, page)
+    expect(capture.cookNotes).toBe('Use fresh herbs.')
+    expect(capture.capturedHtml).not.toMatch(/Rinse the beans|Use fresh herbs/)
+  })
+
+  it.each(['\fHidden control', 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1)])('omits invalid or oversized embedded tips without losing the recipe', value => {
+    const { capture } = launch(genericRecipe + syntheticNytState(nytRecipeUrl, value) + `<main>${visibleRecipe}</main>`, nytRecipeUrl)
+    expect(capture.type).toBe('mea-bookmarklet-capture')
+    expect(capture.cookNotesOmitted).toBe(true)
+    expect(capture).not.toHaveProperty('cookNotes')
+    expect(capture.capturedHtml).toContain('Simmer the beans.')
+  })
+
+  it.each(['Tips', 'Notes', 'Recipe Tips', "Cook's Tips", 'Chef’s Tips', 'Pro Tips', 'Expert Tips'])(
+    'extracts visible %s before the next same-level heading on a single-recipe page', label => {
+      const { capture } = launch(genericRecipe + `<main>${visibleRecipe}
+        <div><h2>${label}</h2><p>Use <em>fresh</em> herbs.</p></div>
+        <h3>Make ahead</h3><p>Chill the beans.</p><p hidden>Hidden text</p>
+        <section class="reviews"><p>A reader review.</p></section>
+        <section class="private-notes"><p>A private annotation.</p></section>
+        <div><h2>Storage</h2><p>Keep refrigerated.</p></div></main>`)
+      expect(capture.cookNotes).toBe('Use fresh herbs.\n\nMake ahead\n\nChill the beans.')
+      expect(capture.capturedHtml).toContain('Keep refrigerated.')
+      expect(capture.capturedHtml).not.toMatch(/Use fresh herbs|Chill the beans|private annotation|reader review/)
+    },
+  )
+
+  it('keeps real comments out when a comment-like wrapper also contains the whole recipe', () => {
+    const { capture } = launch(genericRecipe + `<main><div class="comments">${visibleRecipe}
+      <h2>Expert Tips</h2><p>Drain thoroughly.</p><h2>Cooking Notes</h2>
+      <h3>Tips</h3><p>Unmarked reader advice.</p>
+      <div class="comment"><p class="comment-content">Synthetic reader comment.</p></div></div></main>`)
+    expect(capture.cookNotes).toBe('Drain thoroughly.')
+    expect(capture.capturedHtml).toContain('Simmer the beans.')
+    expect(capture.capturedHtml).not.toContain('Synthetic reader comment.')
+    expect(capture.topComments).toEqual(['Synthetic reader comment.'])
+  })
+
+  it('does not use generic tips when the number of recipes is unknown or ambiguous', () => {
+    for (const structured of ['', genericRecipe.repeat(2)]) {
+      const { capture } = launch(structured + `<main>${visibleRecipe}<h2>Tips</h2><p>Example tip.</p></main>`)
+      expect(capture).not.toHaveProperty('cookNotes')
+      dom.window.close()
+    }
+  })
+
+  it('matches Expert Tips inside a Recipe card and skips unmarked reader notes under it', () => {
+    const { capture } = launch(`<main itemtype="https://schema.org/Recipe">${visibleRecipe}<section>
+      <h2>Expert Tips</h2><p>Rinse the beans.</p><h3>Cooking Notes</h3><p>Reader advice.</p></section></main>`)
+    expect(capture.cookNotes).toBe('Rinse the beans.')
+  })
+
+  it('preserves an array yield in the serialized evidence for import without publisher totals', () => {
+    const recipe = { ...nachosSource, recipeYield: ['8', '8-10 servings'], nutrition: {
+      calories: 300, proteinContent: 10, carbohydrateContent: 30, fatContent: 12, fiberContent: 6, sugarContent: 2,
+    } }
+    const { capture } = launch(`<script type="application/ld+json">${JSON.stringify(recipe)}</script>`)
+    const facts = extractSourceRecipeFacts(capture.capturedHtml)
+    expect(facts.recipe?.recipeYield).toEqual(recipe.recipeYield)
+    expect(facts.nutrition).toBeUndefined()
   })
 
   it.each([

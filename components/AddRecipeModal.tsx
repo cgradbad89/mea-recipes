@@ -75,9 +75,14 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue, on
   const save = async () => {
     if (saveLock.current || phase === 'saved') return
     if (!authValid) { setError('Sign in again with the original account to save this draft. Entries remain only in this open dialog.'); return }
-    // Imports keep their existing staging contract. New manual validation is not
-    // retroactively imposed on AI-imported queue records.
-    const result = mode === 'manual' ? validation : { value: draft, errors: draft.title.trim() ? [] : [{ field: 'title' as const, message: 'Title is required' }] }
+    // Imported rows can still be staged under their existing contract.
+    const result = mode === 'manual' ? validation : {
+      value: { ...draft, servings: validation.value.servings },
+      errors: [
+        ...(draft.title.trim() ? [] : [{ field: 'title' as const, message: 'Title is required' }]),
+        ...validation.errors.filter(issue => issue.field === 'servings'),
+      ],
+    }
     setIssues(result.errors)
     if (result.errors.length) return
     if (mode === 'manual' && content.length > 64_000) { setIssues([{ field: 'instructions', message: 'Serialized content exceeds 64,000 characters. Shorten the draft before saving.' }]); return }

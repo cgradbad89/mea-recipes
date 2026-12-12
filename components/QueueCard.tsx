@@ -12,7 +12,8 @@ import { readCookingMethods } from '@/lib/cookingMethods'
 import PrivateComments from './PrivateComments'
 import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
 import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
-import { inspectRecipeRoundTrip, numericServings, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
+import { inspectRecipeRoundTrip, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
+import { formatRecipeServings, numericServings } from '@/lib/recipeServings'
 
 export function QueueCard({
   item, uid, onCommitted, onPublish, onDiscard
@@ -40,7 +41,8 @@ export function QueueCard({
   const actionLock = useRef(false)
   const currentOwner = useRef<string | undefined>(uid)
   const serialize = (value: DraftFields) => buildRecipeContent({ ...value, status: 'pending' })
-  const content = serialize(draft)
+  const servings = numericServings(draft.servings)
+  const content = serialize({ ...draft, servings: servings === undefined ? draft.servings : formatRecipeServings(servings) })
   const roundTrip = inspectRecipeRoundTrip(draft, serialize)
   // null = idle, 'saving' = writing recipe doc, 'nutrition' = computing nutrition
   const [publishStage, setPublishStage] = useState<null | 'saving' | 'nutrition'>(null)
@@ -63,7 +65,8 @@ export function QueueCard({
     if (!user || user.uid !== uid) { setEditError('Sign in again with the original account to save this draft.'); return }
     // Validate changed fields without imposing new manual minima on untouched
     // historical/imported drafts. Unsupported round trips may still be staged.
-    const editedIssues = validateManualDraft(draft, 'queue').errors.filter(issue =>
+    const validation = validateManualDraft(draft, 'queue')
+    const editedIssues = validation.errors.filter(issue =>
       JSON.stringify(draft[issue.field]) !== JSON.stringify(editSnapshot.current[issue.field]))
     setIssues(editedIssues)
     if (editedIssues.length) { setEditError('Correct the highlighted fields before saving your changes.'); return }
@@ -74,10 +77,12 @@ export function QueueCard({
       const { cookNotes, ...editedDraft } = draft
       await updateQueueItem(uid, item.id!, {
         ...editedDraft,
+        servings: validation.value.servings,
         ...(cookNotes !== editSnapshot.current.cookNotes ? { cookNotes } : {}),
         suggestedCookingMethods: methods.picker.suggestions,
         ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
+      setDraft(current => ({ ...current, servings: validation.value.servings }))
       setEditing(false)
     } catch (error) {
       setEditError(error instanceof Error ? error.message : 'Couldn’t save your changes. Please try again.')
@@ -128,7 +133,7 @@ export function QueueCard({
         hasImage: imageURL ? 'true' : 'false',
         created: new Date().toString(),
         modified: new Date().toString(),
-        ...(numericServings(updatedItem.servings) !== undefined ? { servings: numericServings(updatedItem.servings) } : {}),
+        ...(servings !== undefined ? { servings } : {}),
         ...(updatedItem.prepTime ? { prepTime: updatedItem.prepTime } : {}),
         ...(updatedItem.cookTime ? { cookTime: updatedItem.cookTime } : {}),
         ...(cookingStepIngredientMap ? { cookingStepIngredientMap } : {}),

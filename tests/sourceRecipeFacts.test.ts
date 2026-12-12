@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { extractSourceRecipeFacts, normalizeRecipeImageUrl, publisherNutritionFromStructuredData } from '@/lib/sourceRecipeFacts'
+import { numericServings } from '@/lib/recipeServings'
 
 const completeNutrition = {
   calories: '500 calories',
@@ -64,6 +65,18 @@ describe('source recipe facts', () => {
   it('rejects ambiguous nutrition strings or a missing serving count', () => {
     expect(publisherNutritionFromStructuredData({ ...completeNutrition, calories: 'about 500 calories', recipeYield: 4 })).toBeUndefined()
     expect(publisherNutritionFromStructuredData(completeNutrition)).toBeUndefined()
+  })
+
+  it.each([
+    { recipeYield: '8-10 servings' },
+    { recipeYield: ['8', '8-10 servings'] },
+    { recipeYield: ['a crowd', '8–10', '12 people'] },
+  ])('accepts the draft yield but keeps publisher nutrition ineligible for $recipeYield', ({ recipeYield }) => {
+    const facts = extractSourceRecipeFacts(recipeJson({ '@type': 'Recipe', recipeYield, nutrition: completeNutrition }))
+    expect(facts.recipe?.recipeYield).toEqual(recipeYield)
+    expect(numericServings(facts.recipe?.recipeYield)).toBe(8)
+    expect(facts.nutrition).toBeUndefined()
+    expect(publisherNutritionFromStructuredData({ ...completeNutrition, recipeYield })).toBeUndefined()
   })
 
   it('handles multiple JSON-LD blocks and @graph while tolerating malformed metadata', () => {

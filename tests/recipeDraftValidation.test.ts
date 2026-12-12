@@ -26,9 +26,22 @@ describe('manual authoring validation', () => {
     expect(result.value.ingredients).toEqual(ingredients)
     expect(result.warnings[0].message).toContain('2 blank')
   })
-  it.each(['0', '-2', '2-4', 'serves 4', 'NaN', 'Infinity', '1e3'])('rejects ambiguous/invalid servings %s', servings => {
+  it.each(['0', '0 servings', '-2', 'a crowd', 'NaN', 'Infinity', '1e3', '1/0'])('rejects invalid typed servings %s', servings => {
     expect(numericServings(servings)).toBeUndefined()
     expect(validateManualDraft({ ...manualRecipeFixture, servings }, 'queue').errors.some(issue => issue.field === 'servings')).toBe(true)
+  })
+  it.each([
+    ['4 servings', 4], ['8-10 servings', 8], ['8–10', 8], ['8 to 10', 8], ['Serves 4 to 6', 4],
+    ['2 to 4 servings', 2], ['4 servings (1 cup each)', 4], ['9x13 pan, serves 8', 8],
+    ['1 1/2 servings', 1.5], ['2.5', 2.5], ['Makes 2 dozen', 24],
+    ['pan 9 in., 3 portions', 3], ['6—4 people', 4],
+  ])('normalizes %s to %s in both draft boundaries', (servings, expected) => {
+    expect(numericServings(servings)).toBe(expected)
+    for (const boundary of ['queue', 'publish'] as const) {
+      const result = validateManualDraft({ ...manualRecipeFixture, servings }, boundary)
+      expect(result.errors).toEqual([])
+      expect(result.value.servings).toBe(String(expected))
+    }
   })
   it('preserves positive decimals and unknown servings without a default', () => {
     expect(numericServings(' 2.5 ')).toBe(2.5)

@@ -73,15 +73,45 @@ function launchBookmarklet(
     const articles = document.querySelectorAll('article')
     const root = scopes.length === 1 ? scopes[0] : mains.length === 1 ? mains[0] : articles.length === 1 ? articles[0] : document.body
     const excluded = 'script,style,noscript,template,form,input,textarea,select,button,nav,header,footer,aside,[hidden],[aria-hidden="true"],[contenteditable]'
+    const privateNotes = '.private-notes,.personal-notes,.viewer-notes,[data-private],[data-testid*="private-note" i],[aria-label="Private Notes" i]'
     const commentBodies = '.comment-content,.comment-text,.review-text,.review-body,[data-testid="note-text"],[itemprop~="reviewBody"],[itemprop~="commentText"],[itemprop~="comment"] [itemprop~="text"]'
-    const commentContainers = '#comments,.comments,.comment,.reviews,.review,[itemprop~="review"],[itemprop~="comment"],[id^="comment-"],[data-comment-id]'
+    const commentContainers = '#comments,.comments,.comment,#reviews,.reviews,.review,#cooking-notes,.cooking-notes,.reader-notes,[aria-label="Cooking Notes" i],[itemprop~="review"],[itemprop~="comment"],[id^="comment-"],[data-comment-id]'
     const commentScopes = commentContainers + ',' + commentBodies
-    let noteBlocks = new Set<Element>()
+    const wprm = '.wprm-recipe-container'
+    const tasty = '.tasty-recipes'
+    const recipeScope = '[itemtype~="https://schema.org/Recipe"],[itemtype~="http://schema.org/Recipe"]'
+    const noteScopes = `${wprm},${tasty},${recipeScope}`
+    const cards = Array.from(document.querySelectorAll(noteScopes)).filter(card => !card.parentElement?.closest(noteScopes))
+    const headingSelector = 'h1,h2,h3,h4,h5,h6'
+    const recipeIngredients = '[itemprop~="recipeIngredient"],.wprm-recipe-ingredients,.tasty-recipes-ingredients'
+    const recipeInstructions = '[itemprop~="recipeInstructions"],.wprm-recipe-instructions,.tasty-recipes-instructions'
+    const ingredientsLabel = /^ingredients\s*:?$/i
+    const instructionsLabel = /^(?:instructions|preparation|directions|method|steps|how to make)\s*:?$/i
+    const commentWrappers = new WeakMap<Element, boolean>()
+    function isCommentScope(element: Element) {
+      if (!element.matches(commentScopes)) return false
+      const cached = commentWrappers.get(element)
+      if (cached !== undefined) return cached
+      const headings = Array.from(element.querySelectorAll(headingSelector), heading => heading.textContent?.trim() || '')
+      const wrapsRecipe = element.contains(root) || cards.some(card => element.contains(card)) || Boolean(
+        (element.querySelector(recipeIngredients) || headings.some(label => ingredientsLabel.test(label))) &&
+        (element.querySelector(recipeInstructions) || headings.some(label => instructionsLabel.test(label))),
+      )
+      commentWrappers.set(element, !wrapsRecipe)
+      return !wrapsRecipe
+    }
+    function insideCommentScope(element: Element | null) {
+      for (let node = element?.closest(commentScopes); node; node = node.parentElement?.closest(commentScopes)) {
+        if (isCommentScope(node)) return true
+      }
+      return false
+    }
+    let noteBlocks = new Set<Node>()
     function visibleText(node: Node): string {
+      if (noteBlocks.has(node)) return '\n'
       if (node.nodeType === 3) return node.textContent || ''
       if (!(node instanceof Element)) return ''
-      if (noteBlocks.has(node)) return '\n'
-      if (node.matches(excluded) || node.closest(commentScopes)) return ''
+      if (node.matches(excluded) || node.closest(privateNotes) || insideCommentScope(node)) return ''
       const style = getComputedStyle(node)
       if (style.display === 'none' || style.visibility === 'hidden') return ''
       const block = /^(P|DIV|SECTION|ARTICLE|MAIN|LI|H[1-6]|BR|TR)$/.test(node.tagName)
@@ -100,34 +130,72 @@ function launchBookmarklet(
     } catch {
       notesOmitted = true
     }
+    try {
+      const tips = readNytTips()
+      if (tips) {
+        notesOmitted = forbiddenNoteControls.test(tips)
+        cookNotes = notesOmitted ? '' : tips
+      }
+    } catch {
+      // Malformed or unavailable NYT data can still use visible recipe tips.
+    }
+
+    function readNytTips() {
+      if (source.hostname !== 'cooking.nytimes.com') return ''
+      const embedded = document.querySelector('script#__NEXT_DATA__')?.textContent
+      if (!embedded) return ''
+      // The only application-state exception is the publisher's tip documents.
+      // Next.js can retain the previous recipe's data after client navigation.
+      const recipe = JSON.parse(embedded)?.props?.pageProps?.scoopRecipe
+      if (typeof recipe?.url !== 'string' || !recipe.url || !Array.isArray(recipe.tips)) return ''
+      const url = new URL(recipe.url, source.origin)
+      if (url.origin !== source.origin || url.pathname !== source.pathname) return ''
+
+      function readDocument(node: unknown, depth = 0): string {
+        if (depth > 32 || !node || typeof node !== 'object') return ''
+        if (Array.isArray(node)) return node.map(child => readDocument(child, depth + 1)).join('')
+        const { type, text, content, children } = node as Record<string, unknown>
+        if (type === 'text') return typeof text === 'string' ? text : ''
+        if (type === 'hardBreak' || type === 'hard_break') return '\n'
+        if (type !== 'paragraph' && type !== 'doc') return ''
+        const result = readDocument(content ?? children, depth + 1)
+        return type === 'paragraph' ? `${result}\n\n` : result
+      }
+      // Check controls before trimming; trim() can erase prohibited characters.
+      const text = recipe.tips.map((tip: { details?: { doc?: unknown } } | null) => readDocument(tip?.details?.doc)).join('\n\n')
+      return forbiddenNoteControls.test(text) ? text : text.replace(/\n{3,}/g, '\n\n').trim()
+    }
 
     function readCookNotes() {
-      const blocks = new Set<Element>()
+      const blocks = new Set<Node>()
       const texts: string[] = []
       let invalid = false
-      const wprm = '.wprm-recipe-container'
-      const tasty = '.tasty-recipes'
-      const recipeScope = '[itemtype~="https://schema.org/Recipe"],[itemtype~="http://schema.org/Recipe"]'
-      const noteScopes = `${wprm},${tasty},${recipeScope}`
-      const cards = Array.from(document.querySelectorAll(noteScopes)).filter(card => !card.parentElement?.closest(noteScopes))
-      if (cards.length !== 1 || recipes.length > 1) return { blocks, text: '', invalid }
-
-      const notesExcluded = '[itemprop~="comment"],[itemprop~="review"],[itemprop~="aggregateRating"],[role="button"],#comments,.comments,.comment,.comment-content,.reviews,.review,.personal-notes,.viewer-notes,[data-private]'
-      const notesLabel = /^(?:(?:cook|recipe|chef(?:’s|'s)?) )?(?:notes|tips)\s*:?$/i
-      const recipeRows = '[itemprop~="recipeIngredient"],[itemprop~="recipeInstructions"],.wprm-recipe-ingredients,.wprm-recipe-instructions,.tasty-recipes-ingredients,.tasty-recipes-instructions'
-      const recipeRowsLabel = /^(?:ingredients|instructions|preparation|directions|method|steps|how to make)\s*:?$/i
-      const headingSelector = ':scope > :is(h2,h3,h4,h5,h6)'
+      if (cards.length > 1 || recipes.length > 1 || (!cards.length && recipes.length !== 1)) return { blocks, text: '', invalid }
+      const notesExcluded = `[itemprop~="aggregateRating"],[role="button"],details:not([open]),${privateNotes}`
+      const notesLabel = /^(?:(?:(?:cook|chef)(?:[’']s)?|recipe)\s+(?:notes|tips)|(?:pro|expert)\s+tips|notes|tips)\s*:?$/i
+      const protectedHeading = /^(?:(?:private|personal|viewer|reader|cooking)\s+notes|(?:(?:reader|user)\s+)?(?:comments|reviews))\s*:?$/i
+      const recipeRows = recipeIngredients + ',' + recipeInstructions
       const card = cards[0]
+      const protectedBlocks = new Set<Node>()
+      const labelText = (heading: Element) => (heading.textContent || '').replace(/\s+/g, ' ').trim()
+      const level = (heading: Element) => Number(heading.tagName.slice(1))
 
       function visibleNoteStyle(element: Element) {
-        if (element.matches(`${excluded},${notesExcluded}`) || element.closest(commentScopes)) return
+        if (element.matches(`${excluded},${notesExcluded}`) || insideCommentScope(element)) return
         const style = getComputedStyle(element)
         if (style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)) return style
       }
 
-      function formatNotes(body: Element, label: Element | null) {
+      function noteVisible(element: Element | null) {
+        if (!element) return false
+        for (let node: Element | null = element; node; node = node.parentElement) if (!visibleNoteStyle(node)) return false
+        return true
+      }
+
+      function formatNotes(nodes: Node[], label: Element | null) {
         let invalidText = false
         function notesText(node: Node, preserveBreaks = false): string {
+          if (protectedBlocks.has(node)) return ''
           if (node.nodeType === 3) {
             const text = node.textContent || ''
             if (forbiddenNoteControls.test(text)) invalidText = true
@@ -152,17 +220,63 @@ function launchBookmarklet(
             : /^(P|DIV|SECTION|ARTICLE|BLOCKQUOTE|UL|OL|DL|DT|DD|H[1-6])$/.test(node.tagName)
           return block ? `\n\n${text.trim()}\n\n` : text
         }
-        const text = notesText(body).replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+        const text = nodes.map(node => notesText(node)).join('').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
         return { text, invalidText }
+      }
+
+      function addNotes(nodes: Node[], label: Element | null, extracted: Node[]) {
+        const formatted = formatNotes(nodes, label)
+        if (formatted.text || formatted.invalidText) for (const node of extracted) blocks.add(node)
+        if (formatted.text) texts.push(formatted.text)
+        if (formatted.invalidText) invalid = true
+      }
+      function hasRecipeRows(element: Element) {
+        return Boolean(element.matches(recipeRows) || element.querySelector(recipeRows) ||
+          Array.from(element.querySelectorAll(headingSelector)).some(heading => isRecipeHeading(heading.textContent?.trim() || '')))
+      }
+      function isRecipeHeading(text: string) {
+        return ingredientsLabel.test(text) || instructionsLabel.test(text)
+      }
+      function sectionNodes(scope: Element, start: Element, end?: Element) {
+        const follows = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+        const nodes: Node[] = []
+        function collect(parent: Node) {
+          for (const node of parent.childNodes) {
+            if (node === start || node === end) continue
+            if (node.contains(start) || (end && node.contains(end))) {
+              if (node instanceof Element && visibleNoteStyle(node)) collect(node)
+            } else if (follows(start, node) && (!end || follows(node, end))) nodes.push(node)
+          }
+        }
+        collect(scope)
+        return nodes
+      }
+
+      if (!card) {
+        const headings = Array.from(root.querySelectorAll(headingSelector)).filter(noteVisible)
+        let privateLevel = 0
+        for (const [index, heading] of headings.entries()) {
+          const currentLevel = level(heading)
+          if (privateLevel && currentLevel <= privateLevel) privateLevel = 0
+          if (privateLevel) continue
+          const label = labelText(heading)
+          if (protectedHeading.test(label)) { privateLevel = currentLevel; continue }
+          if (blocks.has(heading) || Array.from(blocks).some(node => node.contains(heading)) || !notesLabel.test(label)) continue
+          const end = headings.slice(index + 1).find(next => level(next) <= currentLevel ||
+            protectedHeading.test(labelText(next)) || isRecipeHeading(labelText(next)))
+          const nodes = sectionNodes(root, heading, end)
+          if (nodes.some(node => node instanceof Element && hasRecipeRows(node))) continue
+          addNotes(nodes, null, [heading, ...nodes])
+        }
+        return { blocks, text: invalid ? '' : texts.join('\n\n'), invalid }
       }
 
       const candidates = Array.from(card.querySelectorAll('.wprm-recipe-notes-container,.wprm-recipe-notes,.tasty-recipes-notes,section'))
       for (const block of candidates) {
         if (block.closest(noteScopes) !== card || Array.from(blocks).some(parent => parent.contains(block))) continue
         // Preserve the original evidence when a wrapper also owns recipe rows.
-        if (block.contains(root) || block.closest(recipeRows) || block.querySelector(recipeRows) ||
-          Array.from(block.querySelectorAll('h1,h2,h3,h4,h5,h6')).some(heading => recipeRowsLabel.test(heading.textContent?.trim() || ''))) continue
-        const heading = block.querySelector(headingSelector)
+        if (block.contains(root) || block.closest(recipeRows) || hasRecipeRows(block)) continue
+        const heading = block.querySelector(':scope > :is(h2,h3,h4,h5,h6)')
         const label = heading && visibleNoteStyle(heading) && notesLabel.test(heading.textContent?.trim() || '') ? heading : null
         let body: Element | null = null
         if (card.matches(wprm)) {
@@ -171,15 +285,15 @@ function launchBookmarklet(
         }
         if (card.matches(tasty) && block.matches('.tasty-recipes-notes')) body = block
         if (card.matches(recipeScope) && block.tagName === 'SECTION' && label) body = block
-        if (!body) continue
-
-        let element: Element | null = body
-        while (element && visibleNoteStyle(element)) element = element.parentElement
-        if (element) continue
-        const formatted = formatNotes(body, label)
-        if (formatted.text || formatted.invalidText) blocks.add(block)
-        if (formatted.text) texts.push(formatted.text)
-        if (formatted.invalidText) invalid = true
+        if (!body || !noteVisible(body)) continue
+        const headings = Array.from(body.querySelectorAll(headingSelector)).filter(noteVisible)
+        for (const [index, heading] of headings.entries()) {
+          if (!protectedHeading.test(labelText(heading))) continue
+          const end = headings.slice(index + 1).find(next => level(next) <= level(heading))
+          protectedBlocks.add(heading)
+          for (const node of sectionNodes(body, heading, end)) protectedBlocks.add(node)
+        }
+        addNotes([body], label, [block])
       }
       return { blocks, text: invalid ? '' : texts.join('\n\n'), invalid }
     }
@@ -234,7 +348,8 @@ function launchBookmarklet(
       }
       const ranked: { text: string; votes: number; rating: number }[] = []
       for (const body of document.querySelectorAll(commentBodies)) {
-        if (body.parentElement?.closest(commentBodies) || !shown(body)) continue
+        const parentBody = body.parentElement?.closest(commentBodies)
+        if (!isCommentScope(body) || body.closest(privateNotes) || (parentBody && isCommentScope(parentBody)) || !shown(body)) continue
         const text = Array.from(plain(body).replace(/(?:https?:\/\/|www\.)\S+|\b[^\s@]+@[^\s@]+\.[^\s@]+/gi, '').replace(/\s+/g, ' ').trim()).slice(0, 500).join('')
         if (!text || forbiddenNoteControls.test(text)) continue
         const container = body.closest('.comment,.review,[itemprop~="review"],[itemprop~="comment"],[data-comment-id],[id^="comment-"]')

@@ -424,12 +424,14 @@ canonical method array on the shared recipe.
 Queue editing uses the same structured row editor as Add Recipe; it never joins/splits untouched
 instruction rows. Changed fields are validated before a queue edit is saved; unchanged legacy/import
 values are retained for review rather than subjected to new manual minima. Description/source notes, Cook Notes, source URL, prep/cook and servings are editable.
-`QueuedRecipe.servings` remains a string. Before publication a supplied single finite positive decimal
-count is forwarded as existing numeric `Recipe.servings`, while the original `Serves:` representation
-remains in content. Blank is unknown; ranges/prose require explicit correction, never `parseFloat`
-or an invented default. The shared write boundary also rejects nonfinite/nonpositive numeric counts.
+`QueuedRecipe.servings` stores a decimal string. Ingest and draft validation prefer a count attached
+to a servings label and use the low end of ranges. Fractions and dozens are supported. JSON-LD yield
+arrays supply the first parseable entry. Unparseable imports stage with a blank yield. Typed values
+must be blank or resolve to a positive count. Queue publishes the same count in `Serves:` and numeric
+`Recipe.servings`. The shared write boundary rejects nonfinite and nonpositive numeric counts.
 Publisher-provided nutrition remains authoritative; otherwise the existing engine uses recipe-level
-servings before existing nutrition/default behavior. No historical servings backfill is performed.
+servings before existing nutrition/default behavior. Publisher nutrition still requires a trusted
+scalar yield to derive totals. Ranges and yield arrays are ineligible.
 Queue category strings intentionally remain tolerant (`blank`/legacy/invalid) because this is
 the review boundary, but publishing to `recipes/{id}` requires an explicit canonical category.
 **`createdAt` must be a real Firestore Timestamp** (`serverTimestamp()`): `getQueue` reads with
@@ -606,7 +608,7 @@ retained as historical data and are not modified or deleted by this app.
    currently authenticated source browser. It prefers a unique generic Recipe scope, then a
    unique main/article, then visible body text for ingredient and instruction evidence. Scripts,
    application-state properties, forms, hidden text, cookies, storage and authentication tokens
-   are excluded. Captured attribution/image URLs omit queries/fragments and disallow embedded
+   are excluded, with the narrow NYT Cooking tips exception below. Captured attribution/image URLs omit queries/fragments and disallow embedded
    credentials. Capture opens `/queue?capture=1&nonce=<128-bit random hex>` and sends the body only
    by `postMessage` to the explicit `https://mea-recipes.vercel.app` origin. Queue validates V1,
    nonce, `event.source === window.opener`, HTTP(S) attribution and matching message origin,
@@ -624,6 +626,13 @@ retained as historical data and are not modified or deleted by this app.
 
    The bookmarklet separately captures Cook Notes from a labeled Notes or Tips section inside one
    Recipe microdata scope, or the notes block of a single WP Recipe Maker or Tasty Recipes card.
+   With a single Recipe JSON-LD entity and no supported card, capture reads visible notes and tips
+   by heading until the next heading at the same or higher level, stopping earlier at recipe rows
+   or reader/private notes. Tip labels include Recipe Tips, Cook's Tips, Chef's Tips, Pro Tips and
+   Expert Tips. On `cooking.nytimes.com`, the sole embedded app data exception is publisher tip
+   text under `#__NEXT_DATA__` → `props.pageProps.scoopRecipe.tips[].details.doc`. Capture checks
+   that the embedded recipe URL matches the current origin and path before reading its tips.
+   Stale or missing NYT tips use the visible heading rules.
    Notes preserve publisher wording, visible line and paragraph breaks, and list markers as plain
    text. The bookmarklet excludes hidden content, comment/review blocks, controls, and marked private
    annotations. Recognized note blocks are excluded
@@ -635,7 +644,10 @@ retained as historical data and are not modified or deleted by this app.
    Cook Notes have the same 4,000-character limit as the description and remain outside flat `content`,
    manual attribution, personal notes and Cooking Mode. Invalid or oversized notes are omitted whole.
    If optional extraction fails, the bookmarklet retains the original fallback evidence. The recipe
-   can still import, with a notice to add the notes in Queue review. Recopy the bookmarklet on a computer to capture notes. If URL import fails in Add Recipe, Use Paste Text opens its existing draft and preserves the URL.
+   can still import, with a notice to add the notes in Queue review. A successful capture with no notes
+   or omission shows “No tips or notes found on this page.” Saved V1 bookmarklets continue to send
+   captures. Recopy the bookmarklet on a computer for the new tips extraction. If URL import fails
+   in Add Recipe, Use Paste Text opens its existing draft and preserves the URL.
 
    **Source precedence:** a single Recipe entity's fully valid nonempty ingredient array and
    instruction tree are authoritative independently. Rows retain text apart from surrounding
@@ -679,7 +691,7 @@ retained as historical data and are not modified or deleted by this app.
 
    Manual queue validation requires a usable title, one non-header ingredient and one preparation
    action; a blank category may stage but a supplied value must be canonical. Publication requires
-   a canonical category. Optional servings accept one positive finite decimal; times accept strict
+   a canonical category. Optional servings accept a positive count or a parseable yield; times accept strict
    parser-compatible nonnegative durations, including `0 min`. Limits: title 300, cuisine 100,
    description 4,000, servings/prep/cook 100, URLs 2,048 characters; ingredients 200 × 2,000 and
    instructions 150 × 4,000; serialized content 64,000 characters and draft payload 900,000 UTF-8
@@ -2179,8 +2191,8 @@ retained as historical data and are not modified or deleted by this app.
   transmits the authenticated browser's recipe evidence into the existing Queue; attribution is
   not re-fetched. Existing installed bookmarklets must be replaced with the current copied code.
   Browsers/sites that block bookmarklets, popups, opener access (including COOP), or the handshake
-  fail clearly; they never silently fetch an unauthenticated copy. Hidden/application-state data
-  is deliberately excluded. Source/image query strings and fragments are omitted for privacy,
+  fail clearly; they never silently fetch an unauthenticated copy. The embedded NYT Cooking publisher
+  tips above are the sole exception for hidden or application-state data. Source/image query strings and fragments are omitted for privacy,
   so query-dependent attribution/image URLs may need manual correction during existing review.
   Actual authenticated NYT markup and production model behavior were not exercised by the
   synthetic regression suite. The fixed current capture omission, JSON-LD row loss, and

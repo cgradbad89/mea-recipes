@@ -72,9 +72,12 @@ export function recipeEvidenceFromJsonLd(value: unknown): Record<string, unknown
     const result: Record<string, unknown>[] = []
     if (type === 'Recipe' || (Array.isArray(type) && type.includes('Recipe'))) {
       const r: Record<string, unknown> = { '@type': 'Recipe' }
-      for (const key of ['name', 'description', 'recipeCuisine', 'recipeCategory', 'recipeYield', 'prepTime', 'cookTime', 'totalTime']) {
+      for (const key of ['name', 'description', 'recipeCuisine', 'recipeCategory', 'prepTime', 'cookTime', 'totalTime']) {
         if (v[key] !== undefined) r[key] = scalar(v[key])
       }
+      // Keep the original array shape so it cannot become a trusted scalar
+      // publisher nutrition multiplier after the bookmarklet serializes it.
+      if (v.recipeYield !== undefined) r.recipeYield = Array.isArray(v.recipeYield) ? v.recipeYield.map(scalar) : scalar(v.recipeYield)
       if (v.image !== undefined) r.image = image(v.image)
       if (v.recipeIngredient !== undefined) {
         r.recipeIngredient = Array.isArray(v.recipeIngredient) ? v.recipeIngredient.map(scalar) : null

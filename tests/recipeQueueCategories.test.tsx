@@ -273,9 +273,9 @@ it('preserves the full 13/7 source in actual QueueCard review/save/publication h
   render(<QueueCard item={{ ...nachosQueue, id: 'queue-1' }} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
   expect(screen.getByText('Ingredients (13)')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
-  // The imported range remains intact until the reviewer explicitly chooses a count.
+  // A legacy draft may still show its original range before it is saved.
   expect((screen.getByLabelText('Servings') as HTMLInputElement).value).toBe('6 to 8 servings')
-  fireEvent.change(screen.getByLabelText('Servings'), { target: { value: '6' } })
+  fireEvent.change(screen.getByLabelText('Servings'), { target: { value: '6 servings' } })
   const fields = screen.getAllByRole('textbox') as (HTMLInputElement | HTMLTextAreaElement)[]
   expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Ingredient ')).map(field => field.value)).toEqual(nachosQueue.ingredients)
   expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Step ')).map(field => field.value)).toEqual(nachosQueue.instructions)
@@ -283,6 +283,7 @@ it('preserves the full 13/7 source in actual QueueCard review/save/publication h
   await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
   expect(mocks.updateQueueItem.mock.calls[0][2].ingredients).toEqual(nachosQueue.ingredients)
   expect(mocks.updateQueueItem.mock.calls[0][2].instructions).toEqual(nachosQueue.instructions)
+  expect(mocks.updateQueueItem.mock.calls[0][2].servings).toBe('6')
   fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
   await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
   const parsed = parseRecipeContent(mocks.publishQueuedRecipe.mock.calls[0][2].content)
@@ -325,8 +326,8 @@ describe('manual queue publication integrity', () => {
     await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
     expect(mocks.publishQueuedRecipe.mock.calls[0][2]).not.toHaveProperty('servings')
   })
-  it('blocks ambiguous servings before optional preparation or transaction', async () => {
-    manualCard({ servings: '4-6' })
+  it.each(['a crowd', '0 servings'])('blocks invalid servings %s before optional preparation or transaction', async servings => {
+    manualCard({ servings })
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
     expect((await screen.findByRole('alert')).textContent).toContain('positive servings count')
     expect(mocks.prepareCookingStepIngredientMap).not.toHaveBeenCalled()
@@ -362,13 +363,19 @@ describe('manual queue publication integrity', () => {
     expect(mocks.updateQueueItem).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Original source URL') as HTMLInputElement).value).toBe('javascript:alert(1)')
   })
-  it('retains an untouched legacy servings range while editing another draft field', async () => {
+  it('normalizes an untouched legacy servings range while editing another draft field', async () => {
     manualCard({ servings: '4 to 6 servings' })
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     fireEvent.change(screen.getByLabelText('Cuisine'), { target: { value: 'american' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
-    expect(mocks.updateQueueItem.mock.calls[0][2].servings).toBe('4 to 6 servings')
+    expect(mocks.updateQueueItem.mock.calls[0][2].servings).toBe('4')
+  })
+  it('publishes the low end of a legacy range without needing a separate save', async () => {
+    manualCard({ servings: 'Serves 4 to 6' })
+    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
+    await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce())
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2]).toMatchObject({ servings: 4, content: expect.stringContaining('Serves: 4') })
   })
 
   it('locks committed identity during cleanup retry and skips all enrichment/preparation on retry', async () => {

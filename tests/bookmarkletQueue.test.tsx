@@ -111,6 +111,8 @@ it.each([
   else expect(mocks.addToQueue.mock.calls[0][1].cookNotes).toBe(cookNotes)
   if (omitted) expect((await screen.findByRole('status')).textContent).toContain('The source Cook Notes could not be copied.')
   else expect(screen.queryByText(/could not be copied/)).toBeNull()
+  if (!omitted && !cookNotes) expect(await screen.findByText('No tips or notes found on this page')).toBeTruthy()
+  else expect(screen.queryByText('No tips or notes found on this page')).toBeNull()
   expect(JSON.stringify(ack.mock.calls)).not.toContain('MEA-only-token')
 })
 
@@ -127,6 +129,25 @@ it('uses the existing Queue error for missing opener and refuses outdated URL-on
   expect((await screen.findByRole('alert')).textContent).toContain('outdated')
   expect(fetch).not.toHaveBeenCalled()
   expect(mocks.addToQueue).not.toHaveBeenCalled()
+})
+
+it('accepts a previously saved V1 bookmarklet envelope without optional notes fields', async () => {
+  const nonce = 'a'.repeat(32)
+  const opener = { postMessage: vi.fn() }
+  Object.defineProperty(window, 'opener', { configurable: true, value: opener })
+  window.history.replaceState({}, '', `/queue?capture=1&nonce=${nonce}`)
+  mocks.user = { uid: 'synthetic-user', getIdToken: async () => 'token' }
+  const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => nachosQueue })
+  vi.stubGlobal('fetch', fetch)
+  render(<QueuePage />)
+  window.dispatchEvent(new MessageEvent('message', {
+    source: opener as never,
+    origin: new URL(nachosQueue.sourceURL).origin,
+    data: { type: 'mea-bookmarklet-capture', version: 1, nonce, sourceURL: nachosQueue.sourceURL, capturedHtml: nachosHtml },
+  }))
+  expect(await screen.findByText('No tips or notes found on this page')).toBeTruthy()
+  expect(opener.postMessage).toHaveBeenCalledOnce()
+  expect(mocks.addToQueue).toHaveBeenCalledOnce()
 })
 
 it('refreshes the mounted catalog after queue publication', async () => {

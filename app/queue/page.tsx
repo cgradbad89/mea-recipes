@@ -48,7 +48,7 @@ export default function QueuePage() {
   const [queueError, setQueueError] = useState('')
   const [bmIngesting, setBmIngesting] = useState(false)
   const [bmError, setBmError] = useState('')
-  const [showCookNotesNotice, setShowCookNotesNotice] = useState(false)
+  const [cookNotesNotice, setCookNotesNotice] = useState('')
   const [toast, setToast] = useState<string | null>(null)
   const [actionError, setActionError] = useState('')
   const [capture, setCapture] = useState<BookmarkletCaptureV1 | null>(null)
@@ -139,7 +139,9 @@ export default function QueuePage() {
           sourceURL: capture.sourceURL,
         })
         if (active) {
-          setShowCookNotesNotice(capture.cookNotesOmitted === true)
+          setCookNotesNotice(capture.cookNotesOmitted
+            ? 'Recipe added to the queue. The source Cook Notes could not be copied. You can add them while reviewing the recipe.'
+            : capture.cookNotes?.trim() ? '' : 'No tips or notes found on this page')
           await loadQueue()
         }
       } catch (error) {
@@ -207,9 +209,9 @@ export default function QueuePage() {
         </p>
       )}
       {capture?.topCommentsOmitted && <p role="status">Top comments could not be copied. Recipe import continues without them.</p>}
-      {showCookNotesNotice && (
+      {cookNotesNotice && (
         <p role="status" className="mb-6 rounded-xl border border-amber/20 bg-amber/5 px-4 py-3 text-amber text-sm font-body">
-          Recipe added to the queue. The source Cook Notes could not be copied. You can add them while reviewing the recipe.
+          {cookNotesNotice}
         </p>
       )}
 

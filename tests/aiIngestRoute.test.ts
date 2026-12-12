@@ -78,6 +78,21 @@ describe('POST /api/ai-ingest', () => {
   })
 
   it.each([
+    { mode: 'generate', body: { generate: 'Cheese pasta' }, model: 'Makes 2 dozen', expected: '24' },
+    { mode: 'text', body: { text: parsedEvidence }, model: '1 1/2 servings', expected: '1.5' },
+    { mode: 'text with an unknown yield', body: { text: parsedEvidence }, model: 'a crowd', expected: '' },
+    { mode: 'html', body: { html: recipeHtml({ '@type': 'Recipe', recipeYield: ['a crowd', '8–10', '12'] }) }, model: '12', expected: '8' },
+    { mode: 'html with an unknown publisher yield', body: { html: recipeHtml({ '@type': 'Recipe', recipeYield: ['a crowd', ''] }) }, model: '12', expected: '' },
+    { mode: 'url', body: { url: 'https://recipes.example/pasta' }, model: '4 servings', expected: '4' },
+  ])('normalizes servings in $mode without blocking import', async ({ body, model, expected }) => {
+    mocks.generateAIObject.mockResolvedValueOnce({ ...parsedRecipe, servings: model })
+    if (body.url) mocks.safeFetchText.mockResolvedValueOnce({ ok: true, text: recipeHtml({ '@type': 'Recipe' }) })
+    const response = await POST(jsonRequest(body))
+    expect(response.status).toBe(200)
+    expect((await response.json()).servings).toBe(expected)
+  })
+
+  it.each([
     { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: 'x'.repeat(MAX_COOK_NOTES_LENGTH + 1) },
     { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: '\u000cInvalid text' },
     { html: '<main>Recipe</main>', sourceURL: 'https://recipes.example/one', cookNotes: { html: '<p>Note</p>' } },

@@ -12,6 +12,7 @@ import { load } from 'cheerio'
 import type { SourceRecipeFacts } from '@/lib/sourceRecipeFacts'
 import { suggestCookingMethods } from '@/lib/cookingMethods'
 import { isValidCookNotes } from '@/lib/cookNotes'
+import { formatRecipeServings, numericServings } from '@/lib/recipeServings'
 
 const AI_INGEST_MAX_BODY_BYTES = 2_000_000
 const MAX_URL_LENGTH = 2_048
@@ -118,6 +119,7 @@ export async function POST(req: NextRequest) {
         })
         return NextResponse.json({
           ...genParsed, title: genParsed.title || generate, sourceURL: '',
+          servings: formatRecipeServings(numericServings(genParsed.servings)),
           suggestedCookingMethods: suggestCookingMethods(genParsed.instructions),
         })
       } catch (err) {
@@ -201,6 +203,7 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({
         ...parsed,
+        servings: formatRecipeServings(numericServings(sourceFacts.recipe?.recipeYield ?? parsed.servings)),
         ingredients,
         instructions,
         suggestedCookingMethods: suggestCookingMethods(instructions),
