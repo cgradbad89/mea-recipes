@@ -1,11 +1,27 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const host = '127.0.0.1'
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+// Use one short-lived HTTP connection per local readiness probe. Node 24's
+// fetch can throw in Undici's socket priority setup while a server is starting.
+function probe(port: number, path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = get({ host, port, path, agent: false, signal: AbortSignal.timeout(1000) }, response => {
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', chunk => { body += chunk })
+      response.on('error', reject)
+      response.on('end', () => response.statusCode === 200 ? resolve(body) : reject(new Error('Service unavailable')))
+    })
+    request.on('error', reject)
+  })
+}
 
 // Hold every reservation until the whole set is allocated; the OS chooses distinct
 // ephemeral ports even when several Vitest workers start suites simultaneously.
@@ -111,12 +127,12 @@ export async function startFirestoreEmulator(projectID: string, rules?: string) 
       rememberJava()
       if (spawnError || emulator.exitCode !== null || emulator.signalCode !== null) break
       try {
-        const [response, hubResponse] = await Promise.all([
-          fetch(`http://${host}:${port}`, { signal: AbortSignal.timeout(1000) }),
-          fetch(`http://${host}:${hubPort}/emulators`, { signal: AbortSignal.timeout(1000) }),
+        const [, hubResponse] = await Promise.all([
+          probe(port, '/'),
+          probe(hubPort, '/emulators'),
         ])
-        const services = await hubResponse.json() as Record<string, { host?: string; port?: number; webSocketPort?: number }>
-        if (response.ok && hubResponse.ok && services.firestore?.host === host &&
+        const services = JSON.parse(hubResponse) as Record<string, { host?: string; port?: number; webSocketPort?: number }>
+        if (services.firestore?.host === host &&
             services.firestore.port === port && services.firestore.webSocketPort === websocketPort &&
             services.logging?.host === host && services.logging.port === loggingPort) {
           return { port, hubPort, loggingPort, websocketPort, directory, stop }

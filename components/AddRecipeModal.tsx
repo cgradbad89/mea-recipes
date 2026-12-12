@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X, Link2, FileText, Loader2, Check, PenLine } from 'lucide-react'
 import { addToQueue, buildRecipeContent } from '@/lib/queue'
 import { useAuth } from '@/lib/AuthContext'
@@ -38,7 +38,8 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
   const successRef = useRef<HTMLHeadingElement>(null)
   const busy = saving || phase === 'fetching'
   const authValid = Boolean(user && owner === user.uid)
-  useEffect(() => { onState(mode, dirty && phase !== 'saved', busy) }, [onState, mode, dirty, phase, busy])
+  // Publish guards before the newly rendered success controls can receive a click.
+  useLayoutEffect(() => { onState(mode, dirty && phase !== 'saved', busy) }, [onState, mode, dirty, phase, busy])
   useEffect(() => { alive.current = true; return () => { alive.current = false; requestId.current += 1 } }, [])
   useEffect(() => { if (phase === 'saved') successRef.current?.focus() }, [phase])
   useEffect(() => { if (error || issues.length) errorRef.current?.focus() }, [error, issues])
@@ -91,7 +92,7 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
   }
 
   return <div hidden={!active} role="tabpanel" id={`entry-${mode}`} aria-labelledby={`tab-${mode}`} aria-busy={busy}>
-    {!authValid && <p role="alert" className="text-amber text-sm font-body mb-4">Sign in again with the original account to continue. This draft remains only in this open dialog.</p>}
+    {!authValid && <p role="alert" className="text-amber text-sm font-body mb-4">{owner ? 'Sign in again with the original account to continue. This draft remains only in this open dialog.' : 'Sign in before starting a recipe you want to save. Close this dialog to sign in.'}</p>}
     {phase === 'saved' ? <div className="text-center py-10 space-y-4">
       <Check size={32} className="text-amber mx-auto" /><h3 ref={successRef} tabIndex={-1} className="font-display text-3xl">Added to review queue</h3>
       <p className="draft-help">Your recipe is saved for review. Publish it from the queue when you’re ready.</p>

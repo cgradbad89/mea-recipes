@@ -60,6 +60,13 @@ afterEach(() => {
 })
 
 describe('AddRecipeModal category review', () => {
+  it('gives a first-time signed-out visitor a way to start', () => {
+    mocks.uid = undefined
+    render(<AddRecipeModal onClose={vi.fn()} />)
+    expect(screen.getByRole('alert').textContent).toContain('Close this dialog to sign in')
+    expect(screen.getByRole('alert').textContent).not.toContain('original account')
+  })
+
   it('moves focus into the dialog and dismisses with Escape', () => {
     const onClose = vi.fn()
     render(<AddRecipeModal onClose={onClose} />)

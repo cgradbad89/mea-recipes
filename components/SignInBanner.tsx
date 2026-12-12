@@ -14,7 +14,7 @@ export default function SignInBanner() {
   return (
     <div className="w-full bg-amber/10 border-b border-amber/20 px-4 py-2.5 flex items-center gap-3">
       <p className="text-amber text-xs font-body flex-1">
-        Sign in to save favorites, plan meals and sync with your iPhone.
+        Sign in to plan meals and access your saved recipes across devices.
       </p>
       <button
         onClick={signIn}

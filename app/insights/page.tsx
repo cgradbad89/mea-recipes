@@ -8,6 +8,7 @@ import {
   PieChart, Pie, Cell, Legend
 } from 'recharts'
 import { TrendingUp, Star, ChefHat, Globe, Download, Loader2 } from 'lucide-react'
+import { serializeCsv } from '@/lib/csv'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { Recipe } from '@/types/recipe'
@@ -19,7 +20,7 @@ const CUISINE_COLORS = [
 ]
 
 function exportCSV(rows: string[][], filename: string) {
-  const csv = rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n')
+  const csv = serializeCsv(rows)
   const blob = new Blob([csv], { type: 'text/csv' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
