@@ -155,11 +155,11 @@ function launchBookmarklet(
         if (depth > 32 || !node || typeof node !== 'object') return ''
         if (Array.isArray(node)) return node.map(child => readDocument(child, depth + 1)).join('')
         const { type, text, content, children } = node as Record<string, unknown>
-        if (type === 'text') return typeof text === 'string' ? text : ''
-        if (type === 'hardBreak' || type === 'hard_break') return '\n'
-        if (type !== 'paragraph' && type !== 'doc') return ''
-        const result = readDocument(content ?? children, depth + 1)
-        return type === 'paragraph' ? `${result}\n\n` : result
+        const result = (typeof text === 'string' ? text : '') + readDocument(content ?? children, depth + 1)
+        if (type === 'paragraph') return `${result}\n\n`
+        if (type === 'listItem' || type === 'list_item' || type === 'list-item') return `${result.replace(/\n+$/, '')}\n`
+        if (type === 'hardBreak' || type === 'hard_break') return `${result}\n`
+        return result
       }
       // Check controls before trimming; trim() can erase prohibited characters.
       const text = recipe.tips.map((tip: { details?: { doc?: unknown } } | null) => readDocument(tip?.details?.doc)).join('\n\n')

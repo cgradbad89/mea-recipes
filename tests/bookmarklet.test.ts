@@ -21,15 +21,18 @@ afterEach(() => { dom?.window.close(); vi.useRealTimers() })
 const nytRecipeUrl = 'https://cooking.nytimes.com/recipes/synthetic-beans'
 const genericRecipe = '<script type="application/ld+json">{"@type":"Recipe","name":"Synthetic Beans"}</script>'
 const visibleRecipe = '<h1>Synthetic Beans</h1><h2>Ingredients</h2><p>1 cup beans</p><h2>Instructions</h2><p>Simmer the beans.</p>'
-function syntheticNytState(url = nytRecipeUrl, tip = 'Rinse the beans.') {
+function syntheticNytState(url = nytRecipeUrl, tip: string | unknown[] = 'Rinse the beans.') {
+  const content = typeof tip === 'string' ? [
+    { type: 'paragraph', content: [{ type: 'text', text: tip }] },
+    { type: 'paragraph', children: [{ type: 'text', text: 'Then ' }, { type: 'text', text: 'drain well.' }] },
+  ] : tip
   const state = { props: { pageProps: { scoopRecipe: {
     url,
     tips: [
-      { details: { doc: { type: 'doc', content: [
-        { type: 'paragraph', content: [{ type: 'text', text: tip }] },
-        { type: 'paragraph', children: [{ type: 'text', text: 'Then ' }, { type: 'text', text: 'drain well.' }] },
-      ] } }, privateNotes: ['Synthetic private state adjacent to a tip'] },
-      { details: { doc: [{ type: 'paragraph', content: [{ type: 'text', text: 'Serve warm.' }] }] } },
+      { details: { doc: { type: 'scoop_recipe_tip_body', content } }, privateNotes: ['Synthetic private state adjacent to a tip'] },
+      { details: { doc: { type: 'scoop_recipe_tip_body', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Serve warm.' }] },
+      ] } } },
     ],
     cookingNotes: ['Synthetic reader state'], privateNotes: ['Synthetic private state'],
   }, otherState: 'Synthetic unrelated state' } } }
@@ -96,6 +99,24 @@ describe('production bookmarklet transport', () => {
     const { capture } = launch(html, nytRecipeUrl + '?from=search')
     expect(capture.cookNotes).toBe('Rinse the beans.\n\nThen drain well.\n\nServe warm.')
     expect(capture.capturedHtml).not.toMatch(/Rinse the beans|Synthetic (?:reader|private|unrelated) state/)
+  })
+
+  it('keeps NYT tip text under unknown wrappers and preserves paragraph, list and hard breaks', () => {
+    const state = syntheticNytState(nytRecipeUrl, [
+      { type: 'synthetic_wrapper', children: [
+        { type: 'paragraph', content: [
+          { type: 'synthetic_inline', text: 'Chill the bowl.' },
+          { type: 'hardBreak' },
+          { type: 'text', text: 'Then add the dressing.' },
+        ] },
+        { type: 'bulletList', content: [
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ text: 'Add parsley.' }] }] },
+          { type: 'list_item', children: [{ type: 'text', text: 'Add lemon.' }] },
+        ] },
+      ], unrelated: { text: 'Skip this property.' } },
+    ])
+    const { capture } = launch(genericRecipe + state + `<main>${visibleRecipe}</main>`, nytRecipeUrl)
+    expect(capture.cookNotes).toBe('Chill the bowl.\nThen add the dressing.\n\nAdd parsley.\nAdd lemon.\n\nServe warm.')
   })
 
   it.each([
