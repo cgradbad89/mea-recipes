@@ -2981,6 +2981,11 @@ existing owner-scoped `healthMetrics` rule is the required access path.
 
 ---
 
+### Private source comments
+
+The desktop bookmarklet copies up to five rendered comment bodies, each capped at 500 Unicode characters. Visible vote counts, then ratings, determine order. Unscored ties use page order. Marked author and link content is excluded. Recipe evidence and Cook Notes have first claim on the capture budget. A dropped-comment notice appears in Queue or on the source page if the notice itself exceeds the budget.
+Comments bypass AI ingest and are saved directly in the owner’s queue item. Publication merges them into the existing owner recipe metadata document in the same transaction, with zero added reads and one private write when present. Both review and detail can delete the group. Queue deletion costs one transactional queue read per attempt. Detail deletion reloads the owner’s existing metadata collection (one read per returned document, minimum one). Previously installed bookmarklets need to be recopied.
+
 ### Browser cache and first loads
 
 The browser caches the public recipe catalog in a separate unauthenticated Firestore instance with persistent multi-tab support. A Web Lock coordinates connections and sign-out deletion. Server, emulator and browsers without IndexedDB or Web Locks use the ordinary memory instance. Private records use memory throughout. No extra read is needed to clear the cache.

@@ -137,6 +137,7 @@ function sharedRecipeDocument(recipe: SharedRecipeWrite, id: string, addedByUid?
   const { cookingMethods, cookNotes, ...fields } = recipe
   if (cookNotes !== undefined && !isValidCookNotes(cookNotes)) throw new Error('Invalid Cook Notes.')
   // Draft evidence belongs to the queue even if a caller supplies a wider object.
+  delete (fields as { topComments?: unknown }).topComments
   delete (fields as { suggestedCookingMethods?: CookingMethodSuggestion[] }).suggestedCookingMethods
   return {
     ...fields,

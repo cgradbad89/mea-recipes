@@ -104,6 +104,7 @@ export async function removeWantToTry(uid: string, recipeID: string): Promise<vo
 // users/{uid}/recipes/root/meta/{recipeID}
 
 export interface RecipeMeta {
+  topComments?: string[]
   recipeID?: string
   note?: string
   rating?: number

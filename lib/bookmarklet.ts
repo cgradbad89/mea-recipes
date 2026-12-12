@@ -14,6 +14,8 @@ export interface BookmarkletCaptureV1 {
   imageURL?: string
   prepTime?: string
   cookTime?: string
+  topComments?: string[]
+  topCommentsOmitted?: true
   cookNotes?: string
   cookNotesOmitted?: true
   sourceNutrition?: RecipeNutrition
@@ -35,6 +37,7 @@ function launchBookmarklet(
   let sourceURL = ''
   let message: Record<string, unknown>
   let showSourceNotesNotice = false
+  let showCommentsNotice = false
   try {
     // Attribution never forwards credentials, query tokens, or fragments.
     const source = new URL(location.href)
@@ -70,12 +73,15 @@ function launchBookmarklet(
     const articles = document.querySelectorAll('article')
     const root = scopes.length === 1 ? scopes[0] : mains.length === 1 ? mains[0] : articles.length === 1 ? articles[0] : document.body
     const excluded = 'script,style,noscript,template,form,input,textarea,select,button,nav,header,footer,aside,[hidden],[aria-hidden="true"],[contenteditable]'
+    const commentBodies = '.comment-content,.comment-text,.review-text,.review-body,[data-testid="note-text"],[itemprop~="reviewBody"],[itemprop~="commentText"],[itemprop~="comment"] [itemprop~="text"]'
+    const commentContainers = '#comments,.comments,.comment,.reviews,.review,[itemprop~="review"],[itemprop~="comment"],[id^="comment-"],[data-comment-id]'
+    const commentScopes = commentContainers + ',' + commentBodies
     let noteBlocks = new Set<Element>()
     function visibleText(node: Node): string {
       if (node.nodeType === 3) return node.textContent || ''
       if (!(node instanceof Element)) return ''
       if (noteBlocks.has(node)) return '\n'
-      if (node.matches(excluded)) return ''
+      if (node.matches(excluded) || node.closest(commentScopes)) return ''
       const style = getComputedStyle(node)
       if (style.display === 'none' || style.visibility === 'hidden') return ''
       const block = /^(P|DIV|SECTION|ARTICLE|MAIN|LI|H[1-6]|BR|TR)$/.test(node.tagName)
@@ -114,7 +120,7 @@ function launchBookmarklet(
       const card = cards[0]
 
       function visibleNoteStyle(element: Element) {
-        if (element.matches(`${excluded},${notesExcluded}`)) return
+        if (element.matches(`${excluded},${notesExcluded}`) || element.closest(commentScopes)) return
         const style = getComputedStyle(element)
         if (style.display !== 'none' && !['hidden', 'collapse'].includes(style.visibility)) return style
       }
@@ -212,6 +218,45 @@ function launchBookmarklet(
       // A recipe can fill the exact transport budget. Keep its original payload.
       else showSourceNotesNotice = true
     }
+    // Optional private content is considered only after the recipe and notes fit.
+    try {
+      function shown(element: Element | null): boolean {
+        for (let node = element; node; node = node.parentElement) {
+          const style = getComputedStyle(node)
+          if (node.matches('[hidden],[aria-hidden="true"],template,details:not([open])') || style.display === 'none' || /hidden|collapse/.test(style.visibility)) return false
+        }
+        return !!element
+      }
+      function plain(node: Node): string {
+        if (node.nodeType === 3) return node.textContent || ''
+        if (!(node instanceof Element) || !shown(node) || node.matches('a,img,svg,button,script,style,time,cite,form,[itemprop="author"],.author,.comment-author,.comment-metadata,[rel~="author"],[data-testid*="author"],.avatar,.rating,.votes')) return ''
+        return Array.from(node.childNodes, plain).join(' ')
+      }
+      const ranked: { text: string; votes: number; rating: number }[] = []
+      for (const body of document.querySelectorAll(commentBodies)) {
+        if (body.parentElement?.closest(commentBodies) || !shown(body)) continue
+        const text = Array.from(plain(body).replace(/(?:https?:\/\/|www\.)\S+|\b[^\s@]+@[^\s@]+\.[^\s@]+/gi, '').replace(/\s+/g, ' ').trim()).slice(0, 500).join('')
+        if (!text || forbiddenNoteControls.test(text)) continue
+        const container = body.closest('.comment,.review,[itemprop~="review"],[itemprop~="comment"],[data-comment-id],[id^="comment-"]')
+        function score(selector: string) {
+          const node = container?.querySelector(selector)
+          if (!node || !shown(node)) return -Infinity
+          const value = (node.getAttribute('aria-label') || node.textContent || '').match(/-?\d+(?:\.\d+)?/)
+          return value ? Number(value[0]) : -Infinity
+        }
+        ranked.push({ text, votes: score('.votes,.vote-count,.helpful-count,[data-votes]'), rating: score('.rating,.star-rating,[itemprop="ratingValue"],[aria-label*="stars" i]') })
+      }
+      const topComments = ranked.sort((a, b) => b.votes - a.votes || b.rating - a.rating).slice(0, 5).map(row => row.text)
+      if (topComments.length) {
+        const withComments = { ...message, topComments }
+        if (fits(withComments)) message = withComments
+        else showCommentsNotice = true
+      }
+    } catch { showCommentsNotice = true }
+    if (showCommentsNotice && fits({ ...message, topCommentsOmitted: true })) {
+      message = { ...message, topCommentsOmitted: true }
+      showCommentsNotice = false
+    }
   } catch (error) {
     const code = error instanceof Error && ['oversized-capture', 'empty-capture', 'invalid-source'].includes(error.message) ? error.message : 'capture-failed'
     message = { type: 'mea-bookmarklet-error', version: 1, nonce, sourceURL, code }
@@ -222,6 +267,7 @@ function launchBookmarklet(
   function acknowledge(event: MessageEvent) {
     if (event.source !== popup || event.origin !== targetOrigin || event.data?.type !== 'mea-bookmarklet-ack' || event.data.version !== 1 || event.data.nonce !== nonce) return
     stop()
+    if (showCommentsNotice) window.alert('Top comments could not be copied. The recipe was captured.')
     if (showSourceNotesNotice) window.alert('Source Cook Notes could not be copied. You can add them while reviewing the recipe in Queue.')
   }
   window.addEventListener('message', acknowledge)
@@ -246,7 +292,7 @@ export function createBookmarklet(): string {
 }
 
 export function validateBookmarkletCaptureEvent(event: MessageEvent, opener: Window | null, nonce: string): BookmarkletCaptureV1 {
-  const value = event.data
+  let value = event.data
   if (!opener || event.source !== opener) throw new Error('The bookmarklet message has an unexpected source window.')
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.version !== 1 || value.nonce !== nonce || !/^[a-f0-9]{32}$/.test(nonce)) throw new Error('Invalid bookmarklet capture session.')
   if (typeof value.sourceURL !== 'string' || value.sourceURL.length > 2_048) throw new Error('Invalid bookmarklet source URL.')
@@ -262,12 +308,20 @@ export function validateBookmarkletCaptureEvent(event: MessageEvent, opener: Win
     }
     throw new Error(failures[value.code] || 'Invalid bookmarklet capture.')
   }
-  const allowed = ['type', 'version', 'nonce', 'sourceURL', 'capturedHtml', 'imageURL', 'prepTime', 'cookTime', 'sourceNutrition', 'cookNotes', 'cookNotesOmitted']
+  const allowed = ['type', 'version', 'nonce', 'sourceURL', 'capturedHtml', 'imageURL', 'prepTime', 'cookTime', 'sourceNutrition', 'cookNotes', 'cookNotesOmitted', 'topComments', 'topCommentsOmitted']
   if (value.type !== 'mea-bookmarklet-capture' || Object.keys(value).some(key => !allowed.includes(key)) || typeof value.capturedHtml !== 'string' || !value.capturedHtml.trim()) throw new Error('Invalid bookmarklet capture payload.')
   for (const key of ['imageURL', 'prepTime', 'cookTime']) {
     if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 2_048)) throw new Error('Invalid bookmarklet metadata.')
   }
-  if (new TextEncoder().encode(JSON.stringify(value)).byteLength > BOOKMARKLET_MAX_BYTES) throw new Error('The captured recipe is too large. No content was trimmed.')
+  const encoder = new TextEncoder()
+  if (value.topComments !== undefined || value.topCommentsOmitted !== undefined) {
+    const { topComments, topCommentsOmitted, ...base } = value
+    const valid = Array.isArray(topComments) && topComments.length <= 5 && topComments.every(text =>
+      typeof text === 'string' && text.trim() && Array.from(text).length <= 500 && !FORBIDDEN_COOK_NOTES_CONTROLS.test(text))
+    if (encoder.encode(JSON.stringify(base)).byteLength > BOOKMARKLET_MAX_BYTES) throw new Error('The captured recipe is too large. No content was trimmed.')
+    value = valid && !topCommentsOmitted && encoder.encode(JSON.stringify(value)).byteLength <= BOOKMARKLET_MAX_BYTES
+      ? { ...base, topComments } : { ...base, topCommentsOmitted: true }
+  } else if (new TextEncoder().encode(JSON.stringify(value)).byteLength > BOOKMARKLET_MAX_BYTES) throw new Error('The captured recipe is too large. No content was trimmed.')
   if (value.cookNotes !== undefined && !isValidCookNotes(value.cookNotes)) throw new Error('Invalid bookmarklet Cook Notes.')
   if (value.cookNotesOmitted !== undefined && (value.cookNotesOmitted !== true || value.cookNotes !== undefined)) throw new Error('Invalid bookmarklet Cook Notes notice.')
   if (value.sourceNutrition !== undefined && !publisherNutritionFromStructuredData(nutritionMetadata(value.sourceNutrition))) throw new Error('Invalid bookmarklet nutrition.')

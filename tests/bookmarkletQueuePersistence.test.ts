@@ -189,7 +189,8 @@ describe('cooking method authorization using isolated representative rules', () 
     sdk.db = actor(owner, adminEmail)
     const { status, ...draft } = nachosQueue
     const title = 'Synthetic Authorized Beans'
-    const id = await addToQueue(owner, { ...draft, title, cookingMethods: ['pressure_cooker'] })
+    const topComments = ['Synthetic preparation tip']
+    const id = await addToQueue(owner, { ...draft, title, topComments, cookingMethods: ['pressure_cooker'] })
     expect((await getQueue(owner))[0]).toMatchObject({ status, cookingMethods: ['pressure_cooker'] })
     const payload = {
       recipeID: '', title, content: 'Synthetic instructions', category: 'Sides' as const, cuisine: '', imageURL: '',
@@ -202,6 +203,11 @@ describe('cooking method authorization using isolated representative rules', () 
     const publication = await publishQueuedRecipe(owner, id, payload, owner)
     expect((await getQueue(owner))[0].status).toBe('published')
     expect((await getRecipeById(publication.recipeId))?.cookingMethods).toEqual(['pressure_cooker'])
+    expect((await getDocFromServer(doc(sdk.db!, 'recipes', publication.recipeId))).data()).not.toHaveProperty('topComments')
+    const privatePath = ['users', owner, 'recipes', 'root', 'meta', publication.recipeId] as const
+    expect((await getDocFromServer(doc(sdk.db!, ...privatePath))).data()?.topComments).toEqual(topComments)
+    sdk.db = actor('different-user')
+    await expect(getDocFromServer(doc(sdk.db, ...privatePath))).rejects.toMatchObject({ code: 'permission-denied' })
   }, 15_000)
 })
 

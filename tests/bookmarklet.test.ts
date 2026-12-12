@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
-import { createBookmarklet, validateBookmarkletCaptureEvent, receiveBookmarkletCapture, BOOKMARKLET_MAX_BYTES, BOOKMARKLET_TIMEOUT_MS, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
+import { bookmarkletIngestRequest, createBookmarklet, validateBookmarkletCaptureEvent, receiveBookmarkletCapture, BOOKMARKLET_MAX_BYTES, BOOKMARKLET_TIMEOUT_MS, BOOKMARKLET_ORIGIN } from '@/lib/bookmarklet'
 import { extractSourceRecipeFacts } from '@/lib/sourceRecipeFacts'
 import { nachosHtml, nachosSource, nachosIngredients, nachosInstructions, recipeSectionWithCookNotes, syntheticCookNotes, tastyRecipeHtml, wprmRecipeHtml } from './helpers/bookmarkletFixture'
 import { MAX_COOK_NOTES_LENGTH } from '@/lib/cookNotes'
@@ -51,6 +51,17 @@ describe('production bookmarklet transport', () => {
     expect(extractSourceRecipeFacts(capture.capturedHtml).ingredients).toBeUndefined()
     expect(capture.capturedHtml).toContain('scallions')
     expect(capture.capturedHtml).toContain(nachosInstructions[6])
+  })
+
+  it('keeps the five highest visible voted comments private and excludes author, links and hidden bodies', () => {
+    const rows = Array.from({ length: 7 }, (_, i) => `<div class="comment"><span class="votes">${i}</span><div class="comment-content"><cite>Author</cite>Reader tip ${i}<a href="/">profile</a></div></div>`).join('')
+    const { capture } = launch(`<main>Boil beans.<section id="comments">${rows}<div hidden class="comment-content">Hidden reader tip</div></section></main>`)
+    expect(capture.topComments).toEqual([6, 5, 4, 3, 2].map(i => 'Reader tip ' + i))
+    expect(JSON.stringify(bookmarkletIngestRequest(capture))).not.toMatch(/Reader tip|Author|profile|topComments/)
+  })
+  it('uses page order without scores and limits each rendered comment to 500 characters', () => {
+    const { capture } = launch('<main>Beans<div class="comments"><p class="comment-content">' + 'x'.repeat(650) + '</p><p class="comment-content">Second</p></div></main>')
+    expect(capture.topComments).toEqual(['x'.repeat(500), 'Second'])
   })
 
   it('captures only formatted recipe notes in a labeled Recipe section', () => {
@@ -122,6 +133,16 @@ describe('production bookmarklet transport', () => {
     expect(capture.type).toBe('mea-bookmarklet-error')
     expect(capture.code).toBe('oversized-capture')
     expect(capture.capturedHtml).toBeUndefined()
+  })
+
+  it('keeps the recipe and Cook Notes when optional comments exceed the remaining transport budget', () => {
+    const { capture } = launch()
+    const opener = {} as Window
+    const base = { ...capture, cookNotes: 'Keep source notes', capturedHtml: 'recipe' }
+    const size = new TextEncoder().encode(JSON.stringify(base)).byteLength
+    base.capturedHtml += 'x'.repeat(BOOKMARKLET_MAX_BYTES - size - 32)
+    const event = { source: opener, origin: 'https://recipes.example', data: { ...base, topComments: ['c'.repeat(500)] } } as MessageEvent
+    expect(validateBookmarkletCaptureEvent(event, opener, capture.nonce)).toEqual({ ...base, topCommentsOmitted: true })
   })
 
   it('validates nonce, version, opener, URL origin, shape, and size before acceptance', () => {

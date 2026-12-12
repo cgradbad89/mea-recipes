@@ -1,5 +1,7 @@
 'use client'
 
+import PrivateComments from '@/components/PrivateComments'
+
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
@@ -771,6 +773,10 @@ export default function RecipeDetailPage() {
         </section>
       )}
 
+      {user && !!meta?.topComments?.length && <PrivateComments key={user.uid + displayRecipe.id} comments={meta.topComments} onDelete={async () => {
+        await saveRecipeMeta(user.uid, displayRecipe.id, { topComments: [] })
+        await refetchMetas()
+      }} />}
       {displayRecipe.cookNotes?.trim() && (
         <section className="detail-section mb-8" aria-labelledby="recipe-cook-notes">
           <h2 id="recipe-cook-notes" className="font-display text-2xl text-cream font-light mb-4">Cook Notes</h2>

@@ -85,6 +85,15 @@ describe('atomic queue publication', () => {
     expect(previous.set).not.toHaveBeenCalled()
   })
 
+  it('publishes captured comments solely to owner metadata and keeps existing notes through a merge', async () => {
+    const topComments = ['Try lemon.']
+    const transaction = transactionWith({ 'users/user-1/recipeQueue/q': snapshot(true, { status: 'pending', topComments }) })
+    await publishQueuedRecipeInTransaction(transaction as never, 'user-1', 'q', { ...recipe, topComments } as SharedRecipeWrite, 'user-1')
+    const writes = transaction.set.mock.calls
+    expect(writes[0][1]).not.toHaveProperty('topComments')
+    expect(writes[1]).toEqual([{ path: 'users/user-1/recipes/root/meta/queue-collision' }, { recipeID: 'queue-collision', topComments }, { merge: true }])
+  })
+
   it('leaves the pending queue item and existing recipe untouched on collision', async () => {
     const existing = { title: 'Original', content: 'original bytes' }
     const transaction = transactionWith({

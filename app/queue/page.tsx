@@ -42,6 +42,8 @@ export default function QueuePage() {
   const { user } = useAuth()
   const { refetchRecipes } = useAppData()
   const [items, setItems] = useState<QueuedRecipe[]>([])
+  const [itemsOwner, setItemsOwner] = useState<string | null>(null)
+  const loadNumber = useRef(0)
   const [loading, setLoading] = useState(true)
   const [queueError, setQueueError] = useState('')
   const [bmIngesting, setBmIngesting] = useState(false)
@@ -54,16 +56,21 @@ export default function QueuePage() {
   const ingestedNonce = useRef('')
 
   const loadQueue = useCallback(async () => {
-    if (!user) { setLoading(false); return }
+    const request = ++loadNumber.current
+    if (!user) { setItemsOwner(null); setLoading(false); return }
     setLoading(true)
     setQueueError('')
     try {
       const q = await getQueue(user.uid)
+      if (request !== loadNumber.current) return
+      setItemsOwner(user.uid)
       setItems(q)
     } catch (error) {
+      if (request !== loadNumber.current) return
+      setItemsOwner(user.uid)
       setQueueError(error instanceof Error ? error.message : 'Failed to load your queue')
     } finally {
-      setLoading(false)
+      if (request === loadNumber.current) setLoading(false)
     }
   }, [user])
 
@@ -120,6 +127,7 @@ export default function QueuePage() {
           category: data.category || '',
           imageURL: data.imageURL || '',
           description: data.description || '',
+          ...(capture.topComments?.length ? { topComments: capture.topComments } : {}),
           ...(data.cookNotes !== undefined ? { cookNotes: data.cookNotes } : {}),
           servings: data.servings || '',
           prepTime: data.prepTime || '',
@@ -198,6 +206,7 @@ export default function QueuePage() {
           Couldn’t import the bookmarklet recipe. {bmError}
         </p>
       )}
+      {capture?.topCommentsOmitted && <p role="status">Top comments could not be copied. Recipe import continues without them.</p>}
       {showCookNotesNotice && (
         <p role="status" className="mb-6 rounded-xl border border-amber/20 bg-amber/5 px-4 py-3 text-amber text-sm font-body">
           Recipe added to the queue. The source Cook Notes could not be copied. You can add them while reviewing the recipe.
@@ -224,7 +233,7 @@ export default function QueuePage() {
       </div>
 
       <LoadingErrorRetry
-        loading={loading}
+        loading={loading || itemsOwner !== user.uid}
         error={queueError}
         retry={() => { void loadQueue() }}
         errorPrefix="Couldn’t load your recipe queue."
@@ -239,7 +248,7 @@ export default function QueuePage() {
           <div className="grid md:grid-cols-2 gap-6">
             {items.map(item => (
               <QueueCard
-                key={item.id}
+                key={user.uid + item.id}
                 item={item}
                 uid={user.uid}
                 onCommitted={() => { void refetchRecipes().catch(() => {}) }}

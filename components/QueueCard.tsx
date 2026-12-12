@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/AuthContext'
-import { deleteFromQueue, updateQueueItem, buildRecipeContent, publishQueuedRecipe, QueuedRecipe } from '@/lib/queue'
+import { deleteFromQueue, removeQueuedComments, updateQueueItem, buildRecipeContent, publishQueuedRecipe, QueuedRecipe } from '@/lib/queue'
 import { computeAndStoreNutrition, prepareCookingStepIngredientMap, triggerCookingModeMappingGeneration } from '@/lib/recipes'
 import { slugify } from '@/lib/utils'
 import { Loader2, Trash2, Check, ExternalLink, Edit3, X, Save } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
 import { isRecipeCategory, type RecipeCategory } from '@/lib/recipeCategories'
 import { readCookingMethods } from '@/lib/cookingMethods'
+import PrivateComments from './PrivateComments'
 import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
 import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
 import { inspectRecipeRoundTrip, numericServings, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
@@ -247,6 +248,7 @@ export function QueueCard({
         {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} /></div>}
         {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
 
+        {user?.uid === uid && !!item.topComments?.length && <PrivateComments comments={item.topComments} onDelete={() => removeQueuedComments(uid, item.id!)} />}
         {/* Actions */}
         {!editing && (
           <div className="pt-2 border-t border-border space-y-2">

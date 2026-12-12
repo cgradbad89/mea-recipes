@@ -1,6 +1,6 @@
 import { legacyRecipeSlug } from './utils'
 import {
-  collection, addDoc, getDocs, deleteDoc, doc,
+  collection, addDoc, getDocs, deleteDoc, deleteField, doc,
   orderBy, query, runTransaction, serverTimestamp, updateDoc, type Transaction
 } from 'firebase/firestore'
 import { db } from './firebase'
@@ -25,6 +25,7 @@ export interface QueuedRecipe extends RecipeDraftCookingMethods {
   imageURL: string
   sourceURL: string
   description: string
+  topComments?: string[]
   cookNotes?: string
   servings: string
   prepTime: string
@@ -76,6 +77,19 @@ export async function getQueue(uid: string): Promise<QueuedRecipe[]> {
 
 export async function updateQueueItem(uid: string, id: string, data: Partial<QueuedRecipe>): Promise<void> {
   await updateDoc(doc(queuePath(uid), id), queueWriteFields(data))
+}
+
+export async function removeQueuedComments(uid: string, id: string) {
+  const queueRef = doc(queuePath(uid), id)
+  await runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(queueRef)
+    if (!snapshot.exists()) throw new Error('The queue item has moved. Open the published recipe to remove its comments.')
+    const item = snapshot.data()
+    transaction.update(queueRef, { topComments: deleteField() })
+    if (item.status === 'published' && item.publishedRecipeId) {
+      transaction.set(doc(db, 'users', uid, 'recipes', 'root', 'meta', item.publishedRecipeId), { topComments: deleteField() }, { merge: true })
+    }
+  })
 }
 
 export async function deleteFromQueue(uid: string, id: string): Promise<void> {
@@ -132,6 +146,10 @@ export async function publishQueuedRecipeInTransaction(
   }
 
   const recipeId = await createRecipeInTransaction(transaction, recipe, addedByUid)
+  if (Array.isArray(queued.topComments) && queued.topComments.length) {
+    transaction.set(doc(db, 'users', uid, 'recipes', 'root', 'meta', recipeId),
+      { recipeID: recipeId, topComments: queued.topComments }, { merge: true })
+  }
   transaction.update(queueRef, {
     status: 'published',
     publishedRecipeId: recipeId,

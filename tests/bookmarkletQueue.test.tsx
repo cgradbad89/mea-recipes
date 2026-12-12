@@ -51,6 +51,8 @@ it.each([
 ])('executes the bookmarklet through Queue and its authenticated route $label', async ({ html, cookNotes, fallback, omitted, failExtraction }) => {
   vi.useFakeTimers()
   source = new JSDOM(html, { url: nachosQueue.sourceURL, runScripts: 'outside-only' })
+  const contentRoot = source.window.document.querySelector('main') || source.window.document.body
+  contentRoot.insertAdjacentHTML('beforeend', '<div class="comment"><p class="comment-content">Synthetic private reader tip.</p></div>')
   if (failExtraction) {
     const originalQuery = source.window.Element.prototype.querySelector
     vi.spyOn(source.window.Element.prototype, 'querySelector').mockImplementation(function (this: Element, selector: string) {
@@ -86,6 +88,9 @@ it.each([
   view.rerender(<StrictMode><QueuePage /></StrictMode>)
   await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledTimes(1))
   const body = JSON.parse(request.mock.calls[0][1].body)
+  expect(JSON.stringify(body)).not.toContain('Synthetic private reader tip')
+  expect(JSON.stringify(mocks.generateAIObject.mock.calls)).not.toContain('Synthetic private reader tip')
+  expect(mocks.addToQueue.mock.calls[0][1].topComments).toContain('Synthetic private reader tip.')
   expect(body.url).toBeUndefined()
   expect(body.sourceURL).toBe(nachosQueue.sourceURL)
   expect(body.html).toContain('scallions')
