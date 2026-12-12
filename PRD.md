@@ -2966,6 +2966,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 **Activity calories in nutrition views — resolved (2026-08-16)**
 
+Today and Nutrition Insights display food calories eaten independently of baseline and active calories burned. Meal filters apply only to intake. The day-specific recipe picker follows client-side URL changes.
+
 The nutrition pages previously attempted to read `stravaActivities`, a root collection
 with no owner field. That source was unsuitable for a multi-user nutrition tracker and
 could overlap with Apple Health workout calories. The implementation now reads

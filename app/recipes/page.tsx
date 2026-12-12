@@ -16,6 +16,7 @@ import type { Recipe } from '@/types/recipe'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
 import { Bookmark } from 'lucide-react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { parsePlanDestination, destinationLabel } from '@/lib/planDestination'
 import { facetCookingMethods, readCookingMethods, type CookingMethod } from '@/lib/cookingMethods'
 
@@ -62,9 +63,9 @@ export default function RecipesPage() {
 
 function RecipesContent() {
   const { user } = useAuth()
-  const [params, setParams] = useState(() => new URLSearchParams(window.location.search))
-  const hasDestination = params.has('week') || params.has('day')
-  const destination = parsePlanDestination(params.get('week'), params.get('day'))
+  const params = useSearchParams()
+  const hasDestination = Boolean(params?.has('week') || params?.has('day'))
+  const destination = parsePlanDestination(params?.get('week') ?? null, params?.get('day') ?? null)
   const {
     metas,
     recipes,
@@ -249,7 +250,7 @@ function RecipesContent() {
         </header>
         {hasDestination && <div className="listing-destination" role="status">
           {destination ? <><strong>Adding to {destinationLabel(destination)}</strong><Link href={`/plan?week=${destination.weekID}`}>Return to Meal Plan or change day</Link></> : <strong>Invalid plan destination. Return to Meal Plan and choose a day.</strong>}
-          <button onClick={() => { window.history.replaceState(null, '', '/recipes'); setParams(new URLSearchParams()) }}>Cancel destination</button>
+          <button onClick={() => { window.history.replaceState(null, '', '/recipes') }}>Cancel destination</button>
         </div>}
         <RecipeListingControls
           search={search} setSearch={setSearch} cuisine={cuisine} setCuisine={setCuisine}

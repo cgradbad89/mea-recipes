@@ -347,15 +347,6 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
     return t
   }, [entries])
 
-  const burnedCalories = useMemo(() => {
-    const active = healthMetrics.reduce((sum, metric) => (
-      typeof metric.move_calories === 'number' && Number.isFinite(metric.move_calories)
-        ? sum + metric.move_calories
-        : sum
-    ), 0)
-    return active + (goals?.calorie_baseline || 0) * range.elapsedDays
-  }, [goals?.calorie_baseline, healthMetrics, range.elapsedDays])
-
   const activeCalories = useMemo(() => healthMetrics.reduce((sum, metric) => (
     typeof metric.move_calories === 'number' && Number.isFinite(metric.move_calories)
       ? sum + metric.move_calories
@@ -628,14 +619,13 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
                       // target is already scaled to elapsed days — the full elapsed
                       // target is what you should have hit by now.
                       const proRatedGoal = (goals?.[n.key] || 0) * range.elapsedDays
-                      const consumedValue = n.key === 'calories' ? Math.max(0, totals.calories - burnedCalories) : totals[n.key]
                       return (
                         <GoalRing
                           key={n.key}
                           nutrientKey={n.key}
                           label={n.label}
                           unit={n.unit}
-                          consumed={consumedValue}
+                          consumed={totals[n.key]}
                           goal={proRatedGoal}
                           kind={kindRing}
                           elapsedFraction={1}
@@ -661,11 +651,10 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
                 </p>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
                   {NUTRIENTS.map(n => {
-                    const consumedValue = n.key === 'calories' ? Math.max(0, totals.calories - burnedCalories) : totals[n.key]
                     return (
                       <div key={n.key} className="text-center">
                         <p className="font-display text-2xl text-cream font-light leading-none">
-                          {formatNutrient(n.key, consumedValue)}
+                          {formatNutrient(n.key, totals[n.key])}
                           <span className="text-faint text-[10px] font-body ml-0.5">{n.unit}</span>
                         </p>
                         <p className="text-faint text-xs font-body mt-1.5">{n.label}</p>
@@ -783,10 +772,10 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
                     </ResponsiveContainer>
                     <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                       <span className="font-display text-3xl text-cream font-light leading-none">
-                        {formatNutrient('calories', Math.max(0, sectionTotals.calories - burnedCalories))}
+                        {formatNutrient('calories', sectionTotals.calories)}
                       </span>
                       <span className="text-faint text-[11px] font-body mt-1">
-                        {selectedMeals.size > 0 ? `${mealLabels.join(', ').toLowerCase()} net cals` : 'net calories'}
+                        {selectedMeals.size > 0 ? `${mealLabels.join(', ').toLowerCase()} calories` : 'calories eaten'}
                       </span>
                     </div>
                   </>

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import { hydrateRoot } from 'react-dom/client'
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
 import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 
@@ -241,4 +242,12 @@ describe('Recipes listing redesign', () => {
     expect(screen.getByText('30 min')).toBeTruthy()
     expect(screen.queryByText('15 min')).toBeNull()
   })
+})
+
+it('follows a changed planner destination without remounting the listing', () => {
+  const route = (day: string) => <SearchParamsContext.Provider value={new URLSearchParams({ week: '2026-11-09', day })}><RecipesPage /></SearchParamsContext.Provider>
+  const view = render(route('2026-11-09'))
+  const initial = screen.getByText(/^Adding to /).textContent
+  view.rerender(route('2026-11-10'))
+  expect(screen.getByText(/^Adding to /).textContent).not.toBe(initial)
 })

@@ -180,7 +180,6 @@ export default function NutritionPage() {
   }, [healthMetrics, viewedDate])
 
   const baselineCalories = goals?.calorie_baseline || 0
-  const burnedCalories = baselineCalories + activeCalories
 
   const byMeal = useMemo(() => {
     const map: Record<MealBucket, ConsumptionEntry[]> = {
@@ -357,7 +356,6 @@ export default function NutritionPage() {
             goalsSet={goalsSet}
             goals={goals}
             totals={totals}
-            burnedCalories={burnedCalories}
             baselineCalories={baselineCalories}
             activeCalories={activeCalories}
             hasActiveData={hasActiveData}
@@ -383,14 +381,13 @@ export default function NutritionPage() {
 // ── Today tab ──────────────────────────────────────────────────────────────
 
 function TodayTab({
-  goalsSet, goals, totals, burnedCalories, baselineCalories, activeCalories, hasActiveData,
+  goalsSet, goals, totals, baselineCalories, activeCalories, hasActiveData,
   elapsed, byMeal, hasEntries, isToday, dayLabel,
   onSetGoals, onLogFood, onDelete, onUpdateServings,
 }: {
   goalsSet: boolean
   goals: NutritionGoals | null
   totals: NutritionMacros
-  burnedCalories: number
   baselineCalories: number
   activeCalories: number
   hasActiveData: boolean
@@ -412,14 +409,13 @@ function TodayTab({
           <div className="goal-ring-grid grid gap-y-5 gap-x-2">
             {NUTRIENTS.map(n => {
               const kind: RingKind = CEILING_KEYS.has(n.key) ? 'ceiling' : 'floor'
-              const consumedValue = n.key === 'calories' ? Math.max(0, totals.calories - burnedCalories) : totals[n.key]
               return (
                 <GoalRing
                   key={n.key}
                   nutrientKey={n.key}
                   label={n.label}
                   unit={n.unit}
-                  consumed={consumedValue}
+                  consumed={totals[n.key]}
                   goal={goals?.[n.key] || 0}
                   kind={kind}
                   elapsedFraction={elapsed}
