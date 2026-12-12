@@ -224,6 +224,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   const [amountUnit, setAmountUnit] = useState<'servings' | 'grams'>('servings')
   const [meal, setMeal] = useState<Meal>(autoMealForTime())
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const entryIdRef = useRef<string | null>(null)
   const [loggedOk, setLoggedOk] = useState(false)
   const [saveError, setSaveError] = useState('')
 
@@ -832,7 +834,10 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   )
 
   const handleConfirm = async () => {
-    if (!user || !canConfirm) return
+    if (!user || !canConfirm || savingRef.current) return
+    const entryId = entryIdRef.current ?? crypto.randomUUID()
+    entryIdRef.current = entryId
+    savingRef.current = true
     setSaving(true)
     setSaveError('')
     // The multiplier scales whatever basis the item carries (per serving, or per
@@ -847,20 +852,20 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
           name: result.name, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(result.nutrition, mult), source: result.source, date,
           ...(result.aiProvenance ? { ai_provenance: result.aiProvenance } : {}),
-        })
+        }, entryId)
       } else if (mode === 'recipes' && selectedRecipe && selectedRecipePer) {
         // leftover/eat-a-serving path: log only — plan & cooked state untouched
         await addLogEntry(user.uid, {
           meal, type: 'recipe', is_cook_event: false, recipe_id: selectedRecipe.id,
           name: selectedRecipe.title, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(selectedRecipePer, mult), source: 'recipe', date,
-        })
+        }, entryId)
       } else if (mode === 'manual' && manualPerServing) {
         await addLogEntry(user.uid, {
           meal, type: 'manual', is_cook_event: false, recipe_id: null,
           name: manualName.trim(), servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(manualPerServing, mult), source: 'manual', date,
-        })
+        }, entryId)
       } else if (mode === 'scan' && scanHit) {
         // per_100g items scale by grams/100 (grams-only entry); per_serving by the
         // servings (or grams ÷ serving grams) multiplier — both land here as `mult`.
@@ -868,13 +873,14 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
           meal, type: 'quick_food', is_cook_event: false, recipe_id: null,
           name: scanHit.name, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(scanHit.nutrition, mult), source: scanHit.source, date,
-        })
+        }, entryId)
       }
       setLoggedOk(true)
       onLogged?.()
       setTimeout(onClose, 700)
     } catch {
       setSaveError("Couldn't save the entry — try again.")
+      savingRef.current = false
       setSaving(false)
     }
   }

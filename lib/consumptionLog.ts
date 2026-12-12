@@ -14,7 +14,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  addDoc,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -95,12 +94,13 @@ export type NewLogEntry = Omit<ConsumptionEntry, 'id' | 'created_at' | 'userId' 
   date?: Date   // defaults to now
 }
 
-export async function addLogEntry(userId: string, entry: NewLogEntry): Promise<string> {
+export async function addLogEntry(userId: string, entry: NewLogEntry, entryId?: string): Promise<string> {
   const { date, ...rest } = entry
   // Drop undefined fields — Firestore rejects them, and amount_label is optional
   // (cook events and older callers don't set it).
   const clean = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))
-  const ref = await addDoc(logPath(userId), {
+  const ref = entryId ? doc(logPath(userId), entryId) : doc(logPath(userId))
+  await setDoc(ref, {
     ...clean,
     recipe_id: rest.recipe_id ?? null,
     date: Timestamp.fromDate(date ?? new Date()),

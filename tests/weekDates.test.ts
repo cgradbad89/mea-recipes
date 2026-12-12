@@ -81,3 +81,10 @@ describe('local-calendar Monday week identity', () => {
     expect(result.remembered[remembered.findIndex(([value]) => value === input)]).toBe(expected)
   })
 })
+
+it('ends the current cooking streak at this local week and retains earlier records', async () => {
+  const { cookingStreaks } = await import('@/lib/weekDates')
+  const active = ['2026-03-02', '2026-03-09', '2026-03-16', '2026-03-30']
+  expect(cookingStreaks(active, new Date(2026, 2, 22))).toEqual({ streak: 3, longestStreak: 3 })
+  expect(cookingStreaks(active, new Date(2026, 2, 25))).toEqual({ streak: 0, longestStreak: 3 })
+})

@@ -7,7 +7,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
 } from 'recharts'
-import { TrendingUp, Star, ChefHat, Globe, Download, Loader2 } from 'lucide-react'
+import { TrendingUp, Star, Globe, Download, Loader2 } from 'lucide-react'
 import { serializeCsv } from '@/lib/csv'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
@@ -95,7 +95,7 @@ export default function InsightsPage() {
       .sort(([a], [b]) => a.localeCompare(b))
       .slice(-12)
       .map(([month, ids]) => ({
-        month: new Date(month + '-01').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
+        month: new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month: 'short', year: '2-digit' }),
         recipes: ids.size,
       }))
   }, [weeks])
@@ -111,10 +111,6 @@ export default function InsightsPage() {
       .slice(0, 6)
       .map(([id, m]) => ({ recipe: recipeMap[id], rating: m.rating || 0 }))
   }, [metas, weeks, recipeMap])
-
-  const totalCooked = useMemo(() =>
-    weeks.reduce((sum, w) => sum + (w.cookedRecipeIDs?.length || 0), 0),
-  [weeks])
 
   const avgRating = useMemo(() => {
     const rated = Object.values(metas).filter(m => m.rating)
@@ -178,7 +174,6 @@ export default function InsightsPage() {
       {/* Summary stats */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-10">
         {[
-          { label: 'Total cooked', value: totalCooked, icon: ChefHat },
           { label: 'Avg rating', value: avgRating || '—', icon: Star },
           { label: 'Cuisines explored', value: cuisineData.length, icon: Globe },
         ].map(({ label, value, icon: Icon }) => (

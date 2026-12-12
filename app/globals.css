@@ -270,6 +270,7 @@
 .plan-week-nav { display: flex; align-items: center; gap: 12px; margin: 26px 0 18px; }
 .plan-week-nav button { min-height: 44px; min-width: 44px; border: 1px solid #285c45; color: #1d382b; border-radius: 10px; display: grid; place-items: center; }
 .plan-week-nav strong { font-family: var(--font-cormorant), Georgia, serif; font-size: clamp(1.3rem, 2.5vw, 1.8rem); line-height: 1; flex: 1; text-align: center; }
+.plan-week-nav .plan-today:disabled { opacity: .6; cursor: default; background: transparent; }
 .plan-week-nav .plan-today { padding: 0 14px; font-size: 13px; font-weight: 700; }
 .plan-agenda-section { margin: 28px 0 40px; }
 .plan-agenda-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

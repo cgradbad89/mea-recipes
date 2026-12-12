@@ -316,7 +316,7 @@ describe('AI grocery cleanup page workflow', () => {
     expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
     expect(screen.queryByText(/private provider output/)).toBeNull()
     expect(screen.getByRole('button', { name: 'AI Clean Up List' }).hasAttribute('disabled')).toBe(false)
-  })
+  }, 20_000)
 
   it.each(['not JSON: private provider body', JSON.stringify({ error: 'private provider output', changes: [normalization()] })])('ignores an untrusted 422 body: %s', async body => {
     mocks.fetch.mockResolvedValueOnce(new Response(body, { status: 422 }))

@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
-import { useState, useEffect } from 'react'
+import { weekIDFromDate, cookingStreaks } from '@/lib/weekDates'
 import { Flame, ChefHat, TrendingUp, Calendar, Loader2 } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
@@ -19,13 +19,6 @@ function formatWeekLabel(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-function getMonday(d: Date): string {
-  const day = d.getDay()
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-  const monday = new Date(d.setDate(diff))
-  return monday.toISOString().slice(0, 10)
-}
-
 // Generate last 52 weeks for heatmap
 function generateHeatmapWeeks(): string[] {
   const weeks: string[] = []
@@ -33,7 +26,7 @@ function generateHeatmapWeeks(): string[] {
   for (let i = 51; i >= 0; i--) {
     const d = new Date(today)
     d.setDate(d.getDate() - i * 7)
-    weeks.push(getMonday(d))
+    weeks.push(weekIDFromDate(d))
   }
   return weeks
 }
@@ -54,28 +47,7 @@ export default function HistoryPage() {
     const activeWeeks = weeks.filter(w => w.cookedRecipeIDs?.length > 0)
     const totalWeeks = activeWeeks.length
 
-    // Calculate streak (consecutive weeks with at least 1 cooked recipe)
-    const sortedWeeks = [...weeks].sort((a, b) => b.weekStartISO.localeCompare(a.weekStartISO))
-    let streak = 0
-    let longestStreak = 0
-    let currentStreak = 0
-    let prevWeekISO = getMonday(new Date())
-
-    for (const w of sortedWeeks) {
-      const expectedPrev = new Date(prevWeekISO)
-      expectedPrev.setDate(expectedPrev.getDate() - 7)
-      const expected = expectedPrev.toISOString().slice(0, 10)
-      const hasCooked = w.cookedRecipeIDs?.length > 0
-      if (hasCooked && (w.weekStartISO === prevWeekISO || w.weekStartISO === expected)) {
-        currentStreak++
-        longestStreak = Math.max(longestStreak, currentStreak)
-        if (streak === 0 || w.weekStartISO === prevWeekISO) streak = currentStreak
-      } else {
-        currentStreak = 0
-      }
-      prevWeekISO = w.weekStartISO
-    }
-
+    const { streak, longestStreak } = cookingStreaks(activeWeeks.map(week => week.weekStartISO), new Date())
     return { totalCooked, totalWeeks, streak, longestStreak }
   }, [weeks])
 
@@ -124,7 +96,7 @@ export default function HistoryPage() {
       {/* Stats strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
         {[
-          { label: 'Recipes cooked', value: stats.totalCooked, icon: ChefHat },
+          { label: 'Total cooked', value: stats.totalCooked, icon: ChefHat },
           { label: 'Active weeks', value: stats.totalWeeks, icon: Calendar },
           { label: 'Current streak', value: `${stats.streak}w`, icon: Flame },
           { label: 'Longest streak', value: `${stats.longestStreak}w`, icon: TrendingUp },
@@ -195,6 +167,7 @@ export default function HistoryPage() {
                   </div>
                   <span className="text-faint text-xs font-body">
                     {week.cookedRecipeIDs.length} cooked
+                    {cookedRecipes.length < week.cookedRecipeIDs.length && ` · ${week.cookedRecipeIDs.length - cookedRecipes.length} unavailable in catalog`}
                   </span>
                 </div>
                 {/* Recipe grid */}

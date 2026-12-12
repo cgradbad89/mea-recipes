@@ -187,3 +187,18 @@ describe('atomic destination add and move', () => {
     await expect(addRecipeToDestination(uid, week, 'recipe-b', '2026-11-16', 'main')).rejects.toThrow('Invalid plan destination')
   })
 })
+
+it('retries a food submission using its original ID and allows a separate identical meal', async () => {
+  const { addLogEntry, logPath } = await import('@/lib/consumptionLog')
+  const { getDocs } = await import('firebase/firestore')
+  const { uid } = freshIDs()
+  const entry = {
+    type: 'manual' as const, source: 'manual' as const, meal: 'snack' as const, name: 'Fixture apple',
+    recipe_id: null, is_cook_event: false, servings_eaten: 1,
+    nutrition: { calories: 80, protein_g: 0, carbs_g: 20, fat_g: 0, fiber_g: 0, sugar_g: 0 },
+  }
+  await addLogEntry(uid, entry, 'first')
+  await addLogEntry(uid, entry, 'first')
+  await addLogEntry(uid, entry, 'second')
+  expect((await getDocs(logPath(uid))).docs.map(d => d.id)).toEqual(['first', 'second'])
+})

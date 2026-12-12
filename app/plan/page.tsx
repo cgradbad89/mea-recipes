@@ -1158,7 +1158,7 @@ export default function PlanPage() {
       <div className="plan-week-nav">
         <button onClick={() => navigateWeek(-1)} aria-label="Previous week"><ChevronLeft size={21} /></button>
         <strong>{formatWeekLabel(weekID)}</strong>
-        <button className="plan-today" onClick={() => { manualNavigationRef.current = true; setWeekID(weekIDFromDate(new Date())) }}>This week</button>
+        <button className="plan-today" disabled={weekID === weekIDFromDate(new Date())} onClick={() => { manualNavigationRef.current = true; setWeekID(weekIDFromDate(new Date())) }}>This week</button>
         <button onClick={() => navigateWeek(1)} aria-label="Next week"><ChevronRight size={21} /></button>
       </div>
       {planActionError && !ratingPromptFor && !sheetFor && (

@@ -330,6 +330,12 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
     setTableSort(selectedMacros.size > 0 ? { key: 'selected', dir: 'desc' } : { key: 'date', dir: 'desc' })
   }, [selectedMacros])
 
+  const goalDays = useMemo(() => {
+    if (kind !== 'ytd') return range.elapsedDays
+    const dates = entries.map(entryDateMillis).filter(ms => ms > 0).map(ms => isoDate(new Date(ms)))
+    return new Set(dates).size
+  }, [kind, range.elapsedDays, entries])
+
   // New period or new filter ⇒ new row set: collapse any expanded row and
   // reset paging.
   useEffect(() => {
@@ -577,7 +583,7 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
         <h2 className="font-display text-2xl text-cream font-light">{range.label}</h2>
         {range.valid && (
           <span className="text-faint text-xs font-body">
-            {range.elapsedDays < range.totalDays
+            {kind === 'ytd' ? `${goalDays} logged days` : range.elapsedDays < range.totalDays
               ? `${range.elapsedDays} of ${range.totalDays} days elapsed`
               : `${range.totalDays} ${range.totalDays === 1 ? 'day' : 'days'}`}
           </span>
@@ -606,7 +612,7 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
               <>
                 <p className="text-faint text-xs font-body mb-3">
                   Consumed vs. your daily goals compounded over{' '}
-                  {range.elapsedDays < range.totalDays
+                  {kind === 'ytd' ? `${goalDays} logged days` : range.elapsedDays < range.totalDays
                     ? `the ${range.elapsedDays} day${range.elapsedDays === 1 ? '' : 's'} elapsed so far`
                     : `${range.totalDays} day${range.totalDays === 1 ? '' : 's'}`}
                   .
@@ -618,7 +624,7 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
                       // Compounded, pro-rated target. elapsedFraction=1 because the
                       // target is already scaled to elapsed days — the full elapsed
                       // target is what you should have hit by now.
-                      const proRatedGoal = (goals?.[n.key] || 0) * range.elapsedDays
+                      const proRatedGoal = (goals?.[n.key] || 0) * goalDays
                       return (
                         <GoalRing
                           key={n.key}

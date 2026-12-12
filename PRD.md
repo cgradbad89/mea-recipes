@@ -389,7 +389,7 @@ entries (written only via `logCookEvent` — Cooking Mode finish or plan checkma
 ones tied to the plan. `logCookEvent` transactionally updates the plan and creates the deterministic
 log document, so retries converge and a failed commit cannot expose only one side. Missing nutrition
 fails before either write instead of storing zero macros. Plan Undo atomically unmarks cooked state
-and deletes the associated deterministic/legacy cook-event documents it can resolve. Leftover/quick
+and deletes the associated deterministic/legacy cook-event documents it can resolve. A manual log dialog uses one document ID per submission and retry. Opening a new dialog creates a separate entry even for the same food. Leftover/quick
 logs are `false` and never touch the plan.
 Note: the spec drafted this as a top-level `consumption_log` collection; implementation follows
 the existing `users/{uid}/{area}/root/*` convention instead.
@@ -2982,6 +2982,8 @@ existing owner-scoped `healthMetrics` rule is the required access path.
 ---
 
 ### Cooking-history count limitation
+
+Current streak requires a cooked membership in the current local Monday-start week. Weeks with missing catalog recipes retain their historical counts. Insights labels each month by its local calendar month. History owns the total cooked statistic. YTD nutrition goals multiply the daily goal by distinct local dates with logged food. Expenditure estimates still use elapsed days.
 
 Week-plan `cookedRecipeIDs` records at most one membership per recipe per week,
 while newer `is_cook_event` nutrition records use recipe-and-day identity and may
