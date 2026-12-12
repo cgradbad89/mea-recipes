@@ -130,6 +130,21 @@ describe('Recipes cooking method facet', () => {
 })
 
 describe('Recipes listing redesign', () => {
+  it('renders 24 cards and can search the full catalog before expanding it', async () => {
+    mocks.recipes = Array.from({ length: 27 }, (_, i) => ({ ...defaultRecipes[0], id: String(i), title: i === 26 ? 'Zebra cake' : 'Soup ' + i }))
+    try {
+      render(<RecipesPage />)
+      expect(screen.getAllByRole('article')).toHaveLength(24)
+      fireEvent.click(screen.getByRole('button', { name: 'Show more recipes' }))
+      expect(screen.getAllByRole('article')).toHaveLength(27)
+      fireEvent.change(screen.getByRole('textbox', { name: 'Search recipes and ingredients' }), { target: { value: 'zebra' } })
+      await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
+      expect(screen.getByText('Zebra Cake')).toBeTruthy()
+    } finally {
+      mocks.recipes = defaultRecipes
+    }
+  })
+
   it('hydrates persisted collection and sort selections without stale server attributes', async () => {
     localStorage.setItem('mea_recipes_filter', 'wantToTry')
     localStorage.setItem('mea_recipes_sort', 'az')

@@ -8,14 +8,19 @@ const data = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: { uid: 'synthetic-user' } }) }))
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
-  favorites: new Set(), favoritesLoading: false, favoritesError: data.favoritesError,
+  wantToTry: new Set(), favorites: new Set(), favoritesLoading: false, favoritesError: data.favoritesError,
   refetchFavorites: data.refetchFavorites, metas: {}, recipes: [], recipesLoading: false,
   recipesError: data.recipesError, refetchRecipes: data.refetchRecipes,
 }) }))
 vi.mock('@/components/RecipeCard', () => ({ default: () => null }))
 vi.mock('@/components/SignInOptions', () => ({ default: () => null }))
 vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: vi.fn() }))
-import FavoritesPage from '@/app/favorites/page'
+import RecipesPage from '@/app/recipes/page'
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
+function FavoritesPage() {
+  return <SearchParamsContext.Provider value={new URLSearchParams({ collection: 'favorites' })}><RecipesPage /></SearchParamsContext.Provider>
+}
+vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks() })
 

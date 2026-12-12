@@ -72,6 +72,19 @@ describe('atomic queue publication', () => {
     )
   })
 
+  it('normalizes new accented titles and recognizes a previously published legacy ID', async () => {
+    const accented = { ...recipe, title: 'Crème brûlée' }
+    const pending = transactionWith({ 'users/user-1/recipeQueue/q': snapshot(true, { status: 'pending' }) })
+    expect((await publishQueuedRecipeInTransaction(pending as never, 'user-1', 'q', accented, 'user-1')).recipeId).toBe('creme-brulee')
+    const previous = transactionWith({
+      'users/user-1/recipeQueue/q': snapshot(true, { status: 'published', publishedRecipeId: 'cr-me-br-l-e' }),
+      'recipes/cr-me-br-l-e': snapshot(true, { title: accented.title }),
+    })
+    expect(await publishQueuedRecipeInTransaction(previous as never, 'user-1', 'q', accented, 'user-1'))
+      .toEqual({ recipeId: 'cr-me-br-l-e', created: false })
+    expect(previous.set).not.toHaveBeenCalled()
+  })
+
   it('leaves the pending queue item and existing recipe untouched on collision', async () => {
     const existing = { title: 'Original', content: 'original bytes' }
     const transaction = transactionWith({

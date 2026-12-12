@@ -1,10 +1,12 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import Link from 'next/link'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from '@/lib/AuthContext'
 import { getQueue, deleteFromQueue, addToQueue, QueuedRecipe } from '@/lib/queue'
-import { Loader2, ChefHat, Plus } from 'lucide-react'
+import { Loader2, ChefHat } from 'lucide-react'
 import { QueueCard } from '@/components/QueueCard'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import { useAppData } from '@/components/AppDataProvider'
@@ -162,12 +164,7 @@ export default function QueuePage() {
   }
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <ChefHat size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to view your queue</p>
-      </div>
-    )
+    return <SignInPrompt title="Recipe Queue" message="Sign in to view your queue" />
   }
 
   return (

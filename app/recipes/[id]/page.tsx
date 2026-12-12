@@ -544,6 +544,7 @@ export default function RecipeDetailPage() {
           </button>
         </div>
       </div>
+      {!user && <p className="text-muted text-sm mb-3">Favorites and Want to Try are saved on this device.</p>}
       {deleteError && (
         <p role="alert" className="text-red-400 text-xs font-body mb-3">{deleteError}</p>
       )}

@@ -16,7 +16,7 @@ describe('Warm Pantry navigation', () => {
   it('keeps desktop destinations and marks the recipe detail route on both navigations', () => {
     render(<Navigation />)
     const desktop = screen.getByRole('navigation', { name: 'Main navigation' })
-    for (const name of ['Recipes', 'Plan', 'Grocery', 'Nutrition', 'Favorites', 'History', 'Insights', 'Queue', 'Discover']) {
+    for (const name of ['Recipes', 'Plan', 'Grocery', 'Nutrition', 'History', 'Insights', 'Queue', 'Discover']) {
       expect(within(desktop).getByRole('link', { name })).toBeTruthy()
     }
     expect(within(desktop).getByRole('link', { name: 'Recipes' }).getAttribute('aria-current')).toBe('page')

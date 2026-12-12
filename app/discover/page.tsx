@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
@@ -978,12 +980,7 @@ export default function DiscoverPage() {
   }
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <Sparkles size={48} className="text-faint" />
-        <p ref={signInMessageRef} tabIndex={-1} className="font-display text-3xl text-faint font-light">Sign in to get recommendations</p>
-      </div>
-    )
+    return <SignInPrompt title="Discover" message="Sign in to get recommendations" messageRef={signInMessageRef} />
   }
 
   return (

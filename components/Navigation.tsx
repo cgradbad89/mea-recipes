@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { UtensilsCrossed, Calendar, ShoppingCart, Heart, Plus, Clock, BarChart2, Inbox, Sparkles, Apple, MoreHorizontal, X, ClipboardCheck } from 'lucide-react'
+import { UtensilsCrossed, Calendar, ShoppingCart, Plus, Clock, BarChart2, Inbox, Sparkles, Apple, MoreHorizontal, X, ClipboardCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AddRecipeModal from './AddRecipeModal'
 import AuthButton from './AuthButton'
@@ -14,7 +14,6 @@ const NAV_ITEMS = [
   { href: '/plan', label: 'Plan', icon: Calendar },
   { href: '/grocery', label: 'Grocery', icon: ShoppingCart },
   { href: '/nutrition', label: 'Nutrition', icon: Apple },
-  { href: '/favorites', label: 'Favorites', icon: Heart },
   { href: '/history', label: 'History', icon: Clock },
   { href: '/insights', label: 'Insights', icon: BarChart2 },
   { href: '/queue', label: 'Queue', icon: Inbox },
@@ -29,7 +28,7 @@ const ADMIN_NAV_ITEM = { href: '/mapping-review', label: 'Mapping Review', icon:
 // Mobile bottom bar shows the first four as primary tabs; the rest live behind
 // the "More" slide-up sheet. The desktop sidebar still renders all of NAV_ITEMS.
 const PRIMARY_ITEMS = NAV_ITEMS.slice(0, 4)   // Recipes, Plan, Grocery, Nutrition
-const BASE_MORE_ITEMS = NAV_ITEMS.slice(4)    // Favorites, History, Insights, Queue, Discover
+const BASE_MORE_ITEMS = NAV_ITEMS.slice(4)    // History, Insights, Queue, Discover
 
 export default function Navigation() {
   const pathname = usePathname()

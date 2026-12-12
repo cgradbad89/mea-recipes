@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { displayRecipeTitle } from '@/lib/utils'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Bookmark, BookmarkCheck, CalendarPlus, Check, X, Loader2, Clock } from 'lucide-react'
@@ -219,13 +220,13 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
     <article className={`recipe-card group relative ${warm ? 'warm-recipe-card' : ''}`}>
       <Link href={`/recipes/${recipe.id}`} className="block recipe-card-link">
         <div className="relative aspect-[4/3] overflow-hidden bg-card">
-          <RecipeImage src={displayImageURL} alt="" category={displayCategory} recipeID={recipe.id}
+          <RecipeImage src={displayImageURL} alt=""
             className="w-full h-full transition-transform duration-500 group-hover:scale-105" emojiClassName="text-4xl" />
           {!warm && recipe.cuisine && <div className={`absolute bottom-3 left-3 text-xs font-body font-medium px-2 py-0.5 rounded-md border ${getCuisineClass(recipe.cuisine)}`}>{recipe.cuisine}</div>}
         </div>
         <div className="recipe-card-copy p-4">
-          <h3 className={`font-display text-lg text-cream leading-tight mb-1 ${warm ? '' : 'line-clamp-2 group-hover:text-amber'}`}>{recipe.title}</h3>
-          {warm && time && <p className="warm-recipe-time"><Clock size={16} aria-hidden="true" /> {time}</p>}
+          <h3 className={`font-display text-lg text-cream leading-tight mb-1 ${warm ? '' : 'line-clamp-2 group-hover:text-amber'}`}>{displayRecipeTitle(recipe.title)}</h3>
+          {warm && <p className="warm-recipe-time"><Clock size={16} aria-hidden="true" /> {time || 'Time unavailable'}</p>}
           {(!compact && displayCategory || Boolean(cookingMethods?.length)) && (
             <div className="recipe-card-category flex flex-wrap items-center gap-x-2 gap-y-1 text-faint text-xs font-body">
               {!compact && displayCategory && <span>{!warm && <span>{getCategoryIcon(displayCategory, recipe.id)} </span>}{displayCategory}</span>}

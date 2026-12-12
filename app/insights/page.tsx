@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import { useMemo, useState, useEffect } from 'react'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
@@ -7,7 +9,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend
 } from 'recharts'
-import { TrendingUp, Star, Globe, Download, Loader2 } from 'lucide-react'
+import { Star, Globe, Download, Loader2 } from 'lucide-react'
 import { serializeCsv } from '@/lib/csv'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
@@ -133,12 +135,7 @@ export default function InsightsPage() {
   const loading = weeksLoading || recipesLoading
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <TrendingUp size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to see your insights</p>
-      </div>
-    )
+    return <SignInPrompt title="Insights" message="Sign in to see your insights" />
   }
 
   if (loading) {

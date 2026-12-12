@@ -1,3 +1,4 @@
+import { legacyRecipeSlug } from './utils'
 import {
   collection, addDoc, getDocs, deleteDoc, doc,
   orderBy, query, runTransaction, serverTimestamp, updateDoc, type Transaction
@@ -124,7 +125,7 @@ export async function publishQueuedRecipeInTransaction(
   const queued = queueSnapshot.data() as Partial<QueuedRecipe>
   if (queued.status === 'published') {
     const publishedRecipeId = queued.publishedRecipeId || targetRecipeId
-    if (publishedRecipeId !== targetRecipeId) throw new QueuePublicationStateError()
+    if (publishedRecipeId !== targetRecipeId && publishedRecipeId !== legacyRecipeSlug(recipe.title)) throw new QueuePublicationStateError()
     const recipeSnapshot = await transaction.get(doc(db, 'recipes', publishedRecipeId))
     if (!recipeSnapshot.exists()) throw new QueuePublicationStateError()
     return { recipeId: publishedRecipeId, created: false }

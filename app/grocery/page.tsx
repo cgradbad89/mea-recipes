@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -664,12 +666,7 @@ export default function GroceryPage() {
   }
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <ShoppingCart size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to view your grocery list</p>
-      </div>
-    )
+    return <SignInPrompt title="Grocery" message="Sign in to view your grocery list" />
   }
 
   if (loading || snapshotOwner !== user.uid || subscriptionError) {

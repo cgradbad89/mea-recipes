@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import { useMemo } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
@@ -60,12 +62,7 @@ export default function HistoryPage() {
   const heatmapWeeks = useMemo(() => generateHeatmapWeeks(), [])
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <ChefHat size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to see your cooking history</p>
-      </div>
-    )
+    return <SignInPrompt title="History" message="Sign in to see your cooking history" />
   }
 
   if (loading) {

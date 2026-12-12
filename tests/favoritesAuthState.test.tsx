@@ -43,7 +43,12 @@ vi.mock('@/lib/userdata', () => ({
 vi.mock('@/components/RecipeCard', () => ({ default: ({ recipe }: { recipe: Recipe }) => <a href={`/recipes/${recipe.id}`}>{recipe.title}</a> }))
 
 import { AppDataProvider, useAppData } from '@/components/AppDataProvider'
-import FavoritesPage from '@/app/favorites/page'
+import RecipesPage from '@/app/recipes/page'
+import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
+function FavoritesPage() {
+  return <SearchParamsContext.Provider value={new URLSearchParams({ collection: 'favorites' })}><RecipesPage /></SearchParamsContext.Provider>
+}
+vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 
 function FavoritesProbe() {
   const { favorites, favoritesLoading } = useAppData()
@@ -160,29 +165,27 @@ describe('AppDataProvider favorites auth ownership', () => {
     return render(<AppDataProvider><FavoritesPage /></AppDataProvider>)
   }
 
-  it('filters and counts only favorites and preserves the Recipes preference', async () => {
-    window.localStorage.setItem('mea_recipes_cookingMethods', '["slow_cooker"]')
-    window.localStorage.setItem('mea_favorites_cookingMethods', '["grill"]')
+  it('filters and counts only favorites using the shared Recipes preference', async () => {
+    window.localStorage.setItem('mea_recipes_cookingMethods', '["grill"]')
     favoritesPage(['a', 'b'])
     expect(await screen.findByRole('link', { name: 'Favorite Grill' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Favorite Air Fry' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-    fireEvent.click(screen.getByText('Cooking Method (1)'))
+    fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
+    fireEvent.click(screen.getByText('Cooking Method (1)', { selector: 'summary' }))
     const grill = screen.getByRole('checkbox', { name: 'Grill' })
     expect(document.getElementById(grill.getAttribute('aria-describedby')!)?.textContent).toBe('1 recipe')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Air Fryer' }))
     expect(screen.getByRole('link', { name: 'Favorite Air Fry' })).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Unfavorited Grill' })).toBeNull()
-    expect(window.localStorage.getItem('mea_favorites_cookingMethods')).toBe('["air_fryer","grill"]')
-    expect(window.localStorage.getItem('mea_recipes_cookingMethods')).toBe('["slow_cooker"]')
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
-    expect(window.localStorage.getItem('mea_favorites_cookingMethods')).toBe('[]')
+    expect(window.localStorage.getItem('mea_recipes_cookingMethods')).toBe('["air_fryer","grill"]')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(window.localStorage.getItem('mea_recipes_cookingMethods')).toBe('[]')
     window.localStorage.clear()
   })
 
   it('matches a favorite using the corrected method derived from private directions', async () => {
     const content = 'INGREDIENTS\n1 cup beans\n\nINSTRUCTIONS\nPut the beans in the slow cooker. Cook for 6 hours on low.'
-    window.localStorage.setItem('mea_favorites_cookingMethods', '["slow_cooker"]')
+    window.localStorage.setItem('mea_recipes_cookingMethods', '["slow_cooker"]')
     mocks.authState.user = { uid: 'user-a' }
     mocks.fetchAllRecipes.mockResolvedValue([
       { id: 'beans', title: 'Beans', content, category: 'Sides', cuisine: 'american', labels: '', cookingMethods: ['grill'] },
@@ -194,7 +197,7 @@ describe('AppDataProvider favorites auth ownership', () => {
     render(<AppDataProvider><FavoritesPage /></AppDataProvider>)
 
     fireEvent.click(await screen.findByRole('button', { name: /^Filters/ }))
-    fireEvent.click(screen.getByText('Cooking Method (1)'))
+    fireEvent.click(screen.getByText('Cooking Method (1)', { selector: 'summary' }))
     const slowCooker = screen.getByRole('checkbox', { name: 'Slow Cooker' })
     await waitFor(() => {
       expect(document.getElementById(slowCooker.getAttribute('aria-describedby')!)?.textContent).toBe('1 recipe')
@@ -207,7 +210,7 @@ describe('AppDataProvider favorites auth ownership', () => {
     [['a'], 'No recipes found', true],
     [[], 'No favorites yet', false],
   ] as const)('distinguishes a zero-match Favorites filter from an empty collection (%j)', async (ids, message, clear) => {
-    window.localStorage.setItem('mea_favorites_cookingMethods', '["pressure_cooker"]')
+    window.localStorage.setItem('mea_recipes_cookingMethods', '["pressure_cooker"]')
     favoritesPage([...ids])
     expect(await screen.findByText(message)).toBeTruthy()
     expect(Boolean(screen.queryByRole('button', { name: 'Clear cooking method filter' }))).toBe(clear)

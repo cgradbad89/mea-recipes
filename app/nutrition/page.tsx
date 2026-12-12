@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 // Nutrition page (Session B-1): shell + Today tab. Insights tab is a stub here
 // (built in a later session). The header hosts the two persistent actions —
 // "＋ Log food" (opens the existing LogFoodSheet) and "Goals" (GoalsModal) —
@@ -232,12 +234,7 @@ export default function NutritionPage() {
 
   // ── Auth / loading gates ────────────────────────────────────────────────
   if (!authLoading && !user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-6">
-        <Apple size={48} className="text-faint" />
-        <p className="font-display text-3xl text-faint font-light">Sign in to track your nutrition</p>
-      </div>
-    )
+    return <SignInPrompt title="Nutrition" message="Sign in to track your nutrition" />
   }
 
   return (

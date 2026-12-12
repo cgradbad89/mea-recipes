@@ -14,7 +14,7 @@ import { deleteDoc,
   type Transaction,
 } from 'firebase/firestore'
 import { db } from './firebase'
-import { slugify } from './utils'
+import { legacyRecipeSlug, slugify } from './utils'
 import type { CookingStepIngredientMap, Recipe, RecipeNutrition } from '@/types/recipe'
 import { perServingFromTotal, servingSizeLabel } from './nutrition'
 import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
@@ -165,6 +165,11 @@ export async function createRecipeInTransaction(
   const recipeRef = doc(db, COLLECTION, id)
   const existing = await transaction.get(recipeRef)
   if (existing.exists()) throw new RecipeAlreadyExistsError(id)
+  const legacyId = legacyRecipeSlug(recipe.title)
+  if (legacyId && legacyId !== id) {
+    const legacy = await transaction.get(doc(db, COLLECTION, legacyId))
+    if (legacy.exists() && slugify(legacy.data().title || '') === id) throw new RecipeAlreadyExistsError(legacyId)
+  }
   transaction.set(recipeRef, recipeData)
   return id
 }

@@ -1,5 +1,7 @@
 'use client'
 
+import SignInPrompt from '@/components/SignInPrompt'
+
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Check, X, Loader2, ShoppingCart, ArrowRightLeft, RefreshCw, Calendar, CalendarPlus, Plus, GripVertical, BookOpen, Trash2 } from 'lucide-react'
 import Link from 'next/link'
@@ -20,7 +22,6 @@ import { runCalendarPush, type CalendarOp } from '@/lib/googleCalendar'
 import { logCookEvent, undoCookEvent, getTodayCookEventForRecipe } from '@/lib/consumptionLog'
 import { perServingForViewer } from '@/lib/nutrition'
 import StarRating from '@/components/StarRating'
-import SignInOptions from '@/components/SignInOptions'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { Recipe } from '@/types/recipe'
@@ -895,18 +896,7 @@ export default function PlanPage() {
   const sheetRecipe = sheetEntry ? recipes[sheetEntry.recipeID] : null
 
   if (!user) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-5 p-6">
-        <div className="w-16 h-16 rounded-full bg-amber/10 flex items-center justify-center">
-          <span className="font-display text-3xl">📅</span>
-        </div>
-        <h2 className="font-display text-3xl text-cream font-light">Meal Planning</h2>
-        <p className="text-muted text-sm font-body text-center max-w-xs">
-          Sign in to plan your meals for the week and keep everything in sync across devices.
-        </p>
-        <SignInOptions />
-      </div>
-    )
+    return <SignInPrompt title="Meal Planning" message="Sign in to plan your meals for the week and keep everything in sync across devices." />
   }
 
   return (
