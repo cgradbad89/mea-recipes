@@ -635,7 +635,7 @@ retained as historical data and are not modified or deleted by this app.
    Cook Notes have the same 4,000-character limit as the description and remain outside flat `content`,
    manual attribution, personal notes and Cooking Mode. Invalid or oversized notes are omitted whole.
    If optional extraction fails, the bookmarklet retains the original fallback evidence. The recipe
-   can still import, with a notice to add the notes in Queue review. Recopy the bookmarklet to capture notes.
+   can still import, with a notice to add the notes in Queue review. Recopy the bookmarklet on a computer to capture notes. If URL import fails in Add Recipe, Use Paste Text opens its existing draft and preserves the URL.
 
    **Source precedence:** a single Recipe entity's fully valid nonempty ingredient array and
    instruction tree are authoritative independently. Rows retain text apart from surrounding

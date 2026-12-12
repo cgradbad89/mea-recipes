@@ -15,8 +15,8 @@ import { createBlankManualDraft, inspectRecipeRoundTrip, validateManualDraft, ty
 type Tab = 'url' | 'paste' | 'manual'
 const TABS = [{ mode: 'url', label: 'URL', Icon: Link2 }, { mode: 'paste', label: 'Paste Text', Icon: FileText }, { mode: 'manual', label: 'Manual', Icon: PenLine }] as const
 
-function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: {
-  mode: Tab; active: boolean; onState: (mode: Tab, dirty: boolean, busy: boolean) => void; onClose: () => void; onReset: () => void; onReviewQueue: () => void
+function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue, onPaste }: {
+  mode: Tab; active: boolean; onState: (mode: Tab, dirty: boolean, busy: boolean) => void; onClose: () => void; onReset: () => void; onReviewQueue: () => void; onPaste: () => void
 }) {
   const { user } = useAuth()
   const [owner] = useState(user?.uid)
@@ -27,6 +27,7 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
   const [phase, setPhase] = useState<'idle' | 'fetching' | 'editing' | 'saved'>(mode === 'manual' ? 'editing' : 'idle')
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [parseFailed, setParseFailed] = useState(false)
   const [error, setError] = useState('')
   const [issues, setIssues] = useState<DraftIssue[]>([])
   const [sourceNutrition, setSourceNutrition] = useState<RecipeNutrition>()
@@ -53,7 +54,7 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
     if (!entry.trim() || busy || !authValid) return
     const request = ++requestId.current
     const uid = user!.uid
-    setPhase('fetching'); setError('')
+    setPhase('fetching'); setParseFailed(false); setError('')
     try {
       const token = await user!.getIdToken()
       if (!alive.current || request !== requestId.current || currentUid.current !== uid) return
@@ -65,7 +66,7 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
       setDraft({ title: data.title || '', cuisine: data.cuisine || '', category: isRecipeCategory(data.category) ? data.category : '', imageURL: data.imageURL || '', description: data.description || '', servings: data.servings || '', prepTime: data.prepTime || '', cookTime: data.cookTime || '', ingredients: data.ingredients || [], instructions: data.instructions || [], sourceURL: data.sourceURL ?? (mode === 'url' ? entry.trim() : '') })
       setSourceNutrition(data.sourceNutrition); methods.clearConfirmation(); setDirty(true); setPhase('editing')
     } catch (failure) {
-      if (alive.current && request === requestId.current) { setError(failure instanceof Error ? failure.message : 'Could not parse recipe'); setPhase('idle') }
+      if (alive.current && request === requestId.current) { setParseFailed(true); setError(failure instanceof Error ? failure.message : 'Could not parse recipe'); setPhase('idle') }
     } finally {
       if (alive.current && request === requestId.current && currentUid.current !== uid) { setError('Sign in again with the original account to continue this draft.'); setPhase('idle') }
     }
@@ -100,6 +101,7 @@ function EntryPanel({ mode, active, onState, onClose, onReset, onReviewQueue }: 
     </div> : <>
       {(error || issues.length > 0) && <div ref={errorRef} tabIndex={-1} role="alert" className="border border-red-400/40 rounded-xl p-4 mb-4 text-red-400 text-sm font-body">
         {error}<ul>{issues.map((issue, i) => <li key={i}>{issue.field}: {issue.message}</li>)}</ul>
+        {mode === 'url' && parseFailed && authValid && <button type="button" className="btn-ghost mt-2" onClick={onPaste}>Use Paste Text</button>}
         {error.includes('Check queue') && <a className="underline min-h-11 inline-flex items-center" href="/queue" target="_blank" rel="noopener noreferrer">Check queue</a>}
       </div>}
       {phase === 'editing' ? <form onSubmit={event => { event.preventDefault(); void save() }} noValidate>
@@ -182,7 +184,7 @@ export default function AddRecipeModal({ onClose }: { onClose: () => void }) {
             if (target !== null) { event.preventDefault(); select(TABS[target].mode); document.getElementById(`tab-${TABS[target].mode}`)?.focus() }
           }} className={`min-h-11 rounded-lg flex items-center justify-center gap-2 font-body text-sm ${tab === mode ? 'bg-amber text-ink font-semibold' : 'text-muted hover:text-cream'}`}><Icon size={16} />{label}</button>)}
         </div>
-        {visited.map(mode => <EntryPanel key={`${mode}-${versions[mode]}`} mode={mode} active={mode === tab} onState={onState} onClose={() => requestClose()} onReviewQueue={() => requestClose(() => { router.push('/queue'); onClose() })} onReset={() => { if (states[mode]?.dirty) setConfirmation(mode); else setVersions(previous => ({ ...previous, [mode]: previous[mode] + 1 })) }} />)}
+        {visited.map(mode => <EntryPanel key={`${mode}-${versions[mode]}`} mode={mode} active={mode === tab} onPaste={() => { select('paste'); document.getElementById('tab-paste')?.focus() }} onState={onState} onClose={() => requestClose()} onReviewQueue={() => requestClose(() => { router.push('/queue'); onClose() })} onReset={() => { if (states[mode]?.dirty) setConfirmation(mode); else setVersions(previous => ({ ...previous, [mode]: previous[mode] + 1 })) }} />)}
       </div>
     </div>
   </div>

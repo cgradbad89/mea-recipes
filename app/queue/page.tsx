@@ -211,14 +211,14 @@ export default function QueuePage() {
       <div id="bookmarklet" className="mb-8 bg-surface border border-border rounded-2xl p-5">
         <h2 className="font-display text-xl text-cream font-light mb-1">Browser Bookmarklet</h2>
         <p className="text-faint text-xs font-body mb-4">
-          Save recipes from any site — including NYT Cooking and other paywalled sites you&apos;re already logged into.
+          The bookmarklet works on a computer only. Open a recipe in your browser and save it here for review.
         </p>
         <div className="bg-card rounded-xl p-4 mb-4">
           <p className="text-cream text-sm font-body font-medium mb-2">Setup instructions:</p>
           <ol className="space-y-1.5 text-faint text-xs font-body">
             <li>1. Show your browser bookmarks bar (⌘+Shift+B on Mac)</li>
             <li>2. Right-click the bookmarks bar → &quot;Add page&quot; or &quot;Add bookmark&quot;</li>
-            <li>3. Set the name to &quot;🍽️ Save to MEA&quot;</li>
+            <li>3. Set the name to &quot;Save to MEA&quot;</li>
             <li>4. Paste the code below as the URL/address</li>
             <li>5. On any recipe page, click it — recipe goes to your queue!</li>
           </ol>
@@ -236,7 +236,7 @@ export default function QueuePage() {
           <div className="text-center py-24 border border-border rounded-2xl">
             <ChefHat size={40} className="text-faint mx-auto mb-4" />
             <p className="font-display text-2xl text-faint font-light mb-2">Queue is empty</p>
-            <p className="text-faint text-sm font-body">Add a recipe from the URL bar or paste text using the + button</p>
+            <p className="text-faint text-sm font-body">Choose Add Recipe to import a URL, paste recipe text, or enter a recipe manually.</p>
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-6">

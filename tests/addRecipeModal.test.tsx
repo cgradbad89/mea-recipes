@@ -291,6 +291,17 @@ describe('manual recipe authoring through the existing review queue', () => {
     expect((within(screen.getByRole('tabpanel')).getByLabelText('Title *') as HTMLInputElement).value).toBe('')
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Instant Pot / Pressure Cooker' }).checked).toBe(false)
   })
+  it('offers Paste Text after a URL failure and keeps the original URL', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Source unavailable' }), { status: 422 }))
+    render(<AddRecipeModal onClose={vi.fn()} />)
+    const url = 'https://recipes.example/beans'
+    fireEvent.change(screen.getByLabelText('Recipe URL'), { target: { value: url } })
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch & Parse Recipe' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use Paste Text' }))
+    expect(screen.getByRole('tab', { name: 'Paste Text' }).getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: 'URL' }))
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Recipe URL' }).value).toBe(url)
+  })
   it('preserves ordinary Paste Text ingestion without falling back to Manual on filtering', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: 'The AI provider blocked processing of this recipe. No recipe was imported.' }), { status: 422 }))
     render(<AddRecipeModal onClose={vi.fn()} />)
