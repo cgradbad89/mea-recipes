@@ -248,7 +248,7 @@ export function QueueCard({
         {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} /></div>}
         {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
 
-        {user?.uid === uid && !!item.topComments?.length && <PrivateComments comments={item.topComments} onDelete={() => removeQueuedComments(uid, item.id!)} />}
+        {!publishedRecipeId && item.status !== 'published' && user?.uid === uid && !!item.topComments?.length && <PrivateComments comments={item.topComments} onDelete={() => removeQueuedComments(uid, item.id!)} />}
         {/* Actions */}
         {!editing && (
           <div className="pt-2 border-t border-border space-y-2">

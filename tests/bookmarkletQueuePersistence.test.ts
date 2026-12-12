@@ -185,6 +185,17 @@ describe('cooking method authorization using isolated representative rules', () 
       .rejects.toMatchObject({ code: 'permission-denied' })
   })
 
+  it('deletes captured comments from a pending draft without removing the recipe', async () => {
+    const { removeQueuedComments } = await import('@/lib/queue')
+    sdk.db = actor(owner)
+    const { status: _status, ...draft } = manualRecipeFixture
+    const id = await addToQueue(owner, { ...draft, topComments: ['Private tip'] })
+    await removeQueuedComments(owner, id)
+    const item = (await getQueue(owner)).find(row => row.id === id)
+    expect(item?.title).toBe(draft.title)
+    expect(item).not.toHaveProperty('topComments')
+  })
+
   it('permits owner queue staging but restricts atomic shared publication to the verified administrator', async () => {
     sdk.db = actor(owner, adminEmail)
     const { status, ...draft } = nachosQueue
@@ -206,8 +217,13 @@ describe('cooking method authorization using isolated representative rules', () 
     expect((await getDocFromServer(doc(sdk.db!, 'recipes', publication.recipeId))).data()).not.toHaveProperty('topComments')
     const privatePath = ['users', owner, 'recipes', 'root', 'meta', publication.recipeId] as const
     expect((await getDocFromServer(doc(sdk.db!, ...privatePath))).data()?.topComments).toEqual(topComments)
+    expect((await getQueue(owner)).find(row => row.id === id)).not.toHaveProperty('topComments')
     sdk.db = actor('different-user')
     await expect(getDocFromServer(doc(sdk.db, ...privatePath))).rejects.toMatchObject({ code: 'permission-denied' })
+    sdk.db = actor(owner, adminEmail, true)
+    const { removeQueuedComments } = await import('@/lib/queue')
+    await removeQueuedComments(owner, id)
+    expect((await getDocFromServer(doc(sdk.db, ...privatePath))).data()).not.toHaveProperty('topComments')
   }, 15_000)
 })
 

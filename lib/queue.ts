@@ -152,6 +152,7 @@ export async function publishQueuedRecipeInTransaction(
   }
   transaction.update(queueRef, {
     status: 'published',
+    ...(queued.topComments?.length ? { topComments: deleteField() } : {}),
     publishedRecipeId: recipeId,
     publishedAt: serverTimestamp(),
   })
