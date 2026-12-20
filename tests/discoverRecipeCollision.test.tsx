@@ -1635,3 +1635,59 @@ describe('Discover additional ingredient matches', () => {
     expect(status.textContent).not.toContain('recipe suggestions')
   })
 })
+
+describe('Generate handoff', () => {
+  beforeEach(() => window.history.replaceState({}, '', '/discover#generate'))
+  afterEach(() => window.history.replaceState({}, '', '/discover'))
+  const prompt = () => screen.getByLabelText('Describe the recipe to generate')
+
+  it('focuses the prompt after authentication without a request or a plan change', () => {
+    mocks.authLoading = true
+    const view = render(<DiscoverPage />)
+    expect(document.activeElement).not.toBe(prompt())
+    mocks.authLoading = false
+    view.rerender(<DiscoverPage />)
+    expect(document.activeElement).toBe(prompt())
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
+
+  it('focuses sign-in for a guest and hands off after sign-in', () => {
+    mocks.signedOut = true
+    const view = render(<DiscoverPage />)
+    expect(document.activeElement).toBe(screen.getByText('Sign in to get recommendations'))
+    mocks.signedOut = false
+    view.rerender(<DiscoverPage />)
+    expect(document.activeElement).toBe(prompt())
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps typed text on a same-page handoff and never puts it in the URL', () => {
+    window.history.replaceState({}, '', '/discover')
+    render(<DiscoverPage />)
+    fireEvent.change(prompt(), { target: { value: 'A private description' } })
+    window.history.replaceState({}, '', '/discover#generate')
+    fireEvent(window, new Event('hashchange'))
+    expect(document.activeElement).toBe(prompt())
+    expect((prompt() as HTMLTextAreaElement).value).toBe('A private description')
+    expect(location.href).not.toContain('private')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('retains an existing result and creates directly only after explicit Save', async () => {
+    mocks.createRecipe.mockResolvedValueOnce('existing-title')
+    render(<DiscoverPage />)
+    fireEvent.change(prompt(), { target: { value: 'Pasta' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Recipe' }))
+    await screen.findByText('Existing Title')
+    fireEvent(window, new Event('mea:generate'))
+    expect(document.activeElement).toBe(document.getElementById('generate'))
+    expect(mocks.createRecipe).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Save to My Recipes' }))
+    await screen.findByText('Saved!')
+    expect(mocks.createRecipe).toHaveBeenCalledOnce()
+    expect(mocks.addToQueue).not.toHaveBeenCalled()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
+})

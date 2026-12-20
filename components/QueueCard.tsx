@@ -1,9 +1,21 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/AuthContext'
-import { deleteFromQueue, removeQueuedComments, updateQueueItem, buildRecipeContent, publishQueuedRecipe, QueuedRecipe } from '@/lib/queue'
-import { computeAndStoreNutrition, prepareCookingStepIngredientMap, triggerCookingModeMappingGeneration } from '@/lib/recipes'
+import {
+  deleteFromQueue,
+  removeQueuedComments,
+  updateQueueItem,
+  buildRecipeContent,
+  publishQueuedRecipe,
+  QueuedRecipe,
+} from '@/lib/queue'
+import {
+  computeAndStoreNutrition,
+  prepareCookingStepIngredientMap,
+  triggerCookingModeMappingGeneration,
+} from '@/lib/recipes'
+import { isIngredientSubheader } from '@/lib/recipeContent'
 import { slugify } from '@/lib/utils'
 import { Loader2, Trash2, Check, ExternalLink, Edit3, X, Save } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
@@ -12,11 +24,21 @@ import { readCookingMethods } from '@/lib/cookingMethods'
 import PrivateComments from './PrivateComments'
 import { CookingMethodPicker, useCookingMethodDraft } from './CookingMethodPicker'
 import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
-import { inspectRecipeRoundTrip, validateManualDraft, type DraftFields, type DraftIssue } from '@/lib/recipeDraftValidation'
+import {
+  isSafeDraftUrl,
+  inspectRecipeRoundTrip,
+  validateManualDraft,
+  type DraftFields,
+  type DraftIssue,
+} from '@/lib/recipeDraftValidation'
 import { formatRecipeServings, numericServings } from '@/lib/recipeServings'
 
 export function QueueCard({
-  item, uid, onCommitted, onPublish, onDiscard
+  item,
+  uid,
+  onCommitted,
+  onPublish,
+  onDiscard,
 }: {
   item: QueuedRecipe
   uid: string
@@ -24,26 +46,45 @@ export function QueueCard({
   onPublish: (id: string) => void
   onDiscard: (id: string) => void
 }) {
+  const regionId = useId()
+  const card = useRef<HTMLElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
+  const [removingComments, setRemovingComments] = useState(false)
+  const [commentsRemoved, setCommentsRemoved] = useState(false)
+  const discardButton = useRef<HTMLButtonElement>(null)
+  const [saved, setSaved] = useState(false)
   const [editing, setEditing] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const wasConfirming = useRef(false)
   const [draft, setDraft] = useState<DraftFields>({
-    title: item.title, cuisine: item.cuisine, category: item.category,
-    ingredients: item.ingredients || [], instructions: item.instructions || [],
-    imageURL: item.imageURL || '', sourceURL: item.sourceURL || '',
-    description: item.description || '', servings: item.servings || '',
+    title: item.title,
+    cuisine: item.cuisine,
+    category: item.category,
+    ingredients: item.ingredients || [],
+    instructions: item.instructions || [],
+    imageURL: item.imageURL || '',
+    sourceURL: item.sourceURL || '',
+    description: item.description || '',
+    servings: item.servings || '',
     ...(item.cookNotes !== undefined ? { cookNotes: item.cookNotes } : {}),
-    prepTime: item.prepTime || '', cookTime: item.cookTime || '',
+    prepTime: item.prepTime || '',
+    cookTime: item.cookTime || '',
   })
   const editSnapshot = useRef(draft)
   const { title, cuisine, category, imageURL } = draft
   const methods = useCookingMethodDraft(draft.instructions, readCookingMethods(item.cookingMethods))
+  const canceling = useRef(false)
+  const previousMethods = useRef(methods.confirmed)
   const [issues, setIssues] = useState<DraftIssue[]>([])
   const actionLock = useRef(false)
   const currentOwner = useRef<string | undefined>(uid)
   const serialize = (value: DraftFields) => buildRecipeContent({ ...value, status: 'pending' })
   const servings = numericServings(draft.servings)
-  const content = serialize({ ...draft, servings: servings === undefined ? draft.servings : formatRecipeServings(servings) })
-  const roundTrip = inspectRecipeRoundTrip(draft, serialize)
+  const content = expanded
+    ? serialize({ ...draft, servings: servings === undefined ? draft.servings : formatRecipeServings(servings) })
+    : ''
+  const roundTrip = expanded ? inspectRecipeRoundTrip(draft, serialize) : []
   // null = idle, 'saving' = writing recipe doc, 'nutrition' = computing nutrition
   const [publishStage, setPublishStage] = useState<null | 'saving' | 'nutrition'>(null)
   const publishing = publishStage !== null
@@ -52,24 +93,64 @@ export function QueueCard({
   const [publishError, setPublishError] = useState('')
   const [publishedRecipeId, setPublishedRecipeId] = useState(item.publishedRecipeId || null)
   const { user } = useAuth()
-  useEffect(() => { currentOwner.current = user?.uid }, [user?.uid])
-  const methodPicker = <div className="my-3">
-    <CookingMethodPicker {...methods.picker} disabled={saving || publishing} />
-    {methods.needsReview && <p role="status" className="text-amber text-sm font-body">
-      Instructions changed. Review your selected cooking methods before publishing.
-    </p>}
-  </div>
+  const committed = item.status === 'published' || Boolean(publishedRecipeId)
+  const busy = publishing || saving || discarding || removingComments
+  const owner = user?.uid === uid
+  useLayoutEffect(() => {
+    currentOwner.current = user?.uid
+    return () => {
+      currentOwner.current = undefined
+    }
+  }, [user?.uid])
+  useLayoutEffect(() => {
+    if (!expanded || editing) return
+    const preview = card.current?.querySelector('details')
+    if (preview) preview.open = true
+    card.current?.querySelector<HTMLElement>('.queue-row')?.scrollIntoView?.({ block: 'start' })
+  }, [expanded, editing])
+  // Restore confirmation against the original instructions after the canceled edit renders.
+  useLayoutEffect(() => {
+    if (canceling.current) {
+      canceling.current = false
+      if (previousMethods.current === undefined) methods.clearConfirmation()
+      else methods.picker.onChange(previousMethods.current)
+    }
+  }, [methods])
+  useLayoutEffect(() => {
+    if (wasConfirming.current && !confirmDiscard) discardButton.current?.focus()
+    else if (editing) card.current?.querySelector<HTMLElement>('.recipe-draft-fields input')?.focus()
+    else if (confirmDiscard) card.current?.querySelector<HTMLButtonElement>('.queue-confirm button')?.focus()
+    else if (expanded) card.current?.querySelector<HTMLButtonElement>('.queue-toggle')?.focus({ preventScroll: true })
+    wasConfirming.current = confirmDiscard
+  }, [editing, confirmDiscard, expanded])
+  useLayoutEffect(() => {
+    if (issues.length && editing) {
+      const invalid = card.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+      ;(invalid ?? card.current?.querySelector<HTMLElement>('[role="alert"]'))?.focus()
+    } else if (publishError || editError) card.current?.querySelector<HTMLElement>('[role="alert"]')?.focus()
+  }, [issues, editing, publishError, editError])
 
   const handleSaveEdit = async () => {
-    if (actionLock.current) return
-    if (!user || user.uid !== uid) { setEditError('Sign in again with the original account to save this draft.'); return }
+    if (actionLock.current || busy) return
+    if (!user || user.uid !== uid) {
+      setEditError('Sign in again with the original account to save this draft.')
+      return
+    }
     // Validate changed fields without imposing new manual minima on untouched
     // historical/imported drafts. Unsupported round trips may still be staged.
     const validation = validateManualDraft(draft, 'queue')
-    const editedIssues = validation.errors.filter(issue =>
-      JSON.stringify(draft[issue.field]) !== JSON.stringify(editSnapshot.current[issue.field]))
+    const editedIssues = validation.errors.filter(
+      (issue) => JSON.stringify(draft[issue.field]) !== JSON.stringify(editSnapshot.current[issue.field]),
+    )
     setIssues(editedIssues)
-    if (editedIssues.length) { setEditError('Correct the highlighted fields before saving your changes.'); return }
+    if (editedIssues.length) {
+      setEditError('Correct the highlighted fields before saving your changes.')
+      return
+    }
+    if (methods.needsReview) {
+      setEditError('Confirm your cooking methods after changing instructions.')
+      return
+    }
     actionLock.current = true
     setSaving(true)
     setEditError('')
@@ -82,7 +163,9 @@ export function QueueCard({
         suggestedCookingMethods: methods.picker.suggestions,
         ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
-      setDraft(current => ({ ...current, servings: validation.value.servings }))
+      if (currentOwner.current !== uid) return
+      setSaved(true)
+      setDraft((current) => ({ ...current, servings: validation.value.servings }))
       setEditing(false)
     } catch (error) {
       setEditError(error instanceof Error ? error.message : 'Couldn’t save your changes. Please try again.')
@@ -93,55 +176,82 @@ export function QueueCard({
   }
 
   const handlePublish = async () => {
-    if (actionLock.current) return
+    if (actionLock.current || busy || (!expanded && !committed)) return
     setPublishError('')
-    const alreadyPublished = item.status === 'published' || Boolean(publishedRecipeId)
     if (!user || user.uid !== uid) {
       setPublishError('Sign in again before publishing this recipe.')
       return
     }
-    if (!alreadyPublished) {
+    if (!committed) {
+      if (methods.needsReview) {
+        setPublishError('Confirm your cooking methods before publishing.')
+        return
+      }
       const validation = validateManualDraft(draft, 'publish')
       setIssues(validation.errors)
-      if (!isRecipeCategory(category)) { setPublishError('Choose a canonical category before publishing this recipe.'); return }
-      if (validation.errors.length) { setPublishError(validation.errors.map(issue => `${issue.field}: ${issue.message}`).join(' ')); return }
-      if (content.length > 64_000) { setPublishError('Serialized content exceeds 64,000 characters. Shorten the draft before publishing.'); return }
-      if (roundTrip.length) { setPublishError('Publication would change or discard recipe content. Edit the flagged rows and check the publication preview. Your draft remains in the queue.'); return }
+      if (!isRecipeCategory(category)) {
+        setPublishError('Choose a canonical category before publishing this recipe.')
+        return
+      }
+      if (validation.errors.length) {
+        setPublishError(validation.errors.map((issue) => `${issue.field}: ${issue.message}`).join(' '))
+        return
+      }
+      if (content.length > 64_000) {
+        setPublishError('Serialized content exceeds 64,000 characters. Shorten the draft before publishing.')
+        return
+      }
+      if (roundTrip.length) {
+        setPublishError(
+          'Publication would change or discard recipe content. Edit the flagged rows and check the publication preview. Your draft remains in the queue.',
+        )
+        return
+      }
     }
     actionLock.current = true
     setPublishStage('saving')
     try {
+      if (committed) {
+        await finishCleanup()
+        return
+      }
       const updatedItem: QueuedRecipe = { ...item, ...draft }
       const token = await user.getIdToken()
       if (currentOwner.current !== uid) throw new Error('Sign in again with the original account.')
-      const cookingStepIngredientMap = alreadyPublished
-        ? undefined
-        : await prepareCookingStepIngredientMap(content, token)
+      const cookingStepIngredientMap = await prepareCookingStepIngredientMap(content, token)
       if (currentOwner.current !== uid) throw new Error('Sign in again with the original account.')
-      const publication = await publishQueuedRecipe(uid, item.id!, {
-        recipeID: slugify(title),
-        title: title.trim(),
-        content,
-        ...(draft.cookNotes !== undefined ? { cookNotes: draft.cookNotes } : {}),
-        category: category as RecipeCategory,
-        cuisine: cuisine.toLowerCase(),
-        imageURL,
-        sourceURL: draft.sourceURL || '',
-        sourceFile: slugify(title) + '.json',
-        labels: 'Recipes',
-        cookingMethods: methods.picker.value,
-        hasImage: imageURL ? 'true' : 'false',
-        created: new Date().toString(),
-        modified: new Date().toString(),
-        ...(servings !== undefined ? { servings } : {}),
-        ...(updatedItem.prepTime ? { prepTime: updatedItem.prepTime } : {}),
-        ...(updatedItem.cookTime ? { cookTime: updatedItem.cookTime } : {}),
-        ...(cookingStepIngredientMap ? { cookingStepIngredientMap } : {}),
-        ...(updatedItem.sourceNutrition ? {
-          nutrition: updatedItem.sourceNutrition,
-          nutritionStatus: 'computed' as const,
-        } : {}),
-      }, uid)
+      const publication = await publishQueuedRecipe(
+        uid,
+        item.id!,
+        {
+          recipeID: slugify(title),
+          title: title.trim(),
+          content,
+          ...(draft.cookNotes !== undefined ? { cookNotes: draft.cookNotes } : {}),
+          category: category as RecipeCategory,
+          cuisine: cuisine.toLowerCase(),
+          imageURL,
+          sourceURL: draft.sourceURL || '',
+          sourceFile: slugify(title) + '.json',
+          labels: 'Recipes',
+          cookingMethods: methods.picker.value,
+          hasImage: imageURL ? 'true' : 'false',
+          created: new Date().toString(),
+          modified: new Date().toString(),
+          ...(servings !== undefined ? { servings } : {}),
+          ...(updatedItem.prepTime ? { prepTime: updatedItem.prepTime } : {}),
+          ...(updatedItem.cookTime ? { cookTime: updatedItem.cookTime } : {}),
+          ...(cookingStepIngredientMap ? { cookingStepIngredientMap } : {}),
+          ...(updatedItem.sourceNutrition
+            ? {
+                nutrition: updatedItem.sourceNutrition,
+                nutritionStatus: 'computed' as const,
+              }
+            : {}),
+        },
+        uid,
+      )
+      if (currentOwner.current !== uid) return
       const recipeId = publication.recipeId
       setPublishedRecipeId(recipeId)
       // Auto-nutrition + Cooking Mode mapping generation: both run concurrently
@@ -158,141 +268,233 @@ export function QueueCard({
           triggerCookingModeMappingGeneration(recipeId, token),
         ])
       }
-      try {
-        await deleteFromQueue(uid, item.id!)
-      } catch {
-        setPublishError('The recipe is published, but removing it from the queue failed. Retry to finish cleanup; the recipe will not be published again.')
-        setPublishStage(null)
-        return
-      }
-      onPublish(item.id!)
+      if (currentOwner.current === uid) await finishCleanup()
     } catch (err) {
-      setPublishError(err instanceof Error ? `Couldn’t publish this recipe: ${err.message}` : 'Couldn’t publish this recipe — try again.')
+      setPublishError(
+        err instanceof Error
+          ? `Couldn’t publish this recipe: ${err.message}`
+          : 'Couldn’t publish this recipe — try again.',
+      )
       setPublishStage(null)
     } finally {
       actionLock.current = false
     }
   }
 
-  return (
-    <div className="bg-surface border border-border rounded-2xl overflow-hidden">
-      {/* Image */}
-      {imageURL && !editing && (
-        <div className="aspect-video overflow-hidden bg-card">
-          <RecipeImage
-            src={imageURL}
-            alt={title}
-            category={category}
-            className="w-full h-full"
-            emojiClassName="text-5xl"
-          />
-        </div>
-      )}
+  async function finishCleanup() {
+    try {
+      await deleteFromQueue(uid, item.id!)
+    } catch {
+      setPublishError(
+        'The recipe is published, but removing it from the queue failed. Retry cleanup to remove only the queue entry.',
+      )
+      setPublishStage(null)
+      return
+    }
+    if (currentOwner.current === uid) onPublish(item.id!)
+  }
 
-      <div className="p-5">
-        {editing ? (
-          <div className="space-y-3">
-            <RecipeDraftFields value={draft} onChange={setDraft} errors={issues} disabled={saving || publishing} methods={methods.picker} methodsNeedReview={methods.needsReview} showCookNotes />
-            <RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} />
-            <div className="flex gap-2 pt-1">
-              <button disabled={saving} onClick={() => { setDraft(editSnapshot.current); setEditing(false) }} className="btn-ghost flex items-center gap-1.5 text-xs"><X size={12} />Cancel</button>
-              <button onClick={handleSaveEdit} disabled={saving} className="btn-primary flex items-center gap-1.5 text-xs">
-                {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}Save
-              </button>
-            </div>
-            {editError && <p role="alert" className="text-red-400 text-xs font-body">{editError}</p>}
-          </div>
-        ) : (
+  async function discard() {
+    if (!owner || committed || busy || actionLock.current) return
+    actionLock.current = true
+    setDiscarding(true)
+    try {
+      await onDiscard(item.id!)
+    } finally {
+      setDiscarding(false)
+      setConfirmDiscard(false)
+      actionLock.current = false
+    }
+  }
+
+  function edit() {
+    editSnapshot.current = draft
+    previousMethods.current = methods.confirmed
+    setEditError('')
+    setPublishError('')
+    setSaved(false)
+    setEditing(true)
+  }
+
+  function cancel() {
+    setDraft(editSnapshot.current)
+    canceling.current = true
+    setIssues([])
+    setEditError('')
+    setEditing(false)
+  }
+
+  if (!owner) return null
+  return (
+    <article ref={card} className="queue-card" aria-labelledby={regionId + '-title'} aria-busy={busy}>
+      <div className="queue-row">
+        <RecipeImage src={imageURL} alt="" category={category} className="queue-photo" />
+        <div>
+          <h2 id={regionId + '-title'}>{title || 'Untitled recipe'}</h2>
+          <p>{committed ? 'Published · Queue cleanup pending' : 'Private draft'}</p>
+        </div>
+        {!committed && (
           <>
-            <div className="flex items-start justify-between gap-3 mb-3">
-              <h3 className="font-display text-2xl text-cream font-light leading-tight">{title}</h3>
-              <button disabled={publishing || Boolean(publishedRecipeId) || item.status === 'published'} aria-label="Edit queued recipe" onClick={() => { editSnapshot.current = draft; setEditError(''); setEditing(true) }} className="text-faint hover:text-cream transition-colors shrink-0">
-                <Edit3 size={14} />
-              </button>
-            </div>
-            <div className="flex gap-2 mb-3 flex-wrap">
-              {cuisine && <span className="tag-amber capitalize">{cuisine}</span>}
-              {category && (
-                <span className="tag">
-                  {isRecipeCategory(category) ? category : `Unresolved: ${category}`}
-                </span>
-              )}
-              {draft.prepTime && <span className="tag">Prep {draft.prepTime}</span>}
-              {draft.cookTime && <span className="tag">Cook {draft.cookTime}</span>}
-            </div>
-            {draft.description && (
-              <p className="text-muted text-sm font-body leading-relaxed mb-3 italic">{draft.description}</p>
-            )}
-            {/* Ingredient preview */}
-            {draft.ingredients?.length > 0 && (
-              <div className="mb-3">
-                <p className="text-faint text-xs font-body uppercase tracking-widest mb-1.5">Ingredients ({draft.ingredients.length})</p>
-                <ul className="space-y-1">
-                  {draft.ingredients.slice(0, 5).map((ing, i) => (
-                    <li key={i} className="text-muted text-xs font-body flex items-start gap-2">
-                      <span className="w-1 h-1 rounded-full bg-amber mt-1.5 shrink-0" />
-                      {ing}
-                    </li>
-                  ))}
-                  {draft.ingredients.length > 5 && (
-                    <li className="text-faint text-xs font-body">+{draft.ingredients.length - 5} more</li>
-                  )}
-                </ul>
-              </div>
-            )}
-            {draft.sourceURL && (
-              <a href={draft.sourceURL} target="_blank" rel="noopener noreferrer"
-                className="flex items-center gap-1.5 text-faint text-xs font-body hover:text-amber transition-colors mb-4">
-                <ExternalLink size={11} />
-                <span className="truncate">{draft.sourceURL}</span>
-              </a>
-            )}
+            <button
+              className="queue-toggle"
+              aria-expanded={expanded}
+              aria-controls={regionId}
+              disabled={busy || editing || confirmDiscard}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? 'Close' : 'Review'}
+            </button>
+            <button
+              ref={discardButton}
+              className="queue-trash"
+              disabled={busy || editing || confirmDiscard}
+              aria-label="Discard draft"
+              onClick={() => setConfirmDiscard(true)}
+            >
+              <Trash2 size={18} />
+            </button>
           </>
         )}
-
-        {!editing && !publishedRecipeId && item.status !== 'published' && <div className="my-3"><RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} /></div>}
-        {!editing && !publishedRecipeId && item.status !== 'published' && methodPicker}
-
-        {!publishedRecipeId && item.status !== 'published' && user?.uid === uid && !!item.topComments?.length && <PrivateComments comments={item.topComments} onDelete={() => removeQueuedComments(uid, item.id!)} />}
-        {/* Actions */}
-        {!editing && (
-          <div className="pt-2 border-t border-border space-y-2">
-            {confirmDiscard && (
-              <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2 animate-fade-in">
-                <span className="text-red-400 text-xs font-body">Discard this recipe?</span>
-                <button onClick={() => onDiscard(item.id!)} className="text-red-400 text-xs font-body font-semibold hover:text-red-300">Yes</button>
-                <button onClick={() => setConfirmDiscard(false)} className="text-faint text-xs font-body hover:text-cream">Cancel</button>
+      </div>
+      {confirmDiscard && (
+        <div className="queue-confirm">
+          <p>Discard this private draft? This can’t be undone.</p>
+          <button className="btn-ghost" disabled={busy} onClick={() => setConfirmDiscard(false)}>
+            Cancel
+          </button>
+          <button className="queue-danger" disabled={busy} onClick={discard}>
+            {discarding ? 'Discarding…' : 'Discard draft'}
+          </button>
+        </div>
+      )}
+      <div id={regionId} hidden={!expanded && !committed} inert={confirmDiscard || undefined}>
+        {!committed && expanded && (
+          <div className="queue-review">
+            {editing ? (
+              <>
+                <RecipeDraftFields
+                  value={draft}
+                  onChange={setDraft}
+                  errors={issues}
+                  disabled={saving}
+                  methods={methods.picker}
+                  methodsNeedReview={methods.needsReview}
+                  showCookNotes
+                />
+                {editError && (
+                  <p tabIndex={-1} role="alert">
+                    {editError}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {saved && <p role="status">Draft saved. It’s still private.</p>}
+                <div className="queue-facts">
+                  {category && <span>{isRecipeCategory(category) ? category : `Unresolved: ${category}`}</span>}
+                  {cuisine && <span>{cuisine}</span>}
+                  {draft.prepTime && <span>Prep {draft.prepTime}</span>}
+                  {draft.cookTime && <span>Cook {draft.cookTime}</span>}
+                  {draft.servings && <span>Serves {servings ?? draft.servings}</span>}
+                </div>
+                {draft.sourceURL &&
+                  (isSafeDraftUrl(draft.sourceURL) ? (
+                    <a className="queue-source" href={draft.sourceURL} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink size={16} />
+                      {draft.sourceURL}
+                    </a>
+                  ) : (
+                    <p>Check the original source URL in Edit.</p>
+                  ))}
+                <p>
+                  {item.sourceNutrition
+                    ? 'Publisher nutrition will be used.'
+                    : 'No complete source nutrition. The app will try to estimate it after publication.'}
+                </p>
+                <p>
+                  Ingredients ({draft.ingredients.filter((row) => !isIngredientSubheader(row) && row.trim()).length})
+                </p>
+              </>
+            )}
+            <RecipePublicationPreview content={content} issues={roundTrip} cookNotes={draft.cookNotes} />
+            {!editing && (
+              <div>
+                <CookingMethodPicker {...methods.picker} disabled={busy} />
+                {methods.needsReview && (
+                  <button
+                    className="btn-ghost"
+                    disabled={busy}
+                    onClick={() => methods.picker.onChange([...methods.picker.value])}
+                  >
+                    Confirm current choices
+                  </button>
+                )}
               </div>
             )}
-            <div className="flex gap-2">
-              <button
-                disabled={publishing || Boolean(publishedRecipeId) || item.status === 'published'}
-                onClick={() => setConfirmDiscard(true)}
-                className="btn-ghost flex items-center gap-1.5 text-xs text-faint hover:text-red-400"
-              >
-                <Trash2 size={12} />Discard
-              </button>
-              <div className="flex-1" />
-              <button
-                onClick={handlePublish}
-                disabled={publishing}
-                className={`flex items-center gap-1.5 text-xs font-body font-semibold px-5 py-2.5 rounded-xl transition-all duration-200 ${
-                  publishing
-                    ? 'bg-green-600 text-white'
-                    : 'bg-amber text-ink hover:bg-amber-glow active:scale-95'
-                }`}
-              >
-                {publishing ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                {publishStage === 'nutrition' ? 'Calculating nutrition…'
-                  : publishStage === 'saving' ? 'Adding…'
-                  : publishedRecipeId || item.status === 'published' ? 'Finish publishing'
-                  : 'Publish to collection'}
-              </button>
-            </div>
-            {publishError && <p role="alert" className="text-red-400 text-xs font-body">{publishError}</p>}
+            {!commentsRemoved && !!item.topComments?.length && (
+              <fieldset disabled={busy}>
+                <PrivateComments
+                  comments={item.topComments}
+                  onDelete={async () => {
+                    setRemovingComments(true)
+                    try {
+                      await removeQueuedComments(uid, item.id!)
+                      setCommentsRemoved(true)
+                    } finally {
+                      setRemovingComments(false)
+                    }
+                  }}
+                />
+              </fieldset>
+            )}
+            {!editing && (
+              <p>
+                Publishing adds this recipe and its Cook Notes to the shared collection. Source comments stay private.
+              </p>
+            )}
           </div>
         )}
+        {publishError && (
+          <p tabIndex={-1} role="alert">
+            {publishError}
+          </p>
+        )}
+        <div className="draft-actions">
+          {editing ? (
+            <>
+              <button disabled={busy} onClick={cancel}>
+                <X size={16} />
+                Cancel
+              </button>
+              <button className="btn-primary" disabled={busy} onClick={handleSaveEdit}>
+                <Save size={16} />
+                {saving ? 'Saving…' : 'Save draft'}
+              </button>
+            </>
+          ) : (
+            <>
+              {!committed && (
+                <button aria-label="Edit queued recipe" disabled={busy} onClick={edit}>
+                  <Edit3 size={16} />
+                  Edit
+                </button>
+              )}
+              <button className="btn-primary" onClick={handlePublish} disabled={busy}>
+                {publishing ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                {publishStage === 'nutrition'
+                  ? 'Calculating nutrition…'
+                  : publishing
+                    ? committed
+                      ? 'Finishing…'
+                      : 'Publishing…'
+                    : committed
+                      ? 'Retry cleanup'
+                      : 'Publish to collection'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </article>
   )
 }

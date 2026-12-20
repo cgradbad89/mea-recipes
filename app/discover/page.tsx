@@ -225,6 +225,26 @@ export default function DiscoverPage() {
   const weekSelectRef = useRef<HTMLSelectElement>(null)
   const additionalHeadingRef = useRef<HTMLHeadingElement>(null)
   const signInMessageRef = useRef<HTMLParagraphElement>(null)
+  const generateSectionRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (authLoading) return
+    function focusGenerate() {
+      if (window.location.hash !== '#generate') return
+      const prompt = generateTextareaRef.current
+      const target = !user ? signInMessageRef.current
+        : prompt && !prompt.disabled ? prompt : generateSectionRef.current
+      target?.focus({ preventScroll: true })
+      ;(user ? generateSectionRef.current : target)?.scrollIntoView?.({ block: 'start' })
+    }
+    focusGenerate()
+    window.addEventListener('hashchange', focusGenerate)
+    window.addEventListener('mea:generate', focusGenerate)
+    return () => {
+      window.removeEventListener('hashchange', focusGenerate)
+      window.removeEventListener('mea:generate', focusGenerate)
+    }
+  }, [authLoading, user])
+
   const restoreBrowseFocus = useRef(false)
   const moreMatchesButtonRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return
@@ -1334,7 +1354,7 @@ export default function DiscoverPage() {
       </div>
 
       {/* ── Generate a Recipe ── */}
-      <div className="mt-12 pt-10 border-t border-border">
+      <div id="generate" ref={generateSectionRef} tabIndex={-1} aria-label="Generate a Recipe" className="mt-12 pt-10 border-t border-border">
         <div className="mb-4">
           <h2 className="font-display text-2xl text-cream font-light flex items-center gap-2">
             <Wand2 size={20} className="text-amber" />

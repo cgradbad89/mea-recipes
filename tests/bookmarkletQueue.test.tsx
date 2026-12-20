@@ -168,3 +168,54 @@ it('still shows committed publication if the catalog refresh rejects', async () 
   expect(screen.getByText('Published to your recipes!')).toBeTruthy()
   expect(mocks.refetchRecipes).toHaveBeenCalledOnce()
 })
+
+it('acknowledges a pre-auth replay only once and never sends it to a second owner', async () => {
+  const nonce = 'b'.repeat(32)
+  const opener = { postMessage: vi.fn() }
+  Object.defineProperty(window, 'opener', { configurable: true, value: opener })
+  window.history.replaceState({}, '', `/queue?capture=1&nonce=${nonce}`)
+  const request = vi.fn().mockResolvedValue(Response.json(nachosQueue))
+  vi.stubGlobal('fetch', request)
+  const view = render(<QueuePage />)
+  const replay = () => window.dispatchEvent(new MessageEvent('message', {
+    source: opener as never, origin: new URL(nachosQueue.sourceURL).origin,
+    data: { type: 'mea-bookmarklet-capture', version: 1, nonce, sourceURL: nachosQueue.sourceURL, capturedHtml: nachosHtml },
+  }))
+  await act(async () => { replay(); replay() })
+  expect(opener.postMessage).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+  expect(window.location.search).toBe('')
+  mocks.user = { uid: 'first', getIdToken: async () => 'synthetic' }
+  view.rerender(<QueuePage />)
+  await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledOnce())
+  mocks.user = { uid: 'second', getIdToken: async () => 'other' }
+  view.rerender(<QueuePage />)
+  await act(async () => { replay() })
+  expect(mocks.addToQueue.mock.calls.map(args => args[0])).toEqual(['first'])
+  expect(request).toHaveBeenCalledOnce()
+})
+
+it('rejects stale queue reads after an owner switch', async () => {
+  const first = Promise.withResolvers<unknown[]>()
+  mocks.getQueue.mockReturnValueOnce(first.promise).mockResolvedValueOnce([])
+  mocks.user = { uid: 'first', getIdToken: async () => 'first' }
+  const view = render(<QueuePage />)
+  mocks.user = { uid: 'second', getIdToken: async () => 'second' }
+  view.rerender(<QueuePage />)
+  await screen.findByText('Queue is empty')
+  await act(async () => first.resolve([{ ...nachosQueue, id: 'stale' }]))
+  expect(screen.queryByText('Simulate committed publication')).toBeNull()
+  expect(screen.getByText('Queue is empty')).toBeTruthy()
+})
+
+it('keeps setup visible during a read failure and recovers on explicit retry', async () => {
+  mocks.user = { uid: 'member', getIdToken: async () => 'member' }
+  mocks.getQueue.mockRejectedValueOnce(new Error('Offline'))
+  render(<QueuePage />)
+  await screen.findByRole('alert')
+  expect(screen.getByRole('button', { name: 'Copy bookmarklet code' })).toBeTruthy()
+  expect(screen.queryByText('Queue is empty')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByText('Queue is empty')
+  expect(mocks.getQueue).toHaveBeenCalledTimes(2)
+})

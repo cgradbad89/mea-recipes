@@ -7,6 +7,7 @@ import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
 import type { QueuedRecipe } from '@/lib/queue'
 
 const mocks = vi.hoisted(() => ({
+  removeQueuedComments: vi.fn(),
   updateQueueItem: vi.fn(),
   deleteFromQueue: vi.fn(),
   publishQueuedRecipe: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('@/lib/queue', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/queue')>()
   return {
     ...actual,
+    removeQueuedComments: mocks.removeQueuedComments,
     updateQueueItem: mocks.updateQueueItem,
     deleteFromQueue: mocks.deleteFromQueue,
     publishQueuedRecipe: mocks.publishQueuedRecipe,
@@ -64,7 +66,15 @@ function renderCard(category: string) {
       onDiscard={vi.fn()}
     />,
   )
+  review()
   return onPublish
+}
+
+function review() {
+  const button = screen.getByRole('button', { name: 'Review' })
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(button)
+  expect(button.getAttribute('aria-expanded')).toBe('true')
 }
 
 beforeEach(() => {
@@ -88,13 +98,14 @@ afterEach(cleanup)
 it.each(['Retest the seasoning.\n\n• Finish with lime.', ''])('saves and publishes the reviewed Cook Notes value %j', async cookNotes => {
   const item = { ...queued('Sides'), cookNotes: 'Original source tip.' }
   render(<QueueCard item={item} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+  review()
   expect(screen.getByText('Publication preview · includes Cook Notes')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
   const textarea = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Cook Notes' })
   expect(textarea.value).toBe(item.cookNotes)
   fireEvent.change(textarea, { target: { value: cookNotes } })
   expect(Boolean(screen.queryByText('Publication preview · includes Cook Notes'))).toBe(Boolean(cookNotes))
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
   await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({ cookNotes }))
   fireEvent.click(await screen.findByRole('button', { name: 'Publish to collection' }))
   await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce())
@@ -109,7 +120,7 @@ it('keeps Cook Notes absent when saving an unrelated edit to a legacy queue item
   renderCard('Sides')
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Cuisine' }), { target: { value: 'italian' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
   await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalledOnce())
   expect(mocks.updateQueueItem.mock.calls[0][2]).not.toHaveProperty('cookNotes')
   fireEvent.click(await screen.findByRole('button', { name: 'Publish to collection' }))
@@ -122,11 +133,12 @@ describe('queue category review boundary', () => {
     const item = { ...queued('Sides'), instructions: ['Air fry for 9 minutes.'] }
     const onCommitted = vi.fn()
     render(<QueueCard item={item} uid="user-1" onCommitted={onCommitted} onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    review()
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     const instructions = screen.getByDisplayValue('Air fry for 9 minutes.')
     fireEvent.change(instructions, { target: { value: 'Pressure cook for 8 minutes.' } })
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Instant Pot / Pressure Cooker' }).checked).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({
       suggestedCookingMethods: [{ method: 'pressure_cooker', stepIndex: 0 }],
     }))
@@ -142,6 +154,7 @@ describe('queue category review boundary', () => {
   it('publishes an explicit empty set over pressure-cooker suggestions', async () => {
     const item = { ...queued('Sides'), instructions: ['Pressure cook for 9 minutes.'], cookingMethods: [] }
     render(<QueueCard item={item} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    review()
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Instant Pot / Pressure Cooker' }).checked).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
     await waitFor(() => expect(mocks.publishQueuedRecipe.mock.calls[0][2].cookingMethods).toEqual([]))
@@ -173,7 +186,7 @@ describe('queue category review boundary', () => {
     const onPublish = renderCard('Other')
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Sauces & Condiments' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
 
@@ -271,6 +284,7 @@ import { nachosQueue } from './helpers/bookmarkletFixture'
 import { parseRecipeContent } from '@/lib/recipeContent'
 it('preserves the full 13/7 source in actual QueueCard review/save/publication handlers', async () => {
   render(<QueueCard item={{ ...nachosQueue, id: 'queue-1' }} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+  review()
   expect(screen.getByText('Ingredients (13)')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
   // A legacy draft may still show its original range before it is saved.
@@ -279,7 +293,7 @@ it('preserves the full 13/7 source in actual QueueCard review/save/publication h
   const fields = screen.getAllByRole('textbox') as (HTMLInputElement | HTMLTextAreaElement)[]
   expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Ingredient ')).map(field => field.value)).toEqual(nachosQueue.ingredients)
   expect(fields.filter(field => field.getAttribute('aria-label')?.startsWith('Step ')).map(field => field.value)).toEqual(nachosQueue.instructions)
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
   await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
   expect(mocks.updateQueueItem.mock.calls[0][2].ingredients).toEqual(nachosQueue.ingredients)
   expect(mocks.updateQueueItem.mock.calls[0][2].instructions).toEqual(nachosQueue.instructions)
@@ -296,6 +310,7 @@ describe('manual queue publication integrity', () => {
   function manualCard(fields: Partial<QueuedRecipe> = {}) {
     const onPublish = vi.fn()
     render(<QueueCard item={{ ...manualRecipeFixture, id: 'manual-queue', ...fields }} uid="user-1" onPublish={onPublish} onDiscard={vi.fn()} />)
+    review()
     return onPublish
   }
   it('publishes the full 13/7 fixture with four numeric servings, author, reported total and two methods', async () => {
@@ -338,7 +353,7 @@ describe('manual queue publication integrity', () => {
     manualCard({ instructions })
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     expect((screen.getByLabelText('Step 1') as HTMLTextAreaElement).value).toBe(instructions[0])
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2].instructions).toEqual(instructions))
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
     expect((await screen.findByRole('alert')).textContent).toContain('discard recipe content')
@@ -351,14 +366,14 @@ describe('manual queue publication integrity', () => {
     fireEvent.change(screen.getByLabelText('Servings'), { target: { value: '2.5' } })
     fireEvent.change(screen.getByLabelText('Description / source notes'), { target: { value: 'Recipe credit: Another original cookbook author.' } })
     fireEvent.change(screen.getByLabelText('Original source URL'), { target: { value: 'https://recipes.example/updated' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(mocks.updateQueueItem.mock.calls[0][2]).toMatchObject({ servings: '2.5', sourceURL: 'https://recipes.example/updated', description: 'Recipe credit: Another original cookbook author.' }))
   })
   it('rejects a newly entered unsafe attribution URL before queue editing can persist it', async () => {
     manualCard()
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     fireEvent.change(screen.getByLabelText('Original source URL'), { target: { value: 'javascript:alert(1)' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     expect((await screen.findByRole('alert')).textContent).toContain('highlighted fields')
     expect(mocks.updateQueueItem).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Original source URL') as HTMLInputElement).value).toBe('javascript:alert(1)')
@@ -367,7 +382,7 @@ describe('manual queue publication integrity', () => {
     manualCard({ servings: '4 to 6 servings' })
     fireEvent.click(screen.getByRole('button', { name: 'Edit queued recipe' }))
     fireEvent.change(screen.getByLabelText('Cuisine'), { target: { value: 'american' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
     await waitFor(() => expect(mocks.updateQueueItem).toHaveBeenCalled())
     expect(mocks.updateQueueItem.mock.calls[0][2].servings).toBe('4')
   })
@@ -383,14 +398,15 @@ describe('manual queue publication integrity', () => {
     manualCard()
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
     expect((await screen.findByRole('alert')).textContent).toContain('recipe is published')
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit queued recipe' }).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Edit queued recipe' })).toBeNull()
     mocks.publishQueuedRecipe.mockResolvedValueOnce({ recipeId: 'orchard-paprika-pressure-braise', created: false })
-    fireEvent.click(screen.getByRole('button', { name: 'Finish publishing' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry cleanup' }))
     await waitFor(() => expect(mocks.deleteFromQueue).toHaveBeenCalledTimes(2))
     expect(mocks.prepareCookingStepIngredientMap).toHaveBeenCalledOnce()
     expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
     expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
-    expect(mocks.publishQueuedRecipe.mock.calls[1][2].title).toBe(manualRecipeFixture.title)
+    expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce()
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2].title).toBe(manualRecipeFixture.title)
   })
   it('preserves publisher nutrition and skips computed nutrition for imported recipes', async () => {
     const nutrition = { calories: 123, protein_g: 1, carbs_g: 2, fat_g: 3, fiber_g: 4, sugar_g: 5, servings: 4, source: 'source_site' }
@@ -399,5 +415,141 @@ describe('manual queue publication integrity', () => {
     await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
     expect(mocks.publishQueuedRecipe.mock.calls[0][2].nutrition).toEqual(nutrition)
     expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
+  })
+})
+
+describe('Private review decisions', () => {
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+  const click = (name: string) => fireEvent.click(button(name))
+  const editTitle = (value: string) => fireEvent.change(screen.getByLabelText('Title *'), { target: { value } })
+
+  it('keeps private drafts compact and reveals only the selected item in order', () => {
+    render(<>{['First', 'Second'].map(title => <QueueCard key={title} uid="user-1"
+      item={{ ...queued('Sides'), id: title, title, cookNotes: title + ' tip' }} onDiscard={vi.fn()} onPublish={vi.fn()} />)}</>)
+    expect(screen.getAllByRole('heading').map(h => h.textContent)).toEqual(['First', 'Second'])
+    expect(screen.getAllByText('Private draft')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Publish to collection' })).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Review' })[1])
+    expect(screen.getByText('Second tip').closest('details')?.open).toBe(true)
+    expect(screen.queryByText('First tip')).toBeNull()
+    expect(mocks.publishQueuedRecipe).not.toHaveBeenCalled()
+  })
+
+  it('never shows private content or removal controls to a mismatched owner', () => {
+    render(<QueueCard item={{ ...queued('Sides'), topComments: ['Private'] }} uid="other" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    expect(screen.queryByText('Private')).toBeNull()
+    expect(screen.queryByRole('article')).toBeNull()
+  })
+
+  it('keeps delete-comments separate from draft removal and the shared write', async () => {
+    const discard = vi.fn()
+    render(<QueueCard item={{ ...queued('Sides'), topComments: ['Private tip'], cookNotes: 'Shared tip' }}
+      uid="user-1" onPublish={vi.fn()} onDiscard={discard} />)
+    review()
+    click('Delete source comments')
+    await waitFor(() => expect(screen.queryByText('Private tip')).toBeNull())
+    expect(mocks.removeQueuedComments).toHaveBeenCalledWith('user-1', 'queue-1')
+    click('Close')
+    review()
+    expect(screen.queryByText('Private tip')).toBeNull()
+    click('Publish to collection')
+    await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce())
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2].cookNotes).toBe('Shared tip')
+    expect(mocks.publishQueuedRecipe.mock.calls[0][2]).not.toHaveProperty('topComments')
+    expect(discard).not.toHaveBeenCalled()
+  })
+
+  it('requires a second decision for discard and blocks duplicate removal', async () => {
+    const discard = vi.fn().mockResolvedValue(undefined)
+    render(<QueueCard item={queued('Sides')} uid="user-1" onDiscard={discard} onPublish={vi.fn()} />)
+    click('Discard draft')
+    click('Cancel')
+    expect(discard).not.toHaveBeenCalled()
+    click('Discard draft')
+    const confirm = screen.getAllByRole('button', { name: 'Discard draft' }).at(-1)!
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    await waitFor(() => expect(screen.queryByText(/can’t be undone/)).toBeNull())
+    expect(discard.mock.calls).toEqual([['queue-1']])
+    expect(mocks.publishQueuedRecipe).not.toHaveBeenCalled()
+  })
+
+  it('restores the original title and method choices on cancel', () => {
+    renderCard('Sides')
+    click('Edit queued recipe')
+    editTitle('Unsaved change')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
+    click('Cancel')
+    expect(screen.getByText('Queued Recipe')).toBeTruthy()
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(false)
+    expect(mocks.updateQueueItem).not.toHaveBeenCalled()
+  })
+
+  it('keeps a denied edit intact and retries only after Save draft', async () => {
+    mocks.updateQueueItem.mockRejectedValueOnce(new Error('Permission denied'))
+    renderCard('Sides')
+    click('Edit queued recipe')
+    editTitle('Corrected recipe')
+    click('Save draft')
+    await screen.findByText('Permission denied')
+    expect(screen.getByDisplayValue('Corrected recipe')).toBeTruthy()
+    expect(mocks.updateQueueItem).toHaveBeenCalledOnce()
+    click('Save draft')
+    await screen.findByText(/Draft saved/)
+    expect(mocks.updateQueueItem).toHaveBeenCalledTimes(2)
+    expect(mocks.publishQueuedRecipe).not.toHaveBeenCalled()
+  })
+
+  it('requires reconfirmation of an existing selection after changing instructions', async () => {
+    render(<QueueCard item={{ ...queued('Sides'), cookingMethods: [] }} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    review()
+    click('Edit queued recipe')
+    fireEvent.change(screen.getByLabelText('Step 1'), { target: { value: 'Grill the carrots for ten minutes.' } })
+    click('Save draft')
+    expect(mocks.updateQueueItem).not.toHaveBeenCalled()
+    click('Confirm current choices')
+    click('Save draft')
+    await screen.findByText(/Draft saved/)
+    expect(mocks.updateQueueItem.mock.calls[0][2].cookingMethods).toEqual([])
+  })
+
+  it('preserves a collision until an explicit title correction and publishes only once', async () => {
+    mocks.publishQueuedRecipe.mockRejectedValueOnce(new Error('A recipe with this title already exists.'))
+    const done = renderCard('Sides')
+    click('Publish to collection')
+    await screen.findByText(/already exists/)
+    expect(mocks.deleteFromQueue).not.toHaveBeenCalled()
+    click('Edit queued recipe')
+    expect(screen.getByDisplayValue('1 test ingredient')).toBeTruthy()
+    editTitle('Another title')
+    click('Save draft')
+    await screen.findByText(/Draft saved/)
+    expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce()
+    const publish = button('Publish to collection')
+    fireEvent.click(publish)
+    fireEvent.click(publish)
+    await waitFor(() => expect(done).toHaveBeenCalledOnce())
+    expect(mocks.publishQueuedRecipe.mock.calls.map(call => call[2].title)).toEqual(['Queued Recipe', 'Another title'])
+    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
+    expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
+  })
+
+  it('resumes a committed item with removal only and no token or enrichment work', async () => {
+    const done = vi.fn()
+    render(<QueueCard item={{ ...queued(''), status: 'published', publishedRecipeId: 'queued-recipe' }} uid="user-1" onPublish={done} onDiscard={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull()
+    click('Retry cleanup')
+    await waitFor(() => expect(done).toHaveBeenCalledWith('queue-1'))
+    expect(mocks.deleteFromQueue).toHaveBeenCalledOnce()
+    for (const fn of [mocks.getIdToken, mocks.publishQueuedRecipe, mocks.prepareCookingStepIngredientMap,
+      mocks.computeAndStoreNutrition, mocks.triggerCookingModeMappingGeneration]) expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('blocks oversized serialized content before preparation even when individual rows fit', async () => {
+    render(<QueueCard item={{ ...queued('Sides'), ingredients: Array(33).fill('a'.repeat(1999)) }} uid="user-1" onPublish={vi.fn()} onDiscard={vi.fn()} />)
+    review()
+    click('Publish to collection')
+    expect((await screen.findByRole('alert')).textContent).toContain('64,000')
+    expect(mocks.prepareCookingStepIngredientMap).not.toHaveBeenCalled()
   })
 })
