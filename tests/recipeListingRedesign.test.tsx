@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { renderToString } from 'react-dom/server'
 import { hydrateRoot } from 'react-dom/client'
 import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
+import { getCompleteRecipeTime, getTotalTime } from '@/lib/recipes'
 import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 
@@ -336,7 +337,7 @@ describe('My recipes', () => {
     expect(document.activeElement).toBe(close)
     fireEvent.click(button('Under 30 min'))
     fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
-    expect(document.activeElement).toBe(button('Show 1 recipe'))
+    expect(document.activeElement).toBe(button('Show 0 recipes'))
     fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
     expect(document.activeElement).toBe(close)
     fireEvent.keyDown(close, { key: 'Escape' })
@@ -346,12 +347,14 @@ describe('My recipes', () => {
   })
 
   it('applies the strict time boundary and restores the trigger', () => {
+    mocks.extraMetas = { noodles: { overrides: { cookTime: '14 min' } } }
     render(<RecipesPage />)
     fireEvent.click(button('Filters'))
     fireEvent.click(button('Under 30 min'))
     fireEvent.click(button('Show 1 recipe'))
     expect(document.activeElement).toBe(button('Filters (1)'))
     expect(screen.getByRole('article').textContent).toContain('Noodles')
+    mocks.extraMetas = {}
   })
 
   it('shows a category fallback after a broken photo', () => {
@@ -629,12 +632,34 @@ describe('Listing return, preferences and ordering', () => {
     expect(ids().at(-1)).toBe('id-5')
   })
 
-  it.each([30, 45, 60])('retains the strict under-%i time filter with existing partial durations', minutes => {
-    mocks.recipes = [{ ...defaultRecipes[0], cookTime: String(minutes - 10) }, defaultRecipes[1]]
+  it.each([30, 45, 60])('excludes partial and boundary times under %i, keeping the effective minute below', minutes => {
+    mocks.recipes = [{ ...defaultRecipes[0], cookTime: String(minutes - 10) }, defaultRecipes[1],
+      { ...defaultRecipes[0], id: 'below' }, { ...defaultRecipes[0], id: 'missing-prep', prepTime: undefined }]
+    mocks.extraMetas = { below: { overrides: { cookTime: String(minutes - 11) } } }
     localStorage.setItem('mea_recipes_timeFilter', String(minutes))
     localStorage.setItem('mea_recipes_sort', 'fastest')
     render(<RecipesPage />)
-    expect(ids()).toEqual(['noodles'])
-    expect(screen.getByText('Time unavailable')).toBeTruthy()
+    expect(ids()).toEqual(['below'])
+    expect(screen.queryByText('Time unavailable')).toBeNull()
+  })
+
+  it('keeps partial totals available to unrelated consumers only', () => {
+    expect(getTotalTime('15 min', undefined).minutes).toBe(15)
+    expect(getCompleteRecipeTime('15 min', undefined)).toBeNull()
+    expect(getCompleteRecipeTime('PT1H', '5')).toEqual({ minutes: 65, display: '1 hr 5 min' })
+  })
+
+  it.each(['soon', '0 min', 'PT' + '9'.repeat(400) + 'H', 4])('rejects unusable component %s without throwing', bad => {
+    expect(getCompleteRecipeTime(bad as string, '12')).toBeNull()
+    expect(getCompleteRecipeTime('12', bad as string)).toBeNull()
+  })
+
+  it('keeps partial cards in Any time after a private override invalidates one component', () => {
+    mocks.recipes = [...defaultRecipes, { ...defaultRecipes[0], id: 'complete' }]
+    mocks.extraMetas = { soup: { overrides: { cookTime: 'later' } } }
+    render(<RecipesPage />)
+    changeSort('fastest')
+    expect(ids()).toEqual(['complete', 'soup', 'noodles'])
+    expect(screen.getAllByText('Time unavailable')).toHaveLength(2)
   })
 })

@@ -5,7 +5,7 @@ import { displayRecipeTitle } from '@/lib/utils'
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Heart, Bookmark, BookmarkCheck, CalendarPlus, Check, X, Loader2, Clock } from 'lucide-react'
-import { getTotalTime, parseTimeToMinutes } from '@/lib/recipes'
+import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { addRecipeToWeekPlan, addRecipeToDestination, weekIDFromDate, resolveRecipeRole } from '@/lib/userdata'
 import { useAppData } from '@/components/AppDataProvider'
@@ -116,9 +116,7 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
   const prepTime = meta?.overrides?.prepTime || recipe.prepTime
   const cookTime = meta?.overrides?.cookTime || recipe.cookTime
   // A missing or unparseable component is not evidence of zero minutes.
-  const duration = [prepTime, cookTime].map(parseTimeToMinutes).every(n => n > 0 && Number.isFinite(n))
-    ? getTotalTime(prepTime, cookTime) : null
-  const time = duration && Number.isFinite(duration.minutes) ? duration.display : ''
+  const time = getCompleteRecipeTime(prepTime, cookTime)?.display ?? ''
 
   useEffect(() => {
     if (!showPlanPicker) return

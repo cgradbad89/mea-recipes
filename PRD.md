@@ -63,13 +63,23 @@ The bar is fixed below content through 840 CSS px (including safe-area clearance
 header above that width. Account stays at upper right. More contains Discover, Review queue,
 Insights, Cooking history and Add recipe. Mapping Review stays in the checked admin account.
 Design reference: `MEA-Recipes-R01C-Focus.html`, approved December 20, 2026 with a Figma waiver
-for navigation and My recipes only. The prototype supplies no production data or services.
+for navigation and My recipes. John extended the same HTML exception on December 20, 2026
+to R03 recipe detail, its assistant and the incomplete-duration correction only. No Figma
+source was used. The prototype supplies no production data or services.
+
+**R03 local review.** The detail hero retains the source, effective category, methods, time
+components, yield, rating, collections and private editor. Start cooking opens existing Cooking Mode.
+Plan retains the five-week picker and requires an explicit Add. Ask AI opens the same conversation
+from the hero or below the steps. Ingredients, Steps and Notes move focus without adding a history
+entry. The desktop columns stack at narrow widths. Cook Notes, private source comments, My Notes
+and nutrition remain separate. Shared role changes apply to future additions. Shared deletion
+requires verified administrator access and confirmation.
 
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
-| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
+| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 local review | Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
 | Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with recipe-list evidence and local browsing through all eligible ingredient matches |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
@@ -1915,10 +1925,35 @@ retained as historical data and are not modified or deleted by this app.
   Default sort shows Title A–Z for browsing and Best match for search. Explicit A–Z stays
   alphabetical across searches. `mea_recipes_sort` also accepts `fastest`. Sort before paging
   using effective prep and cook minutes, both positive and finite. Preserve order for ties and
-  put unavailable durations last. The existing time filter can still match a partial duration. A planner URL takes precedence over the card week chooser.
+  put unavailable durations last. R03 corrects the partial-duration filter described in R02A.
+  A planner URL takes precedence over the card week chooser.
   A move requires the exact reviewed placement. Discard the picker when owner or destination changes.
   Cooking history has no owner-qualified current-meal selection or resumable cooking session.
   Never infer Tonight or Resume from weekly cooked IDs or pick one of several meals arbitrarily.
+
+- **R03 browsing time supersedes the listing behavior in §5.** Cards, detail totals, Fastest and
+  Under 30/45/60 use `getCompleteRecipeTime`. Apply each existing personal override first.
+  Parsed prep, cook and their sum must all be positive and finite. Detail can show individual
+  components, including zero. A missing, zero or unusable component means Time unavailable.
+  Any time keeps those recipes, Fastest sorts them last with stable ties and active time filters
+  exclude them. Thresholds are strictly less than the selected minutes. Other consumers retain
+  `getTotalTime` and its partial sum. There is no stored total or backfill.
+
+- **R03 portions and sections.** Checklist entries use the effective line index. Content changes
+  reset them and the preview. Only a positive integer catalog yield within 1–20 and unambiguous
+  leading amounts enable Cook for. Recompute from original lines using exact fractions. For
+  ranges, package sizes, unquantified items and unsupported notation keep the entire original
+  batch and point to Scale the servings. Never infer portions from nutrition. The preview changes
+  no grocery lines, Cooking Mode input, nutrition divisor, consumed servings or persisted data.
+  Presentation headings do not change the parser, mapping indices or assistant arrays.
+
+- **R03 assistant.** Only explicit questions call the existing authenticated endpoint. The in-memory
+  thread survives closing the dialog and resets with owner, recipe or effective recipe context.
+  Send title, category, cuisine, parsed ingredients and instructions plus ordered turns. Keep private
+  notes, source comments and identity out of the body. Explain limits without clipping input.
+  Failed turns remain editable. Save to my notes explicitly appends the reply through the existing
+  private note and rating save, including the current draft. Retry a failed readback without another
+  append. Advice never initiates recipe, nutrition, planning or grocery changes.
 
 - **Manual drafts preserve the historical flat-content limits.** Queue arrays can retain text that
   the runtime parser cannot faithfully display. Publication preview blocks that loss rather than
@@ -2948,7 +2983,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
 | R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight and Resume deferred until a safe meal selection and session handoff exist. |
-| R02A My recipes refinements | — | Local implementation pending visual acceptance | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
+| R02A My recipes refinements | — | Accepted locally December 20, 2026 at `72e5a10` | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
+| R03 Recipe detail and contextual AI | — | Local candidate awaiting owner review, unstaged and unreleased | HTML exception extended December 20, 2026. Includes complete-duration filtering. Persistent Resume, Tonight, Serve Together and the in-cooking assistant remain deferred. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |
 | Existing recipe category data migration | High | Done | Applied the approved exact 2026-08-25 manifest in one transaction: 66 shared categories normalized; post-apply readback verified 236/236 shared documents canonical with the approved 12-category distribution. See `docs/audits/recipe-category-migration-apply-2026-08-25.md`. |

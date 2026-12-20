@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import Fuse from 'fuse.js'
-import { getTotalTime, parseTimeToMinutes } from '@/lib/recipes'
+import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import { getAllWeekPlans } from '@/lib/userdata'
@@ -233,10 +233,10 @@ function RecipesContent() {
       // Extra filters
       if (timeFilter > 0) {
         const meta = metas[r.id]
-        const prepTime = meta?.overrides?.prepTime || (r as any).prepTime || ''
-        const cookTime = meta?.overrides?.cookTime || (r as any).cookTime || ''
-        const total = getTotalTime(prepTime, cookTime).minutes
-        if (total === 0 || total >= timeFilter) return false
+        const prepTime = meta?.overrides?.prepTime || r.prepTime || ''
+        const cookTime = meta?.overrides?.cookTime || r.cookTime || ''
+        const total = getCompleteRecipeTime(prepTime, cookTime)
+        if (!total || total.minutes >= timeFilter) return false
       }
       if (history === 'cookedRecently' && user) {
         // Until the history request succeeds there is no valid filtered result.
@@ -252,14 +252,11 @@ function RecipesContent() {
     // Sort
     const { recipes: sorted, counts } = facetCookingMethods(f, metas, cookingMethods)
     if (sort === 'fastest') {
-      // Keep partial times out of duration ordering without changing the legacy time filter.
       const durations = new Map(sorted.map(recipe => {
         const overrides = metas[recipe.id]?.overrides
         const prep = overrides?.prepTime || recipe.prepTime
         const cook = overrides?.cookTime || recipe.cookTime
-        const valid = [prep, cook].map(parseTimeToMinutes).every(n => n > 0 && Number.isFinite(n))
-        const minutes = valid ? getTotalTime(prep, cook).minutes : Infinity
-        return [recipe.id, Number.isFinite(minutes) ? minutes : Infinity]
+        return [recipe.id, getCompleteRecipeTime(prep, cook)?.minutes ?? Infinity]
       }))
       // Stable sort retains catalog or Fuse order within each group, including unknowns.
       sorted.sort((a, b) => {

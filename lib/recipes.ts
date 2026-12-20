@@ -482,3 +482,17 @@ export function getTotalTime(
   const total = prep + cook
   return { minutes: total, display: formatMinutes(total) }
 }
+
+// Browsing requires a complete duration. Other consumers still use the partial sum.
+export function getCompleteRecipeTime(
+  prepTime: string | undefined,
+  cookTime: string | undefined,
+): { minutes: number; display: string } | null {
+  for (const part of [prepTime, cookTime]) {
+    if (typeof part !== 'string') return null
+    const minutes = parseTimeToMinutes(part)
+    if (!Number.isFinite(minutes) || minutes <= 0) return null
+  }
+  const total = getTotalTime(prepTime, cookTime)
+  return Number.isFinite(total.minutes) && total.minutes > 0 ? total : null
+}
