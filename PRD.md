@@ -58,10 +58,17 @@ credential **linked to the same account** (Batch 7; same uid/data, no separate a
 All routes live under `app/`. Every route except `/api/*` and `/` renders a client page
 wrapped in a per-route `layout.tsx`.
 
+**R02 shared shell.** The ten layouts share one primary navigation and a `mea-main` landmark.
+The bar is fixed below content through 840 CSS px (including safe-area clearance) and in the
+header above that width. Account stays at upper right. More contains Discover, Review queue,
+Insights, Cooking history and Add recipe. Mapping Review stays in the checked admin account.
+Design reference: `MEA-Recipes-R01C-Focus.html`, approved December 20, 2026 with a Figma waiver
+for navigation and My recipes only. The prototype supplies no production data or services.
+
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
-| Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | Searchable grid with live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
+| Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | My recipes photo grid and compact list with one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Done | Full recipe with parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
 | Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with recipe-list evidence and local browsing through all eligible ingredient matches |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
@@ -1901,6 +1908,12 @@ retained as historical data and are not modified or deleted by this app.
 
 ## Section 6 — Known Sharp Edges
 
+- **R02 listing.** Grid/list is transient and defaults to grid. The existing browser preferences
+  remain shared within the browser. A planner URL takes precedence over the card week chooser.
+  A move requires the exact reviewed placement. Discard the picker when owner or destination changes.
+  Cooking history has no owner-qualified current-meal selection or resumable cooking session.
+  Never infer Tonight or Resume from weekly cooked IDs or pick one of several meals arbitrarily.
+
 - **Manual drafts preserve the historical flat-content limits.** Queue arrays can retain text that
   the runtime parser cannot faithfully display. Publication preview blocks that loss rather than
   changing historical parsing/hashes: revise short steps into complete actions; keep alternative labels
@@ -2928,6 +2941,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
+| R02 shared navigation and My recipes | — | Local implementation pending visual review | Responsive shell and grid/list. Tonight and Resume deferred until a safe meal selection and session handoff exist. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |
 | Existing recipe category data migration | High | Done | Applied the approved exact 2026-08-25 manifest in one transaction: 66 shared categories normalized; post-apply readback verified 236/236 shared documents canonical with the approved 12-category distribution. See `docs/audits/recipe-category-migration-apply-2026-08-25.md`. |

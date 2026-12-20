@@ -10,11 +10,9 @@ import RecipeCard from '@/components/RecipeCard'
 import type { SourceFilter } from '@/components/RecipeFilters'
 import RecipeListingControls from '@/components/RecipeListingControls'
 import AddRecipeModal from '@/components/AddRecipeModal'
-import { Plus } from 'lucide-react'
+import { Bookmark, LayoutGrid, List, Plus, X } from 'lucide-react'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
-import type { Recipe } from '@/types/recipe'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
-import { Bookmark } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { parsePlanDestination, destinationLabel } from '@/lib/planDestination'
@@ -56,7 +54,8 @@ const serverSnapshot = () => false
 
 export default function RecipesPage() {
   const hydrated = useSyncExternalStore(subscribeHydration, clientSnapshot, serverSnapshot)
-  return hydrated ? <RecipesContent /> : (
+  const { user } = useAuth()
+  return hydrated ? <RecipesContent key={user?.uid} /> : (
     <div className="recipes-listing"><div className="recipes-listing-inner" role="status">Loading recipes…</div></div>
   )
 }
@@ -71,7 +70,7 @@ function RecipesContent() {
     recipes,
     recipesLoading: loading,
     recipesError,
-    metasError,
+    metasError, metasLoading,
     favorites, favoritesLoading, favoritesError, refetchFavorites,
     wantToTry,
     wantToTryLoading,
@@ -87,20 +86,21 @@ function RecipesContent() {
     if (val === 'All' || !val) return []
     if (val.startsWith('[')) {
       try {
-        return JSON.parse(val)
+        const parsed: unknown = JSON.parse(val)
+        return Array.isArray(parsed) && parsed.every(c => typeof c === 'string' && c.trim()) ? parsed : []
       } catch {
         return []
       }
     }
-    return [val]
+    return /^[a-z ]+$/i.test(val) ? [val] : []
   })
   const [category, setCategory] = useState(() => {
     const stored = readLS('mea_recipes_category', 'All')
     return stored === 'All' ? stored : (normalizeRecipeCategory(stored) ?? 'All')
   })
-  const [minRating, setMinRating] = useState(() => readLS<number>('mea_recipes_minRating', 0, v => parseInt(v, 10) || 0))
-  const [source, setSource] = useState<SourceFilter>(() => readLS<SourceFilter>('mea_recipes_source', 'all', v => (v as SourceFilter)))
-  const [sort, setSort] = useState<SortOption>(() => readLS<SortOption>('mea_recipes_sort', 'default', v => (v as SortOption)))
+  const [minRating, setMinRating] = useState(() => readLS<number>('mea_recipes_minRating', 0, v => /^[1-5]$/.test(v) ? Number(v) : 0))
+  const [source, setSource] = useState<SourceFilter>(() => readLS<SourceFilter>('mea_recipes_source', 'all', v => v === 'mine' || v === 'others' ? v : 'all'))
+  const [sort, setSort] = useState<SortOption>(() => readLS<SortOption>('mea_recipes_sort', 'default', v => v === 'rating' || v === 'mine' || v === 'az' || v === 'recent' ? v : 'default'))
   const [storedFilter, setStoredFilter] = useState<FilterOption>(() => readLS<FilterOption>('mea_recipes_filter', 'none', v => v === 'favorites' || v === 'wantToTry' ? v : 'none'))
   const collection = params?.get('collection')
   const filter = collection === 'favorites' || collection === 'wantToTry' ? collection : storedFilter
@@ -114,10 +114,12 @@ function RecipesContent() {
     }
   }
   const [history, setHistory] = useState<HistoryFilter>(() => readLS<HistoryFilter>('mea_recipes_history', readLS<string>('mea_recipes_filter', 'none') === 'cookedRecently' ? 'cookedRecently' : 'none', v => v === 'cookedRecently' ? v : 'none'))
-  const [timeFilter, setTimeFilter] = useState<TimeFilter>(() => readLS<TimeFilter>('mea_recipes_timeFilter', 0, v => (parseInt(v, 10) || 0) as TimeFilter))
+  const [timeFilter, setTimeFilter] = useState<TimeFilter>(() => readLS<TimeFilter>('mea_recipes_timeFilter', 0, v => /^(30|45|60)$/.test(v) ? Number(v) as TimeFilter : 0))
   const [cookingMethods, setCookingMethods] = useState<CookingMethod[]>(() =>
     readLS<CookingMethod[]>('mea_recipes_cookingMethods', [], v => readCookingMethods(JSON.parse(v)) ?? []))
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const [showAdd, setShowAdd] = useState(false)
+  const addLayer = useRef<HTMLDialogElement>(null)
   const addButtonRef = useRef<HTMLButtonElement>(null)
   const [cookedHistoryCache, setCookedHistoryCache] = useState<{ uid: string; ids: Set<string> } | null>(null)
   const cookedRecentlyIDs = user && cookedHistoryCache?.uid === user.uid ? cookedHistoryCache.ids : null
@@ -202,8 +204,8 @@ function RecipesContent() {
       const rawCategory = metas[r.id]?.overrides?.category ?? r.category
       const matchCategory = category === 'All' || normalizeRecipeCategory(rawCategory, r.id) === category
       const recipeRating = metas[r.id]?.rating || 0
-      const matchRating = minRating === 0 || recipeRating >= minRating
-      const matchSource = source === 'all' ||
+      const matchRating = !user || minRating === 0 || recipeRating >= minRating
+      const matchSource = !user || source === 'all' ||
         (source === 'mine' && r.addedBy === user?.uid) ||
         (source === 'others' && r.addedBy !== user?.uid)
 
@@ -252,52 +254,74 @@ function RecipesContent() {
     return { recipes: sorted, counts }
   }, [recipes, debouncedSearch, cuisine, category, minRating, source, metas, user, sort, filter, history, timeFilter, cookedRecentlyIDs, favorites, wantToTry, fuse, cookingMethods])
 
+  const recent = !!user && history === 'cookedRecently'
+  const error = recipesError || metasError || (recent && cookedRecentlyError)
+    || (filter === 'wantToTry' && wantToTryError) || (filter === 'favorites' && favoritesError)
+  const pending = !error && Boolean(loading || metasLoading || (recent && (loadingCooked || !cookedRecentlyIDs))
+    || (filter === 'wantToTry' && wantToTryLoading) || (filter === 'favorites' && favoritesLoading))
+
   const viewKey = JSON.stringify([user?.uid, filter, search, cuisine, category, minRating, source, sort, history, timeFilter, cookingMethods, params?.toString()])
-  const [page, setPage] = useState(() => window.history.state?.recipeListing as
-    { key: string; count: number; offset: number } | undefined)
+  const [page, setPage] = useState<{ key: string; count: number; offset: number } | undefined>(() => {
+    const saved = window.history.state?.recipeListing
+    return Number.isSafeInteger(saved?.count) && saved.count > 0 && Number.isFinite(saved.offset) ? saved : undefined
+  })
   const restore = useRef(page)
   const visibleCount = page?.key === viewKey ? page.count : 24
   useLayoutEffect(() => {
     const saved = restore.current
-    if (saved?.key !== viewKey || !filtered.length || loading) return
+    if (saved?.key !== viewKey || !filtered.length || pending || error) return
     restore.current = undefined
-    window.scrollTo(0, saved.offset)
-  }, [filtered.length, loading, viewKey])
+    window.scrollTo({ top: saved.offset, behavior: 'instant' })
+  }, [filtered.length, pending, error, viewKey])
+
+  function showAll() {
+    setSearch(''); setFilter('none'); setCuisine([]); setCategory('All')
+    document.querySelector<HTMLInputElement>('.listing-search input')?.focus()
+    setMinRating(0); setSource('all'); setTimeFilter(0); setHistory('none'); setCookingMethods([])
+  }
 
   return (
     <div className="recipes-listing">
       <div className="recipes-listing-inner">
         <header className="listing-heading">
-          <div><h1>Recipes</h1><p>Your shared recipe collection</p></div>
-          <button ref={addButtonRef} type="button" className="listing-add" onClick={() => setShowAdd(true)}><Plus size={18} aria-hidden="true" /> Add Recipe</button>
+          <h1>{destination ? 'Choose a recipe' : 'My recipes'}</h1>
+          {hasDestination ? <button className="listing-filter-toggle" aria-label="Cancel destination" onClick={() => {
+            const url = new URL(window.location.href)
+            url.searchParams.delete('day')
+            url.searchParams.delete('week')
+            window.history.replaceState(null, '', url)
+          }}><X size={18} />Cancel</button> : <button ref={addButtonRef} type="button" className="listing-add" onClick={() => setShowAdd(true)}><Plus size={22} aria-hidden="true" /> Add recipe</button>}
         </header>
         {hasDestination && <div className="listing-destination" role="status">
           {destination ? <><strong>Adding to {destinationLabel(destination)}</strong><Link href={`/plan?week=${destination.weekID}`}>Return to Meal Plan or change day</Link></> : <strong>Invalid plan destination. Return to Meal Plan and choose a day.</strong>}
-          <button onClick={() => { window.history.replaceState(null, '', '/recipes') }}>Cancel destination</button>
         </div>}
-        <RecipeListingControls
-          search={search} setSearch={setSearch} cuisine={cuisine} setCuisine={setCuisine}
-          category={category} setCategory={setCategory} minRating={minRating} setMinRating={setMinRating}
-          source={source} setSource={setSource} sort={sort} setSort={setSort}
-          timeFilter={timeFilter} setTimeFilter={setTimeFilter} filter={filter} setFilter={setFilter} history={history} setHistory={setHistory}
-          cookingMethodFilter={{ value: cookingMethods, onChange: setCookingMethods, counts: cookingMethodCounts }}
-          signedIn={!!user} count={filtered.length} total={recipes.length} loading={loading}
-        />
+        <div className="listing-tools">
+          <RecipeListingControls
+            search={search} setSearch={setSearch} cuisine={cuisine} setCuisine={setCuisine}
+            category={category} setCategory={setCategory} minRating={user ? minRating : 0} setMinRating={setMinRating}
+            source={user ? source : 'all'} setSource={setSource} sort={sort} setSort={setSort}
+            timeFilter={timeFilter} setTimeFilter={setTimeFilter} filter={filter} setFilter={setFilter} history={user ? history : 'none'} setHistory={setHistory}
+            cookingMethodFilter={{ value: cookingMethods, onChange: setCookingMethods, counts: cookingMethodCounts }}
+            signedIn={!!user} count={error ? -1 : filtered.length} total={recipes.length} loading={pending}
+          />
+          <div className="listing-switch" role="group" aria-label="Recipe layout">
+            <button aria-label="Photo grid" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={20} /></button>
+            <button aria-label="Compact list" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={20} /></button>
+          </div>
+        </div>
       {!user && filter !== 'none' && <p className="text-sm mb-3">Saved on this device</p>}
       <LoadingErrorRetry
-        loading={loading || (history === 'cookedRecently' && loadingCooked) || (filter === 'wantToTry' && wantToTryLoading) || (filter === 'favorites' && favoritesLoading)}
-        error={recipesError || metasError || (history === 'cookedRecently' ? cookedRecentlyError : '') || (filter === 'wantToTry' ? wantToTryError : '') || (filter === 'favorites' ? favoritesError : '')}
+        loading={pending}
+        error={error}
         retry={() => {
-          if (history === 'cookedRecently' && cookedRecentlyError) setCookedLoadAttempt(attempt => attempt + 1)
+          if (recipesError || metasError) void Promise.allSettled([refetchRecipes(), refetchMetas()])
+          else if (recent && cookedRecentlyError) setCookedLoadAttempt(attempt => attempt + 1)
           else if (filter === 'favorites' && favoritesError) void Promise.allSettled([refetchFavorites(), refetchRecipes()])
-          else if (wantToTryError) void refetchWantToTry()
-          else void Promise.allSettled([refetchRecipes(), refetchMetas(), refetchWantToTry()])
+          else if (filter === 'wantToTry' && wantToTryError) void refetchWantToTry()
         }}
-        errorPrefix={cookedRecentlyError
-          ? 'Couldn’t apply the Cooked recently filter.'
-          : wantToTryError
-            ? 'Couldn’t apply the Want to Try filter.'
-            : filter === 'favorites' ? 'Couldn’t load your favorites.' : 'Couldn’t load your recipes.'}
+        errorPrefix={recipesError || metasError ? 'Couldn’t load your recipes.'
+          : recent && cookedRecentlyError ? 'Couldn’t apply the Cooked recently filter.'
+          : filter === 'wantToTry' ? 'Couldn’t apply the Want to Try filter.' : 'Couldn’t load your favorites.'}
         loadingFallback={(
           <div className="listing-grid">
             {Array.from({ length: 12 }).map((_, i) => <SkeletonCard key={i} />)}
@@ -317,10 +341,12 @@ function RecipesContent() {
           <div className="listing-empty">
             <p className="font-display text-3xl mb-2">No recipes found</p>
             <p className="text-sm font-body">Try adjusting your filters</p>
+            <button type="button" className="listing-filter-toggle" onClick={showAll}>Show all recipes</button>
+            <Link className="listing-filter-toggle" href="/discover">Find new ideas</Link>
             {cookingMethods.length > 0 && <button type="button" className="listing-reset" onClick={() => setCookingMethods([])}>Clear cooking method filter</button>}
           </div>
         ) : (
-          <div className="listing-grid" onClickCapture={event => {
+          <div className="listing-grid" data-layout={layout} key={JSON.stringify([params?.get('week'), params?.get('day')])} onClickCapture={event => {
             if ((event.target as Element).closest('a[href]')) {
               window.history.replaceState({ ...window.history.state, recipeListing: { key: viewKey, count: visibleCount, offset: window.scrollY } }, '')
             }
@@ -332,7 +358,10 @@ function RecipesContent() {
         )}
         {visibleCount < filtered.length && <button type="button" className="listing-filter-toggle mx-auto my-6" onClick={() => setPage({ key: viewKey, count: visibleCount + 24, offset: 0 })}>Show more recipes</button>}
       </LoadingErrorRetry>
-      {showAdd && <AddRecipeModal onClose={() => { setShowAdd(false); addButtonRef.current?.focus() }} />}
+      {showAdd && <dialog className="mea-add-layer" role="presentation"
+        ref={el => { addLayer.current = el; if (el && !el.open) el.showModal?.() }} onCancel={e => e.preventDefault()}>
+        <AddRecipeModal onClose={() => { addLayer.current?.close?.(); setShowAdd(false); addButtonRef.current?.focus() }} />
+      </dialog>}
       </div>
     </div>
   )

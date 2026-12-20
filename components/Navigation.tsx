@@ -2,196 +2,94 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { UtensilsCrossed, Calendar, ShoppingCart, Plus, Clock, BarChart2, Inbox, Sparkles, Apple, MoreHorizontal, X } from 'lucide-react'
+import {
+  Apple, BookOpen, CalendarDays, ChevronDown, ClipboardList, Compass, CookingPot,
+  FileText, History, MoreHorizontal, ShoppingCart, Star, X,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AddRecipeModal from './AddRecipeModal'
 import AuthButton from './AuthButton'
 
-const NAV_ITEMS = [
-  { href: '/recipes', label: 'Recipes', icon: UtensilsCrossed },
-  { href: '/plan', label: 'Plan', icon: Calendar },
+const primary = [
+  { href: '/recipes', label: 'Recipes', icon: BookOpen },
+  { href: '/plan', label: 'Plan', icon: CalendarDays },
   { href: '/grocery', label: 'Grocery', icon: ShoppingCart },
   { href: '/nutrition', label: 'Nutrition', icon: Apple },
-  { href: '/history', label: 'History', icon: Clock },
-  { href: '/insights', label: 'Insights', icon: BarChart2 },
-  { href: '/queue', label: 'Queue', icon: Inbox },
-  { href: '/discover', label: 'Discover', icon: Sparkles },
 ]
-
-// Mobile bottom bar shows the first four as primary tabs; the rest live behind
-// the "More" slide-up sheet. The desktop sidebar still renders all of NAV_ITEMS.
-const PRIMARY_ITEMS = NAV_ITEMS.slice(0, 4)   // Recipes, Plan, Grocery, Nutrition
-const BASE_MORE_ITEMS = NAV_ITEMS.slice(4)    // History, Insights, Queue, Discover
+const more = [
+  { href: '/discover', label: 'Discover', icon: Compass },
+  { href: '/queue', label: 'Review queue', icon: ClipboardList },
+  { href: '/insights', label: 'Insights', icon: Star },
+  { href: '/history', label: 'Cooking history', icon: History },
+]
 
 export default function Navigation() {
   const pathname = usePathname()
-  const [showAdd, setShowAdd] = useState(false)
-  const [showMore, setShowMore] = useState(false)
-  const moreButtonRef = useRef<HTMLButtonElement>(null)
-  const desktopAddRef = useRef<HTMLButtonElement>(null)
-  const moreSheetRef = useRef<HTMLDivElement>(null)
+  const [panel, setPanel] = useState<'more' | 'add' | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const active = (href: string) => pathname === href || pathname.startsWith(href + '/')
+  function close() {
+    dialog.current?.close?.()
+    setPanel(null)
+    trigger.current?.focus()
+  }
+
   useEffect(() => {
-    if (!showMore) return
-    const sheet = moreSheetRef.current
-    sheet?.querySelector<HTMLButtonElement>('button')?.focus()
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setShowMore(false); moreButtonRef.current?.focus(); return }
-      if (event.key !== 'Tab' || !sheet) return
-      const items = Array.from(sheet.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), summary'))
-      if (!items.length) return
-      if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items[items.length - 1].focus() }
-      else if (!event.shiftKey && document.activeElement === items[items.length - 1]) { event.preventDefault(); items[0].focus() }
+    if (panel !== 'more') return
+    const el = dialog.current!
+    if (el.showModal) el.showModal()
+    else el.open = true
+    el.querySelector('button')?.focus()
+    function keyboard(event: KeyboardEvent) {
+      if (event.key === 'Escape') { event.preventDefault(); close(); return }
+      if (event.key !== 'Tab') return
+      const controls = el.querySelectorAll<HTMLElement>('button,a[href]')
+      const first = controls[0], last = controls[controls.length - 1]
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
     }
-    document.addEventListener('keydown', handleKey)
-    return () => document.removeEventListener('keydown', handleKey)
-  }, [showMore])
+    document.addEventListener('keydown', keyboard)
+    return () => document.removeEventListener('keydown', keyboard)
+  }, [panel])
 
-  // When the active route lives inside the More sheet, light up the More cell so
-  // the user still has an indication of where they are.
-  const moreActive = BASE_MORE_ITEMS.some(({ href }) => pathname.startsWith(href))
-
-  return (
-    <>
-      {/* Desktop sidebar */}
-      <nav aria-label="Main navigation" className="warm-sidebar hidden md:flex flex-col fixed left-0 top-0 h-full w-56 bg-surface border-r border-border z-40 py-8 px-5 overflow-y-auto">
-        {/* Logo */}
-        <div className="mb-10">
-          <h1 className="font-display text-2xl text-cream font-light tracking-wide">MEA</h1>
-          <p className="text-faint text-xs font-body mt-0.5 tracking-widest uppercase">Recipes</p>
-        </div>
-
-        {/* Nav links */}
-        <div className="flex flex-col gap-1 flex-1">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active = pathname.startsWith(href)
-            return (
-              <Link
-                key={href}
-                aria-label={label}
-                href={href}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group ${
-                  active
-                    ? 'bg-amber/10 text-amber border border-amber/20'
-                    : 'text-muted hover:text-cream hover:bg-card'
-                }`}
-              >
-                <Icon size={16} className={active ? 'text-amber' : 'text-faint group-hover:text-muted'} />
-                <span className="text-sm font-body font-medium">{label}</span>
-              </Link>
-            )
-          })}
-        </div>
-
-        {/* Add recipe button */}
-        <button
-          ref={desktopAddRef}
-          onClick={() => setShowAdd(true)}
-          className="btn-primary flex items-center justify-center gap-2 w-full mb-4"
-        >
-          <Plus size={16} />
-          Add Recipe
-        </button>
-
-        {/* Auth */}
-        <div className="border-t border-border pt-4">
-          <AuthButton />
-        </div>
-      </nav>
-
-      {/* Mobile bottom nav — five cells: four primary tabs + a "More" cell that
-          opens the slide-up sheet. The rest of NAV_ITEMS (and Add) live there. */}
-      <nav aria-label="Mobile navigation" className={`recipes-mobile-nav md:hidden fixed bottom-0 left-0 right-0 bg-surface border-t border-border z-40 flex items-center px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]`}>
-        {PRIMARY_ITEMS.map(({ href, label, icon: Icon }) => {
-          const active = pathname.startsWith(href)
-          return (
-            <Link
-              key={href}
-              href={href}
-              aria-current={active ? 'page' : undefined}
-              className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[52px] rounded-xl transition-all ${
-                active ? 'text-amber' : 'text-faint'
-              }`}
-            >
-              <Icon size={22} />
-              <span className="text-[10px] font-body leading-none">{label}</span>
+  return <>
+    <header className="mea-header">
+      <div className="mea-bar">
+        <Link className="mea-brand" href="/recipes"><CookingPot /> MEA Recipes</Link>
+        <nav aria-label="Main navigation">
+          {primary.map(({ href, label, icon: Icon }) => (
+            <Link key={href} href={href} aria-current={active(href) ? 'page' : undefined}>
+              <Icon size={21} />{label}
             </Link>
-          )
-        })}
-        <button
-          ref={moreButtonRef}
-          onClick={() => setShowMore(true)}
-          aria-label="More"
-          aria-current={moreActive ? 'page' : undefined}
-          aria-haspopup="dialog"
-          aria-expanded={showMore}
-          className={`flex-1 flex flex-col items-center justify-center gap-1 min-h-[52px] rounded-xl transition-all ${
-            moreActive || showMore ? 'text-amber' : 'text-faint'
-          }`}
-        >
-          <MoreHorizontal size={22} />
-          <span className="text-[10px] font-body leading-none">More</span>
-        </button>
-      </nav>
-
-      {/* "More" slide-up sheet (mobile-only) — remaining destinations + the Add
-          action. Mirrors the LogFoodSheet / plan action-sheet shell. */}
-      {showMore && (
-        <div className="md:hidden fixed inset-0 z-[95] flex items-end justify-center" role="dialog" aria-modal="true" aria-label="More navigation">
-          <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={() => { setShowMore(false); moreButtonRef.current?.focus() }} />
-          <div ref={moreSheetRef} className="relative w-full bg-surface border-t border-border rounded-t-3xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
-            {/* Header */}
-            <div className="flex items-center justify-between p-4 border-b border-border shrink-0">
-              <h2 className="font-display text-xl text-cream font-light">More</h2>
-              <button
-                onClick={() => { setShowMore(false); moreButtonRef.current?.focus() }}
-                aria-label="Close"
-                className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-1.5">
-              {BASE_MORE_ITEMS.map(({ href, label, icon: Icon }) => {
-                const active = pathname.startsWith(href)
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setShowMore(false)}
-                    className={`flex items-center gap-3 px-3 min-h-[48px] rounded-xl transition-all ${
-                      active
-                        ? 'bg-amber/10 text-amber border border-amber/20'
-                        : 'text-muted hover:text-cream hover:bg-card border border-transparent'
-                    }`}
-                  >
-                    <Icon size={18} className={active ? 'text-amber' : 'text-faint'} />
-                    <span className="text-sm font-body font-medium">{label}</span>
-                  </Link>
-                )
-              })}
-
-              <AuthButton />
-
-              {/* Add recipe — same trigger as the desktop sidebar; closes the sheet
-                  then opens AddRecipeModal. Set apart as the create action. */}
-              <div className="pt-1.5 mt-1.5 border-t border-border/50">
-                <button
-                  onClick={() => { setShowMore(false); setShowAdd(true) }}
-                  className="flex items-center gap-3 w-full px-3 min-h-[48px] rounded-xl bg-card border border-border text-cream hover:border-amber/30 transition-all"
-                >
-                  <Plus size={18} className="text-amber shrink-0" />
-                  <span className="text-sm font-body font-medium">Add recipe</span>
-                </button>
-              </div>
-            </div>
-          </div>
+          ))}
+          <button ref={trigger} aria-current={more.some(item => active(item.href)) ? 'page' : undefined}
+            aria-haspopup="dialog" aria-expanded={panel === 'more'} onClick={() => setPanel('more')}>
+            <MoreHorizontal size={21} />More<ChevronDown size={17} />
+          </button>
+        </nav>
+        <AuthButton />
+      </div>
+    </header>
+    {panel === 'more' && (
+      <dialog ref={dialog} className="mea-modal" aria-label="More navigation" aria-modal="true"
+        onCancel={close} onClick={e => { if (e.target === e.currentTarget) close() }}>
+        <div className="mea-modal-head"><h2>More</h2><button aria-label="Close" onClick={close}><X /></button></div>
+        <div className="mea-more">
+          {more.map(({ href, label, icon: Icon }) => (
+            <Link key={href} href={href} aria-current={active(href) ? 'page' : undefined} onClick={close}>
+              <Icon size={21} />{label}
+            </Link>
+          ))}
+          <button onClick={() => { close(); setPanel('add') }}><FileText size={21} />Add recipe</button>
         </div>
-      )}
-
-      {showAdd && <AddRecipeModal onClose={() => { setShowAdd(false); (window.matchMedia('(min-width: 768px)').matches ? desktopAddRef : moreButtonRef).current?.focus() }} />}
-    </>
-  )
+      </dialog>
+    )}
+    {panel === 'add' && <dialog className="mea-add-layer" role="presentation"
+      ref={el => { dialog.current = el; if (el && !el.open) el.showModal?.() }} onCancel={e => e.preventDefault()}>
+      <AddRecipeModal onClose={close} />
+    </dialog>}
+  </>
 }

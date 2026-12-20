@@ -7,13 +7,13 @@ import { SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.s
 import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 
-const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), user: null as null | { uid: string }, getPlans: vi.fn(), extraMetas: {} as Record<string, RecipeMeta>, recipes: [
+const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), favorite: vi.fn(), place: vi.fn(), user: null as null | { uid: string }, getPlans: vi.fn(), extraMetas: {} as Record<string, RecipeMeta>, recipes: [
   { id: 'soup', recipeID: 'soup', title: 'Black Bean Soup', content: 'black beans onion', category: 'Soups, Stews & Chili', cuisine: 'mexican', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '10 min', cookTime: '20 min' },
   { id: 'noodles', recipeID: 'noodles', title: 'Noodles', content: 'noodles garlic', category: 'Pasta, Noodles & Rice', cuisine: 'asian', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '15 min' },
 ] as Recipe[] }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
-vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant }) }))
-vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: vi.fn(), resolveRecipeRole: vi.fn() }))
+vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant, toggleFavorite: mocks.favorite }) }))
+vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: (d: Date) => { const week = Math.round((d.getTime() - Date.now()) / 604800000); return new Date(Date.UTC(2026, 10, 9 + week * 7)).toISOString().slice(0, 10) }, resolveRecipeRole: () => 'main', addRecipeToDestination: mocks.place }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 import RecipesPage from '@/app/recipes/page'
 
@@ -70,7 +70,7 @@ describe('Recipes cooking method facet', () => {
     openMethods()
     fireEvent.click(input('Slow Cooker'))
     expect(screen.getByRole('link', { name: /Noodles/ })).toBeTruthy()
-    fireEvent.change(screen.getByRole('combobox', { name: 'Total time' }), { target: { value: '30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Under 30 min' }))
     expect(screen.getByText('No recipes found')).toBeTruthy()
     expect(count('Slow Cooker')).toBe('0 recipes')
   })
@@ -97,7 +97,7 @@ describe('Recipes cooking method facet', () => {
     render(<RecipesPage />)
     openMethods()
     fireEvent.click(input('Slow Cooker'))
-    fireEvent.click(screen.getByRole('button', { name: 'Filters (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show 2 recipes' }))
     fireEvent.click(screen.getByRole('button', { name: 'Remove Slow Cooker filter' }))
     expect(screen.getByText('3 recipes')).toBeTruthy()
   })
@@ -181,7 +181,7 @@ describe('Recipes listing redesign', () => {
     fireEvent.change(sort, { target: { value: 'az' } })
     expect(sort.value).toBe('az')
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'Soups, Stews & Chili' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Soups, Stews & Chili' }))
     expect(screen.getByRole('button', { name: 'Filters (1)' }).getAttribute('aria-expanded')).toBe('true')
     expect(screen.queryByRole('link', { name: /Noodles/ })).toBeNull()
     fireEvent.change(screen.getByRole('textbox', { name: 'Search recipes and ingredients' }), { target: { value: 'soup' } })
@@ -225,6 +225,7 @@ describe('Recipes listing redesign', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Cooking history' }), { target: { value: 'cookedRecently' } })
     await waitFor(() => expect(screen.getByRole('link', { name: /Black Bean Soup/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 recipe' }))
     fireEvent.click(screen.getByRole('button', { name: 'Favorites' }))
     expect(screen.getByText('No recipes found')).toBeTruthy()
     view.unmount()
@@ -265,4 +266,192 @@ it('follows a changed planner destination without remounting the listing', () =>
   const initial = screen.getByText(/^Adding to /).textContent
   view.rerender(route('2026-11-10'))
   expect(screen.getByText(/^Adding to /).textContent).not.toBe(initial)
+})
+
+describe('My recipes', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const route = (query: string) => <SearchParamsContext.Provider value={new URLSearchParams(query)}><RecipesPage /></SearchParamsContext.Provider>
+  function openPlan(day = '2026-11-10') {
+    mocks.user = { uid: 'cook' }
+    render(route('week=2026-11-09&day=' + day))
+    fireEvent.click(button('Add Black Bean Soup to plan'))
+  }
+
+  it('starts in grid and switches without replacing the results, sort or focus', () => {
+    localStorage.setItem('mea_recipes_search', 'beans')
+    render(<RecipesPage />)
+    expect(button('Photo grid').getAttribute('aria-pressed')).toBe('true')
+    const sort = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort recipes' })
+    fireEvent.change(sort, { target: { value: 'rating' } })
+    const card = screen.getByRole('article')
+    const toggle = button('Compact list')
+    toggle.focus()
+    fireEvent.click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(screen.getByRole('article')).toBe(card)
+    expect(card.parentElement?.dataset.layout).toBe('list')
+    expect(sort.value).toBe('rating')
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('beans')
+  })
+
+  it.each(['Compact list', 'Photo grid'])('keeps independent saves and detail links in %s', async layout => {
+    render(<RecipesPage />)
+    fireEvent.click(button(layout))
+    const link = screen.getByRole('link', { name: /Black Bean Soup/ })
+    expect(link.getAttribute('href')).toBe('/recipes/soup')
+    expect(link.querySelector('button')).toBeNull()
+    await act(async () => fireEvent.click(button('Add Black Bean Soup to Favorites')))
+    expect(mocks.favorite).toHaveBeenCalledWith('soup')
+    expect(mocks.toggleWant).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(button('Remove Black Bean Soup from Want to Try')))
+    expect(mocks.toggleWant).toHaveBeenCalledWith('soup')
+  })
+
+  it('recovers invalid preference values before rendering the filters', () => {
+    mocks.user = { uid: 'cook' }
+    for (const [key, value] of Object.entries({ cuisine: '[3]', minRating: '9', source: 'team', sort: 'old', timeFilter: '3x' })) {
+      localStorage.setItem('mea_recipes_' + key, value)
+    }
+    render(<RecipesPage />)
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(button('Filters')).toBeTruthy()
+    expect(localStorage.getItem('mea_recipes_sort')).toBe('default')
+  })
+
+  it('uses the URL collection before storage and responds to back navigation', () => {
+    localStorage.setItem('mea_recipes_filter', 'wantToTry')
+    const view = render(route('collection=favorites'))
+    expect(screen.getByRole('article').textContent).toContain('Noodles')
+    view.rerender(route('collection=wantToTry'))
+    expect(screen.getByRole('article').textContent).toContain('Black Bean Soup')
+    view.rerender(route('collection=favorites'))
+    expect(button('Favorites').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('wraps Filters and cancels the preview on Escape', () => {
+    render(<RecipesPage />)
+    const trigger = button('Filters')
+    fireEvent.click(trigger)
+    const close = button('Close')
+    expect(document.activeElement).toBe(close)
+    fireEvent.click(button('Under 30 min'))
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(button('Show 1 recipe'))
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.keyDown(close, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+    expect(localStorage.getItem('mea_recipes_timeFilter')).toBe('0')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('applies the strict time boundary and restores the trigger', () => {
+    render(<RecipesPage />)
+    fireEvent.click(button('Filters'))
+    fireEvent.click(button('Under 30 min'))
+    fireEvent.click(button('Show 1 recipe'))
+    expect(document.activeElement).toBe(button('Filters (1)'))
+    expect(screen.getByRole('article').textContent).toContain('Noodles')
+  })
+
+  it('shows a category fallback after a broken photo', () => {
+    mocks.recipes = [{ ...defaultRecipes[0], imageURL: '/fixture.jpg' }]
+    try {
+      render(<RecipesPage />)
+      const card = screen.getByRole('article')
+      fireEvent.error(card.querySelector('img')!)
+      expect(card.querySelector('img')).toBeNull()
+      expect(card.textContent).toContain('🍲')
+    } finally { mocks.recipes = defaultRecipes }
+  })
+
+  it('offers discovery and a full reset after an empty search', () => {
+    localStorage.setItem('mea_recipes_search', 'zzznomatch')
+    render(<RecipesPage />)
+    expect(screen.getByRole('link', { name: 'Find new ideas' }).getAttribute('href')).toBe('/discover')
+    fireEvent.click(button('Show all recipes'))
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('does not expose an unfiltered count during a failed cooking history read', async () => {
+    mocks.user = { uid: 'cook' }
+    mocks.getPlans.mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce([])
+    localStorage.setItem('mea_recipes_history', 'cookedRecently')
+    render(<RecipesPage />)
+    expect((await screen.findByRole('alert')).textContent).toContain('denied')
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.getByText('Results unavailable')).toBeTruthy()
+    fireEvent.click(button('Retry'))
+    expect(await screen.findByText('No recipes found')).toBeTruthy()
+  })
+
+  it('disables invalid dated destinations in both views', () => {
+    mocks.user = { uid: 'cook' }
+    render(route('week=2026-11-09&day=2026-11-22'))
+    expect(button('Add Black Bean Soup to plan').hasAttribute('disabled')).toBe(true)
+    fireEvent.click(button('Compact list'))
+    expect(button('Add Black Bean Soup to plan').hasAttribute('disabled')).toBe(true)
+  })
+
+  it('returns focus on plan cancellation without writing', () => {
+    openPlan()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(document.activeElement).toBe(button('Add Black Bean Soup to plan'))
+    expect(mocks.place).not.toHaveBeenCalled()
+  })
+
+  it('prevents duplicate placement while pending and allows retry after denial', async () => {
+    let deny!: () => void
+    mocks.place.mockReturnValueOnce(new Promise((_, reject) => { deny = () => reject(new Error('denied')) }))
+      .mockResolvedValueOnce({ status: 'added' })
+    openPlan('unscheduled')
+    const add = button('Add to Unscheduled')
+    fireEvent.click(add)
+    fireEvent.click(add)
+    expect(mocks.place).toHaveBeenCalledOnce()
+    deny()
+    expect((await screen.findByRole('alert')).textContent).toContain('Try again')
+    fireEvent.click(button('Add to Unscheduled'))
+    expect((await screen.findByRole('link', { name: 'Return to Meal Plan' })).getAttribute('href')).toBe('/plan?week=2026-11-09')
+    expect(mocks.place).toHaveBeenLastCalledWith('cook', '2026-11-09', 'soup', null, 'main', undefined)
+  })
+
+  it('requires explicit confirmation before moving a dated meal', async () => {
+    mocks.place.mockResolvedValueOnce({ status: 'conflict', existing: { day: '2026-11-11' }, token: 'previous' }).mockResolvedValueOnce({ status: 'moved' })
+    openPlan()
+    fireEvent.click(button('Add to this day'))
+    const move = await screen.findByRole('button', { name: 'Move recipe' })
+    expect(mocks.place).toHaveBeenCalledOnce()
+    fireEvent.click(move)
+    expect(await screen.findByText('Moved successfully.')).toBeTruthy()
+    expect(mocks.place).toHaveBeenLastCalledWith('cook', '2026-11-09', 'soup', '2026-11-10', 'main', 'previous')
+  })
+})
+
+it.each([
+  ['Tuesday, Nov 10', '2026-11-10'],
+  ['Unscheduled', null],
+])('offers %s directly from the listing without writing on open', async (label, day) => {
+  mocks.user = { uid: 'cook' }
+  mocks.place.mockResolvedValueOnce({ status: 'added' })
+  render(<RecipesPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Compact list' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add Black Bean Soup to plan' }))
+  expect(mocks.place).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: label! }))
+  expect(await screen.findByText('Added successfully.')).toBeTruthy()
+  expect(mocks.place).toHaveBeenCalledWith('cook', '2026-11-09', 'soup', day, 'main', undefined)
+})
+
+it('retires a private move confirmation on owner change', async () => {
+  mocks.user = { uid: 'cook' }
+  mocks.place.mockResolvedValueOnce({ status: 'conflict', existing: 'soup', token: 'previous' })
+  const view = render(<RecipesPage />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add Black Bean Soup to plan' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Tuesday, Nov 10' }))
+  await screen.findByRole('button', { name: 'Move recipe' })
+  mocks.user = { uid: 'other' }
+  view.rerender(<RecipesPage />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(mocks.place).toHaveBeenCalledOnce()
 })

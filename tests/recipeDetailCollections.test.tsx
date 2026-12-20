@@ -5,7 +5,7 @@ import { getRecipeById } from '@/lib/recipes'
 
 const mocks = vi.hoisted(() => ({
   favorite: vi.fn(), wanted: vi.fn(),
-  user: null as { uid: string; getIdTokenResult: () => Promise<{ claims: Record<string, unknown> }> } | null,
+  user: null as { uid: string; getIdToken?: () => Promise<string>; getIdTokenResult: () => Promise<{ claims: Record<string, unknown> }> } | null,
   metas: {} as Record<string, { note: string }>,
   recipe: { id: 'sample', recipeID: 'sample', title: 'Sample Recipe', content: 'INGREDIENTS\nSalt\n\nINSTRUCTIONS\nStep 1\nStir in the salt until dissolved.', category: 'Sides', cuisine: 'american', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '' },
 }))
@@ -63,4 +63,27 @@ it.each([undefined, '', ' \n '])('hides Cook Notes for %j', async cookNotes => {
   render(<RecipeDetailPage />)
   await screen.findByRole('heading', { name: 'Instructions' })
   expect(screen.queryByRole('region', { name: 'Cook Notes' })).toBeNull()
+})
+
+it('asks only on explicit input and carries recipe context through a follow-up', async () => {
+  mocks.user = { uid: 'cook', getIdToken: async () => 'fixture', getIdTokenResult: async () => ({ claims: {} }) }
+  const request = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ reply: 'Try herbs.' }) })
+  vi.stubGlobal('fetch', request)
+  try {
+    render(<RecipeDetailPage />)
+    const ask = await screen.findByLabelText('Ask the recipe assistant')
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Make it healthier'))
+    await screen.findByText('Try herbs.')
+    fireEvent.change(ask, { target: { value: 'How much?' } })
+    fireEvent.keyDown(ask, { key: 'Enter' })
+    await screen.findAllByText('How much?')
+    expect(request).toHaveBeenCalledTimes(2)
+    const [url, options] = request.mock.calls[1]
+    expect(url).toBe('/api/recipe-assistant')
+    expect(JSON.parse(options.body)).toMatchObject({
+      recipe: { title: 'Sample Recipe' },
+      messages: [{ role: 'user', content: 'Make it healthier' }, { role: 'assistant', content: 'Try herbs.' }, { role: 'user', content: 'How much?' }],
+    })
+  } finally { vi.unstubAllGlobals() }
 })
