@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import Fuse from 'fuse.js'
-import { getTotalTime } from '@/lib/recipes'
+import { getTotalTime, parseTimeToMinutes } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import { getAllWeekPlans } from '@/lib/userdata'
@@ -18,10 +18,32 @@ import { useSearchParams } from 'next/navigation'
 import { parsePlanDestination, destinationLabel } from '@/lib/planDestination'
 import { facetCookingMethods, readCookingMethods, type CookingMethod } from '@/lib/cookingMethods'
 
-type SortOption = 'default' | 'rating' | 'mine' | 'az' | 'recent'
+type SortOption = 'default' | 'rating' | 'mine' | 'az' | 'recent' | 'fastest'
 type TimeFilter = 0 | 30 | 45 | 60
 type FilterOption = 'none' | 'favorites' | 'wantToTry'
 type HistoryFilter = 'none' | 'cookedRecently'
+
+type ListingLayout = 'grid' | 'list'
+type ListingReturn = {
+  key: string
+  count: number
+  offset: number
+  layout?: ListingLayout
+  recipeId?: string
+  top?: number
+}
+
+function readReturn(key: string): ListingReturn | undefined {
+  const entry = window.history.state?.recipeListing
+  if (entry?.key !== key || !Number.isSafeInteger(entry.count) || entry.count <= 0 ||
+      !Number.isFinite(entry.offset) || entry.offset < 0) return
+  return {
+    key, count: entry.count, offset: entry.offset,
+    layout: entry.layout === 'list' || entry.layout === 'grid' ? entry.layout : undefined,
+    recipeId: typeof entry.recipeId === 'string' && entry.recipeId.trim() ? entry.recipeId : undefined,
+    top: Number.isFinite(entry.top) ? entry.top : undefined,
+  }
+}
 
 function SkeletonCard() {
   return (
@@ -54,8 +76,8 @@ const serverSnapshot = () => false
 
 export default function RecipesPage() {
   const hydrated = useSyncExternalStore(subscribeHydration, clientSnapshot, serverSnapshot)
-  const { user } = useAuth()
-  return hydrated ? <RecipesContent key={user?.uid} /> : (
+  const { user, loading: authLoading } = useAuth()
+  return hydrated && !authLoading ? <RecipesContent key={user?.uid} /> : (
     <div className="recipes-listing"><div className="recipes-listing-inner" role="status">Loading recipes…</div></div>
   )
 }
@@ -100,7 +122,7 @@ function RecipesContent() {
   })
   const [minRating, setMinRating] = useState(() => readLS<number>('mea_recipes_minRating', 0, v => /^[1-5]$/.test(v) ? Number(v) : 0))
   const [source, setSource] = useState<SourceFilter>(() => readLS<SourceFilter>('mea_recipes_source', 'all', v => v === 'mine' || v === 'others' ? v : 'all'))
-  const [sort, setSort] = useState<SortOption>(() => readLS<SortOption>('mea_recipes_sort', 'default', v => v === 'rating' || v === 'mine' || v === 'az' || v === 'recent' ? v : 'default'))
+  const [sort, setSort] = useState<SortOption>(() => readLS<SortOption>('mea_recipes_sort', 'default', v => v === 'rating' || v === 'mine' || v === 'az' || v === 'recent' || v === 'fastest' ? v : 'default'))
   const [storedFilter, setStoredFilter] = useState<FilterOption>(() => readLS<FilterOption>('mea_recipes_filter', 'none', v => v === 'favorites' || v === 'wantToTry' ? v : 'none'))
   const collection = params?.get('collection')
   const filter = collection === 'favorites' || collection === 'wantToTry' ? collection : storedFilter
@@ -117,7 +139,6 @@ function RecipesContent() {
   const [timeFilter, setTimeFilter] = useState<TimeFilter>(() => readLS<TimeFilter>('mea_recipes_timeFilter', 0, v => /^(30|45|60)$/.test(v) ? Number(v) as TimeFilter : 0))
   const [cookingMethods, setCookingMethods] = useState<CookingMethod[]>(() =>
     readLS<CookingMethod[]>('mea_recipes_cookingMethods', [], v => readCookingMethods(JSON.parse(v)) ?? []))
-  const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const [showAdd, setShowAdd] = useState(false)
   const addLayer = useRef<HTMLDialogElement>(null)
   const addButtonRef = useRef<HTMLButtonElement>(null)
@@ -230,7 +251,23 @@ function RecipesContent() {
 
     // Sort
     const { recipes: sorted, counts } = facetCookingMethods(f, metas, cookingMethods)
-    if (sort === 'rating') {
+    if (sort === 'fastest') {
+      // Keep partial times out of duration ordering without changing the legacy time filter.
+      const durations = new Map(sorted.map(recipe => {
+        const overrides = metas[recipe.id]?.overrides
+        const prep = overrides?.prepTime || recipe.prepTime
+        const cook = overrides?.cookTime || recipe.cookTime
+        const valid = [prep, cook].map(parseTimeToMinutes).every(n => n > 0 && Number.isFinite(n))
+        const minutes = valid ? getTotalTime(prep, cook).minutes : Infinity
+        return [recipe.id, Number.isFinite(minutes) ? minutes : Infinity]
+      }))
+      // Stable sort retains catalog or Fuse order within each group, including unknowns.
+      sorted.sort((a, b) => {
+        const left = durations.get(a.id)!
+        const right = durations.get(b.id)!
+        return left === right ? 0 : left - right
+      })
+    } else if (sort === 'rating') {
       sorted.sort((a, b) => (metas[b.id]?.rating || 0) - (metas[a.id]?.rating || 0))
     } else if (sort === 'mine') {
       sorted.sort((a, b) => {
@@ -261,18 +298,83 @@ function RecipesContent() {
     || (filter === 'wantToTry' && wantToTryLoading) || (filter === 'favorites' && favoritesLoading))
 
   const viewKey = JSON.stringify([user?.uid, filter, search, cuisine, category, minRating, source, sort, history, timeFilter, cookingMethods, params?.toString()])
-  const [page, setPage] = useState<{ key: string; count: number; offset: number } | undefined>(() => {
-    const saved = window.history.state?.recipeListing
-    return Number.isSafeInteger(saved?.count) && saved.count > 0 && Number.isFinite(saved.offset) ? saved : undefined
-  })
+  const [page, setPage] = useState(() => readReturn(viewKey))
+  const [layout, setLayout] = useState<ListingLayout>(() =>
+    page?.layout ?? readLS('mea_recipes_layout', 'grid', value => value === 'list' ? 'list' : 'grid'))
+  const grid = useRef<HTMLDivElement>(null)
   const restore = useRef(page)
   const visibleCount = page?.key === viewKey ? page.count : 24
+
+  function chooseLayout(value: ListingLayout) {
+    setLayout(value)
+    // A later explicit choice supersedes this entry's saved layout, even on reload.
+    const saved = readReturn(viewKey)
+    if (saved && saved.layout !== value) {
+      window.history.replaceState({ ...window.history.state, recipeListing: { ...saved, layout: value } }, '')
+    }
+    try { localStorage.setItem('mea_recipes_layout', value) } catch {}
+  }
+
+  // Restore once, after fonts and the router's own scroll handling. Never pull
+  // someone back to a card after they start interacting with the returned page.
   useLayoutEffect(() => {
     const saved = restore.current
-    if (saved?.key !== viewKey || !filtered.length || pending || error) return
-    restore.current = undefined
-    window.scrollTo({ top: saved.offset, behavior: 'instant' })
-  }, [filtered.length, pending, error, viewKey])
+    if (!saved) return
+    if (saved.key !== viewKey || (saved.layout && saved.layout !== layout)) {
+      restore.current = undefined
+      return
+    }
+    let cancelled = false
+    let frame: number | undefined
+    const inputs = ['pointerdown', 'keydown', 'wheel', 'touchstart']
+    const cancel = () => {
+      cancelled = true
+      restore.current = undefined
+      for (const type of inputs) window.removeEventListener(type, cancel, true)
+    }
+    for (const type of inputs) window.addEventListener(type, cancel, true)
+
+    if (!pending && !error && search.trim() === debouncedSearch.trim() && grid.current) {
+      const position = () => {
+        if (cancelled || !grid.current) return
+        cancel()
+        const card = Array.from(grid.current.querySelectorAll<HTMLElement>('[data-recipe-id]'))
+          .find(el => el.dataset.recipeId === saved.recipeId)
+        const desired = card && saved.top !== undefined
+          ? window.scrollY + card.getBoundingClientRect().top - saved.top
+          : saved.offset
+        const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+        const top = Math.min(max, Math.max(0, desired))
+        if (Math.abs(window.scrollY - top) > 0.5) window.scrollTo({ top, behavior: 'instant' })
+        card?.querySelector<HTMLAnchorElement>('.recipe-card-link')?.focus({ preventScroll: true })
+      }
+      if (document.fonts) {
+        void document.fonts.ready.then(() => {
+          if (!cancelled) frame = requestAnimationFrame(position)
+        })
+      } else position()
+    }
+    return () => {
+      cancelled = true
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      for (const type of inputs) window.removeEventListener(type, cancel, true)
+    }
+  }, [viewKey, layout, pending, error, search, debouncedSearch, filtered.length])
+
+  function rememberCard(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a.recipe-card-link')
+    const card = link?.closest<HTMLElement>('[data-recipe-id]')
+    const recipeId = card?.dataset.recipeId
+    if (!link || !card || !recipeId || !event.currentTarget.contains(link) ||
+        link.hasAttribute('download') || (link.target && link.target !== '_self') ||
+        link.getAttribute('href') !== `/recipes/${recipeId}`) return
+    const recipeListing: ListingReturn = {
+      key: viewKey, count: visibleCount, offset: Math.max(0, window.scrollY),
+      layout, recipeId, top: card.getBoundingClientRect().top,
+    }
+    window.history.replaceState({ ...window.history.state, recipeListing }, '')
+  }
 
   function showAll() {
     setSearch(''); setFilter('none'); setCuisine([]); setCategory('All')
@@ -305,8 +407,8 @@ function RecipesContent() {
             signedIn={!!user} count={error ? -1 : filtered.length} total={recipes.length} loading={pending}
           />
           <div className="listing-switch" role="group" aria-label="Recipe layout">
-            <button aria-label="Photo grid" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><LayoutGrid size={20} /></button>
-            <button aria-label="Compact list" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List size={20} /></button>
+            <button aria-label="Photo grid" aria-pressed={layout === 'grid'} onClick={() => chooseLayout('grid')}><LayoutGrid size={20} /></button>
+            <button aria-label="Compact list" aria-pressed={layout === 'list'} onClick={() => chooseLayout('list')}><List size={20} /></button>
           </div>
         </div>
       {!user && filter !== 'none' && <p className="text-sm mb-3">Saved on this device</p>}
@@ -346,11 +448,8 @@ function RecipesContent() {
             {cookingMethods.length > 0 && <button type="button" className="listing-reset" onClick={() => setCookingMethods([])}>Clear cooking method filter</button>}
           </div>
         ) : (
-          <div className="listing-grid" data-layout={layout} key={JSON.stringify([params?.get('week'), params?.get('day')])} onClickCapture={event => {
-            if ((event.target as Element).closest('a[href]')) {
-              window.history.replaceState({ ...window.history.state, recipeListing: { key: viewKey, count: visibleCount, offset: window.scrollY } }, '')
-            }
-          }}>
+          <div ref={grid} className="listing-grid" data-layout={layout}
+            key={JSON.stringify([params?.get('week'), params?.get('day')])} onClickCapture={rememberCard}>
             {filtered.slice(0, visibleCount).map(recipe => (
               <RecipeCard key={recipe.id} recipe={recipe} meta={metas[recipe.id]} warm destination={destination} invalidDestination={hasDestination && !destination} />
             ))}

@@ -455,3 +455,186 @@ it('retires a private move confirmation on owner change', async () => {
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(mocks.place).toHaveBeenCalledOnce()
 })
+
+describe('Listing return, preferences and ordering', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const sort = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Sort recipes' })
+  const changeSort = (value: string) => fireEvent.change(sort(), { target: { value } })
+  const ids = () => screen.getAllByRole('article').map(card => card.dataset.recipeId)
+  const many = () => Array.from({ length: 53 }, (_, i) => ({
+    ...defaultRecipes[0], id: 'id-' + i, title: 'Recipe ' + i, cookTime: (60 - i) + ' min',
+  }))
+  function saveReturn() {
+    mocks.recipes = many()
+    window.history.replaceState({ sentinel: 'keep' }, '')
+    const view = render(<RecipesPage />)
+    fireEvent.click(button('Compact list'))
+    fireEvent.click(button('Show more recipes'))
+    fireEvent.click(button('Show more recipes'))
+    const link = screen.getAllByRole('article')[50].querySelector('a')!
+    link.addEventListener('click', e => e.preventDefault())
+    fireEvent.click(link, { detail: 0 })
+    view.unmount()
+    localStorage.removeItem('mea_recipes_layout')
+    return window.history.state.recipeListing
+  }
+
+  afterEach(() => {
+    mocks.recipes = defaultRecipes
+    mocks.extraMetas = {}
+    window.history.replaceState(null, '')
+    vi.restoreAllMocks()
+  })
+
+  it('hydrates a list preference without changing server output', async () => {
+    localStorage.setItem('mea_recipes_layout', 'list')
+    const container = document.createElement('div')
+    document.body.append(container)
+    container.innerHTML = renderToString(<RecipesPage />)
+    expect(container.textContent).toContain('Loading recipes')
+    const errors = vi.fn()
+    const root = await act(async () => hydrateRoot(container, <RecipesPage />, { onRecoverableError: errors }))
+    expect(container.querySelector('[data-layout]')?.getAttribute('data-layout')).toBe('list')
+    expect(errors).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('ignores a JSON-encoded layout and writes only the chosen raw value', () => {
+    localStorage.setItem('mea_recipes_layout', '"list"')
+    render(<RecipesPage />)
+    expect(button('Photo grid').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(button('Compact list'))
+    expect(localStorage.getItem('mea_recipes_layout')).toBe('list')
+    fireEvent.click(button('Photo grid'))
+    expect(localStorage.getItem('mea_recipes_layout')).toBe('grid')
+  })
+
+  it('keeps both controls usable with denied reads and writes', () => {
+    const deny = () => { throw new DOMException('denied', 'SecurityError') }
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(deny)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(deny)
+    render(<RecipesPage />)
+    fireEvent.click(button('Compact list'))
+    changeSort('fastest')
+    expect(button('Compact list').getAttribute('aria-pressed')).toBe('true')
+    expect(sort().value).toBe('fastest')
+  })
+
+  it('records the keyboard anchor and restores matching layout, page size and focus', () => {
+    expect(saveReturn()).toMatchObject({ count: 72, layout: 'list', recipeId: 'id-50', top: 0, offset: 0 })
+    expect(window.history.state.sentinel).toBe('keep')
+    render(<RecipesPage />)
+    expect(ids()).toHaveLength(53)
+    expect(button('Compact list').getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement?.getAttribute('href')).toBe('/recipes/id-50')
+  })
+
+  it('accepts legacy pagination and clamps the saved offset to document bounds', () => {
+    const { key, count } = saveReturn()
+    window.history.replaceState({ recipeListing: { key, count, offset: 3000 } }, '')
+    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(window.innerHeight + 150)
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    render(<RecipesPage />)
+    expect(ids()).toHaveLength(53)
+    expect(scroll).toHaveBeenCalledWith({ top: 150, behavior: 'instant' })
+    expect(button('Photo grid').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('prefers the signed anchor over offset even when the original card was partially above the viewport', () => {
+    const saved = saveReturn()
+    window.history.replaceState({ recipeListing: { ...saved, top: -40, offset: 520 } }, '')
+    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(window.innerHeight + 700)
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    render(<RecipesPage />)
+    expect(scroll).toHaveBeenCalledWith({ top: 40, behavior: 'instant' })
+  })
+
+  it.each(['owner', 'search', 'sort', 'collection', 'destination'])('rejects a stale %s return', reason => {
+    saveReturn()
+    if (reason === 'owner') mocks.user = { uid: 'other' }
+    if (reason === 'search') localStorage.setItem('mea_recipes_search', 'Recipe')
+    if (reason === 'sort') localStorage.setItem('mea_recipes_sort', 'rating')
+    const params = reason === 'destination' ? 'week=2026-11-09&day=unscheduled' : reason === 'collection' ? 'collection=favorites' : ''
+    render(<SearchParamsContext.Provider value={new URLSearchParams(params)}><RecipesPage /></SearchParamsContext.Provider>)
+    expect(screen.queryAllByRole('article').length).toBeLessThanOrEqual(24)
+    expect(button('Photo grid').getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement?.getAttribute('href')).toBeNull()
+  })
+
+  it.each([{ count: 0 }, { count: 2.5 }, { count: Number.MAX_SAFE_INTEGER + 1 }, { offset: -10 }, { offset: Infinity }])('rejects malformed history %j', patch => {
+    const saved = saveReturn()
+    window.history.replaceState({ recipeListing: { ...saved, ...patch } }, '')
+    render(<RecipesPage />)
+    expect(ids()).toHaveLength(24)
+    expect(button('Photo grid').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('ignores independent actions and modified link clicks', async () => {
+    render(<RecipesPage />)
+    const link = screen.getByRole('link', { name: /Black Bean Soup/ })
+    link.addEventListener('click', e => e.preventDefault())
+    for (const modifier of ['ctrlKey', 'shiftKey', 'altKey', 'metaKey']) fireEvent.click(link, { [modifier]: true })
+    await act(async () => fireEvent.click(button('Add Black Bean Soup to Favorites')))
+    await act(async () => fireEvent.click(button('Remove Black Bean Soup from Want to Try')))
+    expect(window.history.state?.recipeListing).toBeUndefined()
+  })
+
+  it('labels default catalog and Fuse order distinctly, retaining explicit alphabetical search', () => {
+    render(<RecipesPage />)
+    expect(sort().selectedOptions[0].textContent).toBe('Title A–Z')
+    expect(Array.from(sort().options).filter(o => !o.hidden && o.textContent?.includes('A–Z'))).toHaveLength(1)
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'garlic' } })
+    expect(sort().selectedOptions[0].textContent).toBe('Best match')
+    changeSort('az')
+    fireEvent.change(input, { target: { value: '  ' } })
+    expect(sort().value).toBe('az')
+    fireEvent.change(input, { target: { value: 'beans' } })
+    expect(sort().selectedOptions[0].textContent).toBe('A–Z')
+  })
+
+  it('persists Fastest through remounts and accepts ISO and bare minute strings', () => {
+    mocks.recipes = [{ ...defaultRecipes[0], prepTime: 'PT1H' }, { ...defaultRecipes[1], cookTime: '5' }]
+    const view = render(<RecipesPage />)
+    changeSort('fastest')
+    expect(localStorage.getItem('mea_recipes_sort')).toBe('fastest')
+    view.unmount()
+    render(<RecipesPage />)
+    expect(sort().value).toBe('fastest')
+    expect(ids()).toEqual(['noodles', 'soup'])
+    expect(screen.getByText('20 min')).toBeTruthy()
+  })
+
+  it('uses effective overrides and keeps ties and unknowns stable without mutation', () => {
+    const recipe = defaultRecipes[0]
+    mocks.recipes = [defaultRecipes[1], recipe, { ...recipe, id: 'zero', cookTime: '0' },
+      { ...recipe, id: 'tie' }, { ...recipe, id: 'fast' }, { ...recipe, id: 'invalid', prepTime: 'soon' }]
+    mocks.extraMetas = { fast: { overrides: { prepTime: '2', cookTime: '3' } } } as Record<string, RecipeMeta>
+    const original = JSON.stringify([mocks.recipes, mocks.extraMetas])
+    render(<RecipesPage />)
+    changeSort('fastest')
+    expect(ids()).toEqual(['fast', 'soup', 'tie', 'noodles', 'zero', 'invalid'])
+    expect(screen.getByText('5 min')).toBeTruthy()
+    expect(screen.getAllByText('Time unavailable')).toHaveLength(3)
+    expect(JSON.stringify([mocks.recipes, mocks.extraMetas])).toBe(original)
+  })
+
+  it('orders the entire catalog before taking the first page', () => {
+    mocks.recipes = many()
+    render(<RecipesPage />)
+    changeSort('fastest')
+    expect(ids()).toEqual(Array.from({ length: 24 }, (_, i) => 'id-' + (52 - i)))
+    fireEvent.click(button('Show more recipes'))
+    expect(ids().at(-1)).toBe('id-5')
+  })
+
+  it.each([30, 45, 60])('retains the strict under-%i time filter with existing partial durations', minutes => {
+    mocks.recipes = [{ ...defaultRecipes[0], cookTime: String(minutes - 10) }, defaultRecipes[1]]
+    localStorage.setItem('mea_recipes_timeFilter', String(minutes))
+    localStorage.setItem('mea_recipes_sort', 'fastest')
+    render(<RecipesPage />)
+    expect(ids()).toEqual(['noodles'])
+    expect(screen.getByText('Time unavailable')).toBeTruthy()
+  })
+})

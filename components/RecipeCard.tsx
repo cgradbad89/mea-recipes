@@ -116,8 +116,9 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
   const prepTime = meta?.overrides?.prepTime || recipe.prepTime
   const cookTime = meta?.overrides?.cookTime || recipe.cookTime
   // A missing or unparseable component is not evidence of zero minutes.
-  const time = parseTimeToMinutes(prepTime) > 0 && parseTimeToMinutes(cookTime) > 0
-    ? getTotalTime(prepTime, cookTime).display : ''
+  const duration = [prepTime, cookTime].map(parseTimeToMinutes).every(n => n > 0 && Number.isFinite(n))
+    ? getTotalTime(prepTime, cookTime) : null
+  const time = duration && Number.isFinite(duration.minutes) ? duration.display : ''
 
   useEffect(() => {
     if (!showPlanPicker) return
@@ -318,7 +319,7 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
   )
 
   return (
-    <article className={`recipe-card group relative ${warm ? 'warm-recipe-card' : ''}`}>
+    <article data-recipe-id={warm ? recipe.id : undefined} className={`recipe-card group relative ${warm ? 'warm-recipe-card' : ''}`}>
       <Link href={`/recipes/${recipe.id}`} className="block recipe-card-link">
         <div className="relative aspect-[4/3] overflow-hidden bg-card">
           <RecipeImage src={displayImageURL} alt="" category={warm ? displayCategory : undefined}

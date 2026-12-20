@@ -9,7 +9,7 @@ import { ActiveCookingMethods, CookingMethodFilter, type CookingMethodFilterProp
 
 const CUISINES = ['mexican', 'asian', 'american', 'mediterranean', 'italian', 'indian', 'middle eastern', 'greek', 'bbq', 'ethiopian', 'filipino', 'vietnamese', 'moroccan', 'french', 'japanese', 'korean', 'thai', 'spanish', 'turkish', 'lebanese', 'brazilian', 'taiwanese', 'west african']
 const SORTED_CUISINES = [...CUISINES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-type Sort = 'default' | 'rating' | 'mine' | 'az' | 'recent'
+type Sort = 'default' | 'rating' | 'mine' | 'az' | 'recent' | 'fastest'
 type Time = 0 | 30 | 45 | 60
 type Scope = 'none' | 'favorites' | 'wantToTry'
 type History = 'none' | 'cookedRecently'
@@ -47,6 +47,7 @@ export default function RecipeListingControls(p: Props) {
     setOpen(false)
     trigger.current?.focus()
   }
+  const searching = Boolean(p.search.trim())
   const available = !p.loading && p.count >= 0
   const activeCount = Number(p.cuisine.length > 0) + Number(p.category !== 'All') + Number(p.minRating > 0) + Number(p.source !== 'all') + Number(p.timeFilter > 0) + Number(p.history === 'cookedRecently') + Number(p.cookingMethodFilter.value.length > 0)
   const reset = () => {
@@ -82,7 +83,12 @@ export default function RecipeListingControls(p: Props) {
       <span className="sr-only" aria-live="polite">{p.loading ? 'Loading recipes…' : !available ? 'Results unavailable' : p.count === p.total ? `${p.total} recipes` : `${p.count} of ${p.total} recipes`}</span>
     </div>
     <label className="listing-sort"><select aria-label="Sort recipes" value={p.sort} onChange={e => p.setSort(e.target.value as Sort)}>
-      <option value="default">Default</option><option value="rating">Top rated</option><option value="mine">Mine first</option><option value="az">A–Z</option><option value="recent">Recently added</option>
+      <option value="default" hidden={!searching && p.sort === 'az'}>{searching ? 'Best match' : 'Title A–Z'}</option>
+      <option value="az" hidden={!searching && p.sort !== 'az'}>{searching ? 'A–Z' : 'Title A–Z'}</option>
+      <option value="fastest">Fastest</option>
+      <option value="rating">Top rated</option>
+      <option value="mine">Mine first</option>
+      <option value="recent">Recently added</option>
     </select><ChevronDown size={18} /></label>
     {open && <dialog className="mea-modal listing-filter-panel" aria-label="Filters" aria-modal="true"
       ref={el => {
