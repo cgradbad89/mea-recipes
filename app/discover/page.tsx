@@ -14,7 +14,8 @@ import {
   triggerCookingModeMappingGeneration,
 } from '@/lib/recipes'
 import { addToQueue, buildRecipeContent } from '@/lib/queue'
-import { subscribeWeekPlan, weekIDFromDate, addRecipeToWeekPlan, resolveRecipeRole, plannedRecipeIDList } from '@/lib/userdata'
+import { subscribeWeekPlan, addRecipeToWeekPlan, resolveRecipeRole, plannedRecipeIDList } from '@/lib/userdata'
+import { normalizeRememberedWeekID, weekIDFromDate } from '@/lib/weekDates'
 import RecipeCard from '@/components/RecipeCard'
 import PlanSuggestionIngredientEvidence from '@/components/PlanSuggestionIngredientEvidence'
 import RecipeImage from '@/components/RecipeImage'
@@ -274,6 +275,12 @@ export default function DiscoverPage() {
   return <DiscoverSession key={loading ? 'loading' : user ? 'user:' + user.uid : 'guest'} />
 }
 
+function selectedMonday() {
+  const weeks = typeof window === 'undefined' ? [] : new URLSearchParams(window.location.search).getAll('week')
+  return weeks.length === 1 && normalizeRememberedWeekID(weeks[0]) === weeks[0]
+    ? weeks[0] : weekIDFromDate(new Date())
+}
+
 function DiscoverSession() {
   const { user, loading: authLoading } = useAuth()
   const {
@@ -298,7 +305,7 @@ function DiscoverSession() {
   const generateTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Plan-completion suggestions state
-  const [planWeek, setPlanWeek] = useState<string>(() => weekIDFromDate(new Date()))
+  const [planWeek, setPlanWeek] = useState(selectedMonday)
   const [planMode, setPlanMode] = useState<PlanSuggestionMode>('both')
   const planOwner = authLoading ? null : user?.uid ?? null
   const ownerScope = useMemo(() => ({ owner: planOwner }), [planOwner])
@@ -349,6 +356,7 @@ function DiscoverSession() {
   }
 
   const arrive = useCallback(() => {
+    setPlanWeek(selectedMonday())
     const next = currentView()
     if (choosing && location.hash !== '#choose' && next === 'for-you') restoringChooser.current = true
     if (next !== view) scrollPositions.current[view] = window.scrollY
@@ -371,7 +379,9 @@ function DiscoverSession() {
       setView(currentView())
       return
     }
-    const navigate = () => arriveRef.current()
+    const navigate = () => {
+      if (location.pathname === '/discover') arriveRef.current()
+    }
     navigate()
     window.addEventListener('hashchange', navigate)
     window.addEventListener('popstate', navigate)
@@ -433,7 +443,9 @@ function DiscoverSession() {
   // updates invalidate context when an addition or removal occurs elsewhere.
   useLayoutEffect(() => {
     const { owner, week } = subscriptionScope.weekScope
-    if (!owner) return
+    // On a client transition the router may commit the new URL after render.
+    // Let arrive() reconcile it before starting any mismatched read.
+    if (!owner || week !== selectedMonday()) return
     setWeekPlan({ scope: subscriptionScope, status: 'loading' })
     let active = true
     let unsubscribe: (() => void) | undefined
@@ -672,7 +684,7 @@ function DiscoverSession() {
 
   const planWeekOptions = (() => {
     const now = new Date()
-    return [0, 1, 2, 3, 4].map(offset => {
+    const options = [0, 1, 2, 3, 4].map(offset => {
       const d = new Date(now)
       d.setDate(d.getDate() + offset * 7)
       const wid = weekIDFromDate(d)
@@ -680,6 +692,13 @@ function DiscoverSession() {
       const label = offset === 0 ? `This week (${short})` : offset === 1 ? `Next week (${short})` : short
       return { weekID: wid, label }
     })
+    if (!options.some(option => option.weekID === planWeek)) {
+      const label = new Date(planWeek + 'T12:00:00').toLocaleDateString('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric',
+      })
+      options.unshift({ weekID: planWeek, label })
+    }
+    return options
   })()
 
   const handlePlanSuggest = async () => {
@@ -1281,7 +1300,14 @@ function DiscoverSession() {
               aria-label="Week for plan suggestions"
               ref={weekSelectRef}
               value={planWeek}
-              onChange={e => setPlanWeek(e.target.value)}
+              onChange={e => {
+                const week = e.target.value
+                if (normalizeRememberedWeekID(week) !== week) return
+                const url = new URL(window.location.href)
+                url.searchParams.set('week', week)
+                window.history.pushState(null, '', url)
+                setPlanWeek(week)
+              }}
               className="input-field md:w-56"
             >
               {planWeekOptions.map(w => (

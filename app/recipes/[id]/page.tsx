@@ -540,6 +540,12 @@ export default function RecipeDetailPage() {
 function RecipeLoader({ id }: { id: string }) {
   const router = useRouter()
   const { user } = useAuth()
+  const [arrivalOwner] = useState(user?.uid)
+  useLayoutEffect(() => {
+    if (user?.uid !== arrivalOwner && location.hash === '#cook' && location.pathname === `/recipes/${id}`) {
+      history.replaceState(history.state, '', location.pathname + location.search)
+    }
+  }, [arrivalOwner, user?.uid, id])
   const [recipe, setRecipe] = useState<Recipe | null>(null)
   const [loading, setLoading] = useState(true)
   const [recipeError, setRecipeError] = useState('')
@@ -923,6 +929,15 @@ function RecipeDetail({ id, initial }: { id: string; initial: Recipe }) {
     }
   }
 
+  const { ingredients, instructions, description } = parseRecipeContent(displayRecipe.content)
+  const canCook = ingredients.length > 0 || instructions.length > 0
+  useEffect(() => {
+    if (!user || deleted || metasLoading || metasError || !canCook || recipe.id !== id) return
+    if (location.hash !== '#cook' || location.pathname !== `/recipes/${id}`) return
+    history.replaceState(history.state, '', location.pathname + location.search)
+    setShowCookingMode(true)
+  }, [user, deleted, metasLoading, metasError, canCook, recipe.id, id])
+
   if (deleted)
     return (
       <div className="detail-content py-10">
@@ -937,7 +952,6 @@ function RecipeDetail({ id, initial }: { id: string; initial: Recipe }) {
       </div>
     )
 
-  const { ingredients, instructions, description } = parseRecipeContent(displayRecipe.content)
   const fav = isFavorite(displayRecipe.id)
   const wanted = isWantToTry(displayRecipe.id)
   // "edited" badge reflects content edits only — a personal servings override has
@@ -1141,7 +1155,7 @@ function RecipeDetail({ id, initial }: { id: string; initial: Recipe }) {
                 <p>{cookingMethods.map((method) => COOKING_METHOD_LABELS[method]).join(' · ')}</p>
               ) : null}
               <div className="detail-actions">
-                {(ingredients.length > 0 || instructions.length > 0) && (
+                {canCook && (
                   <button onClick={() => setShowCookingMode(true)} className="btn-primary">
                     <ChefHat size={18} /> Start cooking
                   </button>

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), favorite: vi.fn(), place:
 ] as Recipe[] }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant, toggleFavorite: mocks.favorite }) }))
-vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: (d: Date) => { const week = Math.round((d.getTime() - Date.now()) / 604800000); return new Date(Date.UTC(2026, 10, 9 + week * 7)).toISOString().slice(0, 10) }, resolveRecipeRole: () => 'main', addRecipeToDestination: mocks.place }))
+vi.mock('@/lib/userdata', () => ({ subscribeWeekPlan: vi.fn(() => vi.fn()), getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: (d: Date) => { const week = Math.round((d.getTime() - Date.now()) / 604800000); return new Date(Date.UTC(2026, 10, 9 + week * 7)).toISOString().slice(0, 10) }, resolveRecipeRole: () => 'main', addRecipeToDestination: mocks.place }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 import RecipeCard from '@/components/RecipeCard'
 import RecipesPage from '@/app/recipes/page'
@@ -745,3 +745,16 @@ describe('RecipeCard plan control', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/replacement.jpg')
   })
 })
+
+it.each(['day=bad', 'week=2026-11-09&day=unscheduled', 'week=2026-11-09&day=2026-11-10&day=unscheduled'])(
+  'retires Tonight on entering a destination (%s) without blocking search', query => {
+    mocks.user = { uid: 'planner' }
+    const page = (params: string) => <SearchParamsContext.Provider value={new URLSearchParams(params)}><RecipesPage /></SearchParamsContext.Provider>
+    const root = render(page(''))
+    expect(screen.getByRole('region', { name: 'Tonight' })).toBeTruthy()
+    root.rerender(page(query))
+    expect(screen.queryByRole('region', { name: 'Tonight' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Search recipes and ingredients' })).toBeTruthy()
+    expect(mocks.place).not.toHaveBeenCalled()
+  },
+)

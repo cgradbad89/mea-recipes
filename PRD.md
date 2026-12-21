@@ -83,8 +83,10 @@ Add to review queue saves a private draft. Review opens the full preview and edi
 with sign-in for guests. Saving a generated recipe directly requires Save to My Recipes.
 Outside ideas continue through the queue. Neither path adds a meal to a plan.
 
-**R05 and R05A visuals accepted December 20, 2026.** R05C history isolation is pending local
-review. All three changes remain unreleased. The December 20, 2026 R01C HTML exception
+**R05, R05A and R05C accepted locally.** The combined Discover and history isolation
+checkpoint is `fa539d9fdf888b52b0e0fe96b72c7627c4626ad7`. R06 continues under John's
+December 20, 2026 HTML exception and awaits local visual review. No release is authorized.
+The December 20, 2026 R01C HTML exception
 covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
 requires sign-in. The default For you view uses the three provider groups, returned reasons
 and separately identified favorite, rating, Want to Try and cooked-week facts when available.
@@ -102,11 +104,11 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
-| Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
-| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally | Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Visuals accepted, R05C in local review | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
+| Recipe list | `/recipes` (`app/recipes/page.tsx`) | R06 in local review | Signed-in Tonight above browsing controls. My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
+| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally | One-use `#cook` shortcut in R06 review. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
+| Discover | `/discover` (`app/discover/page.tsx`) | R05C accepted locally, R06 in review | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
-| Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
+| Plan | `/plan` (`app/plan/page.tsx`) | R06 in local review | Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove, servings and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
 | Queue | `/queue` (`app/queue/page.tsx`) | R04 accepted locally | Private drafts in queue order, Review, Save draft, confirmed Discard, explicit Publish to collection, cleanup retry, Add recipe and browser bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
@@ -921,7 +923,9 @@ retained as historical data and are not modified or deleted by this app.
     The first two use `localStorage` (`mea-recommendations-cache-v2`, `mea-new-suggestions-cache-v2`, see §6).
     Weekly plan suggestions keep up to ten exact contexts in memory for the current owner. All three run on explicit button
     presses to control AI usage.
-14. **Week navigation memory** — Plan page remembers the last-viewed week in `sessionStorage`
+14. **Week navigation memory** — A single real ISO Monday in `/plan?week=YYYY-MM-DD`
+    takes precedence over memory. Plan pins its selection in the address, pushes manual
+    choices and restores them on history traversal. The Plan page remembers the last-viewed week in `sessionStorage`
     `mea_plan_last_week`. Valid calendar-date values are canonicalized locally to Monday and
     persisted; malformed/impossible dates are ignored. No historical Firestore document is
     recovered by this browser normalization. Without a remembered week, select next week only
@@ -1072,8 +1076,7 @@ retained as historical data and are not modified or deleted by this app.
     The role used on `addRecipeToWeekPlan` is `resolveRecipeRole(recipe)` at every add site (recipe
     detail, RecipeCard, Discover, Friends' "add to my plan"). A user can override per entry via the
     card's Main/Side toggle (`setPlannedRecipeRole`); the override is **persisted on the entry**, so the
-    read-time derivation never clobbers a manual choice. The Plan UI groups cards by day (7-col grid on
-    `lg`, stacked sections on mobile) with a shared **Unscheduled** area and **mains sorted before sides**
+    read-time derivation never clobbers a manual choice. The R06 agenda groups rows by local calendar day at all widths with a shared **Unscheduled** area and **mains sorted before sides**
     within each day. Day/role are display/organization only — they **never** affect grocery
     (`rebuildGroceryFromPlan` pulls all planned recipes regardless) or cooked tracking.
     **Add-time role precedence (Batch 5.1):** per-week entry override (`setPlannedRecipeRole`) >
@@ -1081,26 +1084,34 @@ retained as historical data and are not modified or deleted by this app.
     Setting a recipe's `defaultRole` (recipe-detail control, §3) applies to **future adds only** — it
     **never** rewrites the stored role on entries already in any week plan; existing object entries keep
     their stored role and legacy-string entries stay category-derived (frozen, independent of `defaultRole`).
-    **Day assignment (Batch 5.1):** in addition to the tap **day-picker** (`Calendar` button → day
-    dropdown, the reliable path and the sole mobile path), the desktop grid supports native HTML5
-    **drag-and-drop** — tiles are `draggable`, day columns and the Unscheduled area are drop targets with
-    an amber ring highlight; both paths call the same `assignRecipeToDay`. Desktop-only by design (the grid
-    is `hidden lg:grid`; HTML5 drag doesn't fire on touch), so mobile is unaffected — no DnD library added.
-    **Role color accent (Batch 5.1):** each plan tile gets a subtle inset left-edge accent —
-    `amber (#E8A838)` = main, `muted (#A89880)` = side (existing theme tokens) — paired with the on-tile
-    Main/Side text label so color is never the only signal (colorblind-safe). Applied to plan tiles only,
-    identical on desktop and mobile; no Mains/Sides sub-headers.
-    **Tile → action sheet (Batch 5.2):** plan tiles were redesigned for legibility — image on top,
-    recipe **name below** (up to 2 lines, `line-clamp-2`), the role label + color accent kept, and **no
-    inline action buttons**. Tapping a tile opens a single **action sheet** (bottom sheet on mobile,
-    centered modal on desktop — mirrors the `LogFoodSheet` shell) whose header shows the recipe
+    **R06 agenda.** Count distinct displayed dates with a main, including cooked placements.
+    Exclude sides, legacy strings and stale or invalid days. Those without a valid assignment
+    appear in Unscheduled. Each target links to `/recipes?week=<Monday>&day=<date or unscheduled>`.
+    Explicit add uses the existing transaction. A conflicting placement needs a reviewed move.
+    Review groceries opens `/grocery`. Single ingredients, bulk uncooked additions and confirmed
+    rebuild remain separate. Shared status requires the owner's resolved publication snapshot.
+    Finish my week opens `/discover?week=<Monday>#finish-week`. The same single-Monday rule
+    applies before subscribing. Preserve an out-of-range option with its year, push dropdown
+    selections and return to `/plan?week=<Monday>`. Navigation never requests suggestions.
+    Existing picks and saved ideas require an explicit unscheduled add. The v2 body is unchanged.
+
+    **Tonight.** Ordinary signed-in My recipes uses the current local Monday and exact local
+    day, independent of browser memory. Recheck at midnight and on foreground return. Omit
+    on destination and collection links. Count placements before resolving the catalog. Only a
+    sole, uncooked, available recipe with effective ingredients or instructions gets Start.
+    Several placements show a count and link to today's plan. Cooked or unresolved placements
+    link to Plan without claiming dinner was eaten. A resolved empty day offers `/discover#choose`.
+    The detail page consumes `#cook` once for a matching eligible recipe, preserving the query.
+    Opening Cooking Mode performs no cook write. Only the current week offers direct shortcuts.
+
+    **Meal actions.** A tap or keyboard activation opens the sheet. Its header shows the
     thumbnail + name and whose body holds every action that used to be inline, each calling its existing
     writer: **View recipe** (link, first), **Assign to day** (`assignRecipeToDay`, closes), **Main/Side**
     (`setPlannedRecipeRole`, stays open), **Add to grocery** (`addRecipeIngredientsToGrocery`, stays open
     w/ feedback), **Mark cooked** (closes → `handleMarkCooked` servings/rating flow), **Move to week**
     (`moveRecipeToWeek`, closes), **Remove** (de-emphasized red, separated; closes → reuses the existing
     confirm-remove modal). **Tap vs drag:** the tile is both `onClick` (→ sheet) and HTML5 `draggable`
-    (→ `assignRecipeToDay` via day-column drop); the browser suppresses `click` after a drag and HTML5
+    (→ `assignRecipeToDay` via agenda drop); the browser suppresses `click` after a drag and HTML5
     drag never fires on touch, so a tap opens the sheet and a drag moves the tile with no conflict —
     touch is tap-only (the day picker lives in the sheet). Drag-and-drop and the day picker are unchanged
     behaviorally; only the picker's location moved (tile dropdown → sheet).
@@ -1992,6 +2003,12 @@ retained as historical data and are not modified or deleted by this app.
   cooking dates.
   An AI reason is model text and may be inaccurate. Blocked browser storage
   can prevent cache updates across reloads. A failed follow-up does not undo a created recipe.
+
+- **R06 local review.** Never truncate UTC timestamps to construct agenda keys. A local day
+  can differ from UTC, and a local week can cross a daylight saving boundary. Tonight retires
+  its listener on owner, Monday or retry changes. An unresolved catalog or denied plan cannot
+  establish an empty day. Weekly cooked IDs cannot identify a running session or a dinner date.
+  Consult the selected week before starting from a plan. Detail completion still uses today.
 
 - **R05C cooking history and Discover caches.** R05B reproduced a late week-plan read
   replacing another user's history in the retained provider with synthetic accounts.
@@ -3043,10 +3060,11 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
-| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight and Resume deferred until a safe meal selection and session handoff exist. |
+| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight is in R06 review. Resume remains deferred. |
 | R02A My recipes refinements | — | Accepted locally December 20, 2026 at `72e5a10` | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
-| R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. Persistent Resume, Tonight, Serve Together and the in-cooking assistant remain deferred. |
-| R05/R05A Discover, recommendations and generation | — | Visuals accepted December 20, 2026. R05C correction pending local review, unstaged and unreleased | R01C HTML exception extended to R05A. Four views, early local chooser, personal facts, private queue path, explicit recipe and week actions, one-use search handoff. R05C isolates history and versions the two affected caches. Owner deferred the independent physical Firefox keyboard check. R06 remains on hold. |
+| R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. Persistent Resume, Serve Together and the in-cooking assistant remain deferred. |
+| R05/R05A Discover, recommendations and generation | — | R05, R05A and R05C accepted locally, unreleased | R01C HTML exception extended to R05A. Four views, early local chooser, personal facts, private queue path, explicit recipe and week actions, one-use search handoff. R05C isolates history and versions the two affected caches. Owner deferred the independent physical Firefox keyboard check. |
+| R06 Meal planning, Tonight and Finish my week | — | Local visual review pending, December 20, 2026 | R01C HTML exception. Selected-week agenda, truthful Tonight and one-use Cooking Mode entry. Resume, Serve Together, combined timers, R07 grocery redesign, R08 cooking redesign and physical Firefox verification remain deferred. |
 | R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |

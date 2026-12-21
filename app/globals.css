@@ -147,7 +147,7 @@
 .cuisine-default { background: rgba(248, 240, 232, 0.06); color: #a89880; border-color: rgba(248, 240, 232, 0.1); }
 
 /* R01C shared shell and My recipes. Keep unrelated route themes independent. */
-.mea-header, .mea-modal, .recipes-listing, .detail-content, .add-recipe-dialog, .queue-page, .discover-page {
+.mea-header, .mea-modal, .recipes-listing, .detail-content, .add-recipe-dialog, .queue-page, .discover-page, .plan-page {
   --pantry-bg: #fcfaf6;
   --pantry-surface: #fffefa;
   --pantry-ink: #162f22;
@@ -175,7 +175,7 @@
 }
 .mea-bar, .listing-heading, .mea-modal-head { justify-content: space-between; }
 .mea-bar { height: 72px; }
-.mea-brand, .listing-heading h1, .mea-modal h2, .warm-recipe-card h3 {
+.mea-brand, .listing-heading h1, .plan-header h1, .mea-modal h2, .warm-recipe-card h3 {
   font: 500 clamp(38px,4.2vw,59px)/1.13 var(--serif); letter-spacing: -.038em;
 }
 .mea-brand { font-size: 29px; gap: 11px; font-weight: 600; white-space: nowrap; }
@@ -441,58 +441,111 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .recipe-plan-picker .text-faint { color: #c6b9a8; }
 .recipe-plan-picker :focus-visible { outline: 3px solid #f5c060; outline-offset: 2px; }
 
-/* Warm Pantry meal planner. The agenda switches to columns when the content area,
-   rather than the viewport, has enough room beside the navigation. */
-.plan-page {
-  --pantry-bg: #f7f5ef;
-  --pantry-surface: #fffefa;
-  --pantry-ink: #202a24;
-  --pantry-green: #285c45;
-  --pantry-border: #d3cbbd;
-  min-height: 100%; background: var(--pantry-bg); color: var(--pantry-ink);
-  font-family: var(--font-dm-sans), system-ui, sans-serif;
+/* Tonight and the Monday–Sunday agenda share the listing's Warm Pantry tokens. */
+.tonight { margin-bottom: 24px; }
+.tonight-feature, .tonight-summary { background: var(--sage); border-radius: 17px; overflow: hidden; }
+.tonight-feature { display: grid; grid-template-columns: 35% minmax(0,1fr) auto; gap: clamp(20px,3vw,42px); align-items: center; }
+.tonight-image { width: 100%; height: 100%; min-height: clamp(198px,16vw,231px); max-height: 270px; object-fit: cover; }
+.tonight-copy { padding: 18px 0; }
+.tonight-copy > a { display: flex; align-items: center; min-height: 44px; font: 500 clamp(26px,3vw,42px)/1.12 var(--serif); letter-spacing: -.035em; overflow-wrap: anywhere; margin: 9px 0; }
+.tonight-copy > a:hover, .plan-add-meal:hover { text-decoration: underline; }
+.tonight-copy strong, .tonight-copy p, .tonight-summary, .plan-header, .plan-progress, .plan-week-nav,
+.plan-meal, .plan-row, .plan-meal-cooked { display: flex; align-items: center; gap: 9px; }
+.tonight-copy strong { text-transform: uppercase; letter-spacing: .12em; font-size: 13px; }
+.tonight-copy p, .plan-progress p, .plan-day p:not(.plan-meal-title,.plan-meal-cooked) { color: var(--dim); font-size: 14px; }
+.tonight-summary { flex-wrap: wrap; padding: 16px; }
+.tonight-summary strong { flex: 1 1 auto; }
+.tonight-summary a, .tonight-start, .plan-review, .plan-progress a, .plan-bulk, .plan-add-meal, .plan-start {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px;
+  font-size: 15px; font-weight: 650; border-radius: 10px; color: var(--pantry-green);
 }
-.plan-page-inner { max-width: 1400px; margin: auto; padding: 36px 28px 110px; container-type: inline-size; }
-.plan-page :focus-visible { outline: 3px solid #b76b0b; outline-offset: 3px; }
-.plan-header h1 { font-family: var(--font-cormorant), Georgia, serif; font-size: clamp(3.4rem, 6vw, 4.8rem); font-weight: 600; letter-spacing: -.035em; line-height: .95; color: #1d382b; }
-.plan-header p { margin-top: 8px; color: #554f45; }
-.plan-week-nav { display: flex; align-items: center; gap: 12px; margin: 26px 0 18px; }
-.plan-week-nav button { min-height: 44px; min-width: 44px; border: 1px solid #285c45; color: #1d382b; border-radius: 10px; display: grid; place-items: center; }
-.plan-week-nav strong { font-family: var(--font-cormorant), Georgia, serif; font-size: clamp(1.3rem, 2.5vw, 1.8rem); line-height: 1; flex: 1; text-align: center; }
-.plan-week-nav .plan-today:disabled { opacity: .6; cursor: default; background: transparent; }
-.plan-week-nav .plan-today { padding: 0 14px; font-size: 13px; font-weight: 700; }
-.plan-agenda-section { margin: 28px 0 40px; }
-.plan-agenda-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.plan-agenda-heading h2 { font-family: var(--font-cormorant), Georgia, serif; font-size: 27px; font-weight: 700; }
-.plan-agenda-heading h2 span { font: 400 14px var(--font-dm-sans), system-ui, sans-serif; color: #554f45; }
-.plan-bulk { min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: 9px; background: #285c45; color: white; font-size: 13px; font-weight: 700; }
-.plan-add-help, .plan-empty { color: #61584c; font-size: 13px; margin: 8px 0 14px; }
-.plan-empty { font-weight: 700; margin-bottom: 0; }
-.plan-agenda { display: grid; gap: 9px; }
-.plan-day { min-width: 0; display: grid; grid-template-columns: minmax(78px, 24%) 1fr; gap: 12px; padding: 12px; border: 1px solid #ddd5c8; border-radius: 14px; background: #fbf9f4; scroll-margin-block: 16px; }
-.plan-day.is-today { background: #eeeee0; }
-.plan-day.is-drag-over, .plan-unscheduled.is-drag-over { outline: 3px solid #b76b0b; }
-.plan-day-heading { border-right: 1px solid #d3cbbd; padding-right: 8px; }
-.plan-day-heading h3, .plan-unscheduled h3 { font: 700 21px/1 var(--font-cormorant), Georgia, serif; overflow-wrap: anywhere; }
-.plan-day-heading p { font-size: 13px; color: #554f45; margin-top: 4px; }
-.plan-day-heading span { display: inline-block; background: #ffe4a6; color: #844900; border-radius: 20px; font-size: 11px; font-weight: 700; margin-top: 6px; padding: 2px 7px; }
-.plan-day-meals, .plan-unscheduled-meals { display: grid; gap: 8px; min-width: 0; }
-.plan-meal { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 70px; border-radius: 10px; cursor: pointer; color: #202a24; }
-.plan-meal.is-cooked { background: #f0eee7; }
-.plan-meal.is-cooked .plan-meal-image { opacity: .62; filter: saturate(.55); }
-.plan-meal-cooked { display:flex; align-items:center; gap:4px; color:#285c45; font-size:12px; font-weight:700; margin-top:5px; }
-.plan-meal:hover { background: #f1ece2; }
-.plan-meal-image { width: 76px; height: 68px; border-radius: 9px; flex: none; object-fit: cover; background: #e9e3d7; }
-.plan-meal-copy { min-width: 0; flex: 1; }
-.plan-meal-title { font: 700 21px/1.03 var(--font-cormorant), Georgia, serif; overflow-wrap: anywhere; }
-.plan-meal-meta { font-size: 12px; color: #61584c; margin-top: 5px; text-transform: capitalize; }
-.plan-drag-hint { display: none; color: #756e65; }
-.plan-add-meal { min-height: 44px; border: 1px dashed #b88a55; color: #a45100; border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; font-weight: 700; }
-.plan-day-meals .plan-meal + .plan-add-meal { min-height: 44px; }
-.plan-unscheduled { margin-top: 20px; padding: 15px; border: 1px solid #ddd5c8; border-radius: 14px; background: #fffefa; }
-.plan-unscheduled h3 span { font: 400 13px var(--font-dm-sans), system-ui, sans-serif; }
-.plan-unscheduled > p { color: #61584c; font-size: 13px; margin: 6px 0 12px; }
-.plan-missing { color: #61584c; padding: 12px; }
+.tonight-summary a, .tonight-start, .plan-review { background: var(--pantry-green); color: white; padding: 0 16px; }
+.tonight-start { margin-right: 28px; }
+.tonight [role=status] { padding-block: 14px; color: var(--dim); }
+.tonight [role=alert] * { color: inherit; }
+.tonight button { min-height: 44px; }
+
+.mea-main:has(.plan-page) { background: #fcfaf6; }
+.plan-page-inner { width: min(91%,1240px); margin: auto; padding: 31px 0 calc(96px + env(safe-area-inset-bottom)); }
+.plan-page :focus-visible, .tonight :focus-visible { outline: 3px solid var(--pantry-green); outline-offset: 3px; }
+.plan-page :is(button,a,[tabindex]), .tonight a { scroll-margin-block: 16px 90px; }
+.plan-page button { min-height: 44px; }
+.plan-header, .plan-progress { justify-content: space-between; flex-wrap: wrap; }
+.plan-week-nav, .plan-agenda { max-width: 920px; margin: 22px auto; }
+.plan-week-nav button { min-width: 44px; border: 1px solid var(--pantry-border); border-radius: 50%; display: grid; place-items: center; }
+.plan-week-nav strong { font: 500 clamp(18px,2vw,24px)/1.2 var(--serif); flex: 1; text-align: center; }
+.plan-week-nav .plan-today { padding: 0 10px; font-size: 14px; font-weight: 650; border-radius: 10px; }
+.plan-week-nav .plan-today:disabled { opacity: .6; cursor: default; }
+.plan-agenda-section { margin-bottom: 24px; }
+.plan-progress { border-block: 1px solid var(--pantry-border); padding: 18px 0; gap: 14px; }
+.plan-progress p { margin-top: 6px; }
+.plan-progress a { background: var(--sage); padding: 0 16px; }
+.plan-bulk { border: 1px solid var(--pantry-green); padding: 0 14px; }
+.plan-empty { margin-top: 16px; text-align: center; color: var(--dim); }
+.plan-day { display: grid; grid-template-columns: 18% minmax(0,1fr) auto; align-items: center; gap: 18px;
+  padding: 17px 20px; border-top: 1px solid var(--pantry-border); scroll-margin-block: 16px 90px; }
+.plan-day.is-today { background: var(--sage); border-radius: 14px; border-color: transparent; }
+.plan-day.is-drag-over { outline: 3px solid var(--pantry-green); }
+.plan-day-heading h3 { font: 500 clamp(19px,2vw,25px)/1.2 var(--serif); letter-spacing: -.035em; }
+.plan-day-heading span, .plan-meal-cooked { color: var(--pantry-green); font-weight: 700; font-size: 13px; }
+.plan-day-meals { display: grid; min-width: 0; gap: 14px; }
+.plan-row, .plan-meal, .plan-meal-copy { min-width: 0; }
+.plan-row { gap: 0; }
+.plan-meal { flex: 1; cursor: pointer; border-radius: 10px; }
+.plan-meal:hover, .plan-week-nav button:enabled:hover, .plan-progress a:hover { background: var(--pantry-border); }
+.plan-friend a { display: inline-flex; align-items: center; min-height: 44px; }
+.plan-friend { flex-wrap: wrap; overflow-wrap: anywhere; }
+.plan-friend > .flex-1 { min-width: 110px; }
+.plan-meal-image { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex: none; background: var(--pantry-surface); }
+.plan-meal-copy { flex: 1; overflow-wrap: anywhere; }
+.plan-meal-title { line-height: 1.25; font-weight: 700; color: var(--pantry-green); }
+.plan-meal.is-cooked .plan-meal-image { opacity: .65; }
+.plan-meal > svg { width: 44px; flex: none; }
+.plan-start { width: 44px; border-radius: 50%; background: var(--pantry-surface); }
+.plan-add-meal { padding: 0 8px; }
+.plan-sheet [data-sheet-close] { min-width: 44px; }
+.plan-sheet { max-height: 88dvh; }
+.plan-sheet > :first-child { max-height: 32dvh; overflow-y: auto; }
+.plan-sheet > :last-child { overscroll-behavior: contain; }
+.plan-prompt :is(input,textarea) { color: var(--pantry-ink); background: var(--pantry-surface); border-color: var(--pantry-border); }
+.plan-prompt { width: min(24rem, 94%); max-height: 88dvh; margin: auto; background: transparent; color: inherit; }
+.plan-prompt::backdrop { background: rgb(0 0 0 / .6); backdrop-filter: blur(4px); }
+.plan-sharing { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 16px; margin-bottom: 10px; border-top: 1px solid var(--pantry-border); }
+.plan-page .plan-sharing span { margin-right: auto; font-weight: 650; color: var(--pantry-ink); }
+.plan-page .plan-sharing button { padding-inline: 14px; color: var(--pantry-green); border: 1px solid currentColor; border-radius: 10px; }
+@media (max-width: 420px) { .plan-sheet .grid-cols-4 { grid-template-columns: repeat(3,minmax(0,1fr)); } .plan-sheet .grid-cols-4 > button:last-child { grid-column: span 2; } }
+@media (max-width: 840px) {
+  .plan-page-inner { width: 94%; }
+  .tonight-feature { grid-template-columns: 32% 1fr; gap: 0 16px; }
+  .tonight-image { grid-row: span 2; min-height: 150px; }
+  .tonight-start { margin: 0 16px 14px 0; }
+}
+@media (max-width: 650px) {
+  .plan-page-inner { width: calc(100% - 32px); padding-top: 18px; }
+  .plan-header h1 { font-size: clamp(26px,8vw,36px); }
+  .plan-review { padding: 0 10px; font-size: 13px; gap: 5px; }
+  .plan-week-nav { gap: 5px; margin: 14px auto; }
+  .plan-week-nav .plan-today { padding: 0 7px; font-size: 12px; }
+  .plan-progress a, .tonight-summary a { width: 100%; }
+  .plan-day { grid-template-columns: minmax(0,1fr) auto; padding: 10px; gap: 5px; }
+  .plan-day-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+  .plan-day-meals { grid-row: 2; grid-column: 1/-1; padding-bottom: 6px; }
+  .plan-add-meal { padding: 0; font-size: 14px; gap: 3px; }
+  .plan-meal-image { width: 54px; height: 54px; }
+  .plan-meal-title { font-size: 15px; }
+  .tonight-feature { grid-template-columns: 30% 1fr; gap: 0 14px; }
+  .tonight-image { grid-row: auto; min-height: 106px; max-height: 165px; }
+  .tonight-copy { padding: 12px 8px 10px 0; }
+  .tonight-copy > a { font-size: 23px; }
+  .tonight-start { grid-column: 1/-1; margin: 10px; }
+}
+@media (max-width: 360px) {
+  .plan-page-inner { width: calc(100% - 22px); }
+  .plan-day { padding: 8px; }
+  .plan-meal { gap: 6px; }
+  .plan-day-heading h3 { font-size: 18px; }
+  .plan-review { padding: 0 8px; }
+}
 .plan-page .text-cream { color: #202a24; }
 .plan-page .text-muted, .plan-page .text-faint { color: #61584c; }
 .plan-page .text-amber { color: #945000; }
@@ -500,52 +553,18 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .plan-page .border-border { border-color: #d3cbbd; }
 .plan-page .bg-surface\/50 { background-color: #fffefa; }
 .plan-page .btn-ghost { color: #285c45; }
-.plan-page .btn-primary { color: white; }
+.plan-page .btn-primary { color: white; background: var(--pantry-green); }
+.plan-prompt .btn-primary.bg-red-500 { background: #a42f25; }
 .plan-page [role=alert] { color: #8b3026; background: #fff2ed; }
 .plan-page button { touch-action: manipulation; }
 .plan-sheet { color: #202a24; }
-.plan-sheet-title { font: 700 25px/1.05 var(--font-cormorant), Georgia, serif; overflow-wrap: anywhere; }
+.plan-sheet-title { font: 500 23px/1.15 var(--serif); overflow-wrap: anywhere; }
 .plan-sheet-subtitle { margin-top: 5px; color: #61584c; font-size: 13px; }
 .plan-sheet button, .plan-sheet a { min-height: 44px; }
 .plan-sheet [aria-pressed=true] { background: #285c45; color: #fffefa; border-color: #285c45; }
 .plan-sheet [aria-pressed=true] span { color: inherit; }
 .plan-sheet .text-red-400 { color: #a42f25; }
-@container (min-width: 980px) {
-  .plan-agenda { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .plan-day { display: block; padding: 10px; }
-  .plan-day-heading { border-right: 0; border-bottom: 1px solid #d3cbbd; min-height: 58px; margin-bottom: 10px; padding-bottom: 8px; }
-  .plan-meal { display: block; padding-bottom: 6px; }
-  .plan-meal-image { width: 100%; height: auto; aspect-ratio: 4 / 3; }
-  .plan-meal-copy { margin-top: 6px; }
-  .plan-meal > svg:not(.plan-drag-hint) { display: none; }
-  .plan-drag-hint { display: block; }
-  .plan-unscheduled-meals { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-}
-@media (max-width: 430px) {
-  .plan-page-inner { padding: 24px 14px calc(90px + env(safe-area-inset-bottom)); }
-  .plan-header h1 { font-size: 3.5rem; }
-  .plan-week-nav { gap: 7px; }
-  .plan-week-nav strong { font-size: 1.3rem; }
-  .plan-week-nav .plan-today { padding: 0 8px; font-size: 12px; }
-  .plan-day { gap: 9px; padding: 10px; }
-  .plan-meal-image { width: 64px; height: 64px; }
-  .plan-meal-title { font-size: 19px; }
-}
 @media (prefers-reduced-motion: reduce) { .plan-page *, .plan-page *::before, .plan-page *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
-.plan-meal-image span { opacity: .7; }
-@media (max-width: 360px) {
-  .plan-day { grid-template-columns: 70px minmax(0, 1fr); }
-  .plan-day-heading h3 { font-size: 17px; }
-  .plan-meal { gap: 7px; }
-  .plan-meal-image { width: 50px; height: 58px; }
-  .plan-meal > svg:not(.plan-drag-hint) { display: none; }
-  .plan-meal-title { font-size: 18px; }
-}
-@media (max-width: 430px) {
-  .plan-day { grid-template-columns: 78px minmax(0, 1fr); }
-  .plan-day-heading h3 { font-size: 16px; overflow-wrap: normal; }
-}
-@media (max-width: 360px) { .plan-week-nav strong { font-size: 1.1rem; } }
 
 /* Grocery uses the Warm Pantry palette while preserving its existing data controls. */
 .grocery-page { --pantry-bg:#f7f5ef; --pantry-surface:#fffefa; --pantry-ink:#202a24; --pantry-green:#285c45; --pantry-border:#d3cbbd; min-height:100%; background:var(--pantry-bg); color:var(--pantry-ink); font-family:var(--font-dm-sans),system-ui,sans-serif; }
@@ -600,8 +619,6 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 @media (max-width:430px) { .grocery-entry-fields { flex-wrap:wrap; } .grocery-entry-fields > .relative { flex-basis:100%; } }
 .listing-destination { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px; background:var(--sage); border-radius:12px; padding:8px 16px; margin-bottom:16px; }
 .listing-destination a,.listing-destination button { min-height:44px; display:inline-flex; align-items:center; text-decoration:underline; font-size:14px; }
-.plan-unscheduled-add { display:flex; align-items:center; gap:10px; margin-top:16px; color:#61584c; font-size:13px; }
-.plan-unscheduled-add a { padding:0 16px; }
 
 /* Warm Pantry navigation and recipe details. Overlay components remain outside
    the detail-content scope so their existing dark theme is preserved. */

@@ -88,3 +88,23 @@ it('ends the current cooking streak at this local week and retains earlier recor
   expect(cookingStreaks(active, new Date(2026, 2, 22))).toEqual({ streak: 3, longestStreak: 3 })
   expect(cookingStreaks(active, new Date(2026, 2, 25))).toEqual({ streak: 0, longestStreak: 3 })
 })
+
+it.each([
+  ['Pacific/Kiritimati', '2026-12-21T00:05:00', '2026-12-21'],
+  ['Pacific/Pago_Pago', '2026-12-20T23:55:00', '2026-12-14'],
+  ['America/New_York', '2026-03-08T23:30:00', '2026-03-02'],
+  ['America/New_York', '2026-11-01T23:30:00', '2026-10-26'],
+])('formats local dates and week boundaries in %s at %s', (zone, value, monday) => {
+  const url = pathToFileURL(resolve('lib/weekDates.ts')).href
+  const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', `
+    import { localDateISO, weekIDFromDate } from ${JSON.stringify(url)}
+    const day = new Date(${JSON.stringify(value)})
+    const next = new Date(day)
+    next.setDate(day.getDate() + 1)
+    console.log([localDateISO(day), weekIDFromDate(day), localDateISO(next)].join(' '))
+  `], { encoding: 'utf8', env: { ...process.env, TZ: zone } })
+  expect(child.status, child.stderr).toBe(0)
+  const next = new Date(value)
+  next.setDate(next.getDate() + 1)
+  expect(child.stdout.trim()).toBe([value.slice(0, 10), monday, next.toLocaleDateString('sv-SE')].join(' '))
+})

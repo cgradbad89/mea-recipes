@@ -3,7 +3,7 @@
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Check, X, Loader2, ShoppingCart, ArrowRightLeft, RefreshCw, Calendar, CalendarPlus, Plus, GripVertical, BookOpen, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Check, X, Loader2, ShoppingCart, ArrowRightLeft, RefreshCw, Calendar, CalendarPlus, Plus, Ellipsis, ChefHat, Sparkles, BookOpen, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
 import {
@@ -25,7 +25,7 @@ import StarRating from '@/components/StarRating'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { Recipe } from '@/types/recipe'
-import { normalizeRememberedWeekID } from '@/lib/weekDates'
+import { localDateISO, normalizeRememberedWeekID } from '@/lib/weekDates'
 
 type WeekScopedState<T> = {
   uid: string
@@ -41,7 +41,7 @@ function getWeekDates(weekID: string): string[] {
   for (let i = 0; i < 7; i++) {
     const d = new Date(start)
     d.setDate(start.getDate() + i)
-    dates.push(d.toISOString().split('T')[0])
+    dates.push(localDateISO(d))
   }
   return dates
 }
@@ -50,7 +50,9 @@ function formatWeekLabel(weekID: string): string {
   const start = new Date(weekID + 'T12:00:00')
   const end = new Date(weekID + 'T12:00:00')
   end.setDate(end.getDate() + 6)
-  const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const fmt = (d: Date) => d.toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: start.getFullYear() !== end.getFullYear() ? 'numeric' : undefined,
+  })
   return `${fmt(start)} – ${fmt(end)}`
 }
 
@@ -171,21 +173,141 @@ function CookRatingModal({
   )
 }
 
-// Centered overlay wrapper so inline prompts read well even from a narrow day column.
-function CenteredOverlay({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+function CenteredOverlay({ children, onClose, label }: {
+  children: ReactNode; onClose: () => void; label: string
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = dialog.current!
+    if (node.showModal) node.showModal()
+    else node.open = true
+    return () => node.close?.()
+  }, [])
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 backdrop-blur-sm p-6"
-      onClick={onClose}
-    >
-      <div className="w-full max-w-sm" onClick={e => e.stopPropagation()}>
-        {children}
-      </div>
-    </div>
+    <dialog ref={dialog} aria-label={label} className="plan-prompt"
+      onCancel={event => { event.preventDefault(); onClose() }}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+      {children}
+    </dialog>
   )
 }
 
+function linkedWeek() {
+  if (typeof window === 'undefined') return null
+  const values = new URLSearchParams(window.location.search).getAll('week')
+  return values.length === 1 && normalizeRememberedWeekID(values[0]) === values[0] ? values[0] : null
+}
+
 export default function PlanPage() {
+  const { user } = useAuth()
+  // A client navigation can render while location still describes the previous page.
+  // Resolve the incoming Monday only after the router has committed its URL.
+  const [ready, setReady] = useState(false)
+  useLayoutEffect(() => { setReady(true) }, [])
+  if (!ready) return <div role="status">Loading meal plan…</div>
+  if (!user) return <SignInPrompt title="Meal Planning" message="Sign in to plan your meals for the week and keep everything in sync across devices." />
+  return <WeekSelection key={user.uid} uid={user.uid} />
+}
+
+function WeekSelection({ uid }: { uid: string }) {
+  const [initial] = useState(() => {
+    const week = linkedWeek()
+    if (week) return week
+    try { return normalizeRememberedWeekID(sessionStorage.getItem('mea_plan_last_week')) } catch { return null }
+  })
+  const [weekID, setWeekID] = useState(() => initial ?? weekIDFromDate(new Date()))
+  const manual = useRef(false)
+
+  function selectWeek(week: string) {
+    if (normalizeRememberedWeekID(week) !== week) return
+    manual.current = true
+    const url = new URL(window.location.href)
+    url.searchParams.set('week', week)
+    url.hash = ''
+    history.pushState(null, '', url)
+    setWeekID(week)
+  }
+
+  useLayoutEffect(() => {
+    function restore() {
+      if (location.pathname !== '/plan') return
+      manual.current = true
+      setWeekID(linkedWeek() ?? initial ?? weekIDFromDate(new Date()))
+    }
+    window.addEventListener('popstate', restore)
+    return () => window.removeEventListener('popstate', restore)
+  }, [initial])
+
+  useEffect(() => {
+    if (initial || manual.current) return
+    let active = true
+    const current = weekIDFromDate(new Date())
+    const next = addWeeks(current, 1)
+    Promise.all([getWeekPlan(uid, current), getWeekPlan(uid, next)])
+      .then(([cur, nxt]) => {
+        if (active && !manual.current && !cur?.plannedRecipeIDs?.length && nxt?.plannedRecipeIDs?.length) {
+          setWeekID(next)
+        }
+      })
+      .catch(error => console.error('Default week check failed:', error))
+    return () => { active = false }
+  }, [initial, uid])
+
+  useEffect(() => {
+    try { sessionStorage.setItem('mea_plan_last_week', weekID) } catch {}
+    // Pin the entry even for an automatic selection, so Back survives a later
+    // change to session memory in Discover or on another plan visit.
+    if (!manual.current && location.pathname === '/plan' && linkedWeek() !== weekID) {
+      const url = new URL(location.href)
+      url.searchParams.set('week', weekID)
+      history.replaceState(null, '', url)
+    }
+  }, [weekID])
+
+  const [today, setToday] = useState(() => localDateISO(new Date()))
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    const check = () => {
+      clearTimeout(timer)
+      const now = new Date()
+      setToday(localDateISO(now))
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = setTimeout(check, midnight.getTime() - now.getTime())
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+    }
+  }, [])
+
+  const range = formatWeekLabel(weekID)
+  const crossesYear = getWeekDates(weekID)[6].slice(0, 4) !== weekID.slice(0, 4)
+  const currentWeek = weekIDFromDate(new Date(today + 'T12:00:00'))
+  // Keep the navigation mounted for keyboard users. Retire the week's dialogs and reads together.
+  return (
+    <div className="plan-page"><div className="plan-page-inner">
+      <header className="plan-header">
+        <h1>Meal plan</h1>
+        <Link href="/grocery" className="plan-review"><ShoppingCart size={18} /> Review groceries</Link>
+      </header>
+      <div className="plan-week-nav">
+        <button onClick={() => selectWeek(addWeeks(weekID, -1))} aria-label="Previous week"><ChevronLeft size={21} /></button>
+        <strong><span>{range}</span>{!crossesYear && ', ' + weekID.slice(0, 4)}</strong>
+        <button onClick={() => selectWeek(addWeeks(weekID, 1))} aria-label="Next week"><ChevronRight size={21} /></button>
+        <button className="plan-today" disabled={weekID === currentWeek} onClick={() => selectWeek(weekIDFromDate(new Date()))}>This week</button>
+      </div>
+      <SelectedWeek key={weekID} weekID={weekID} today={today} />
+    </div></div>
+  )
+}
+
+function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
   const { user } = useAuth()
   const uid = user?.uid
   const {
@@ -193,7 +315,7 @@ export default function PlanPage() {
     recipesLoading: loadingRecipes,
     recipesError,
     metas,
-    metasError,
+    metasError, metasLoading,
     cookingHistoryError,
     refetchRecipes,
     refetchMetas,
@@ -206,7 +328,6 @@ export default function PlanPage() {
     return map
   }, [allRecipes])
 
-  const [weekID, setWeekID] = useState(() => weekIDFromDate(new Date()))
   const [planState, setPlanState] = useState<WeekScopedState<WeekPlan | null> | null>(null)
   const [addingToGrocery, setAddingToGrocery] = useState<string | null>(null)
   // Batch 5.2: tapping a tile opens this action sheet (replaces the inline action row
@@ -258,8 +379,6 @@ export default function PlanPage() {
   const [pushing, setPushing] = useState(false)
   const [pushResult, setPushResult] = useState<string | null>(null) // success/partial summary toast
   const [pushError, setPushError] = useState<string | null>(null)   // total-failure error, shown in the modal
-  // Desktop drag-and-drop (Batch 5.1): additive to the tap day-picker. Native HTML5
-  // drag — desktop-only (the grid is `hidden lg:grid`); touch/mobile keep the picker.
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverKey, setDragOverKey] = useState<string | null>(null)
   const [planActionError, setPlanActionError] = useState('')
@@ -269,10 +388,6 @@ export default function PlanPage() {
   const [planSubscriptionAttempt, setPlanSubscriptionAttempt] = useState(0)
   const [friendPlansSubscriptionAttempt, setFriendPlansSubscriptionAttempt] = useState(0)
   const [sharedStatusSubscriptionAttempt, setSharedStatusSubscriptionAttempt] = useState(0)
-  const defaultCheckedRef = useRef(false)
-  const rememberedWeekRef = useRef<string | null | undefined>(undefined)
-  const manualNavigationRef = useRef(false)
-
   // Match at render time: an effect cleanup alone cannot hide old data on the
   // first render with a new owner/week. Null state means no snapshot yet.
   const currentPlanState = planState && planState.uid === uid && planState.weekID === weekID &&
@@ -288,71 +403,6 @@ export default function PlanPage() {
     friendPlansState.attempt === friendPlansSubscriptionAttempt ? friendPlansState : null
   const friendPlans = currentFriendsState?.data ?? []
   const friendPlansSubscriptionError = currentFriendsState?.error || ''
-
-  const navigateWeek = (delta: number) => {
-    manualNavigationRef.current = true
-    setWeekID(w => addWeeks(w, delta))
-  }
-
-  useEffect(() => {
-    const week = new URLSearchParams(window.location.search).get('week')
-    if (week && normalizeRememberedWeekID(week) === week) {
-      manualNavigationRef.current = true
-      setWeekID(week)
-    }
-  }, [])
-
-  // First-mount: restore last-viewed week from sessionStorage OR auto-default to next week if current is empty
-  useEffect(() => {
-    // Read once, so effect replay cannot mistake our own persistence for a
-    // remembered selection and cancel an unfinished automatic check.
-    if (rememberedWeekRef.current === undefined) {
-      rememberedWeekRef.current = null
-      try {
-        rememberedWeekRef.current = normalizeRememberedWeekID(sessionStorage.getItem('mea_plan_last_week'))
-      } catch {}
-    }
-    if (!uid || defaultCheckedRef.current || manualNavigationRef.current) return
-
-    if (rememberedWeekRef.current) {
-      defaultCheckedRef.current = true
-      setWeekID(rememberedWeekRef.current)
-      return
-    }
-
-    let cancelled = false
-    const decide = async () => {
-      const currentWeekID = weekIDFromDate(new Date())
-      const nextDate = new Date()
-      nextDate.setDate(nextDate.getDate() + 7)
-      const nextWeekID = weekIDFromDate(nextDate)
-      try {
-        const [cur, nxt] = await Promise.all([
-          getWeekPlan(uid, currentWeekID),
-          getWeekPlan(uid, nextWeekID),
-        ])
-        if (cancelled || manualNavigationRef.current) return
-        defaultCheckedRef.current = true
-        const curHas = (cur?.plannedRecipeIDs || []).length > 0
-        const nxtHas = (nxt?.plannedRecipeIDs || []).length > 0
-        if (!curHas && nxtHas) {
-          setWeekID(nextWeekID)
-        }
-      } catch (err) {
-        console.error('Default week check failed:', err)
-      }
-    }
-    decide()
-    return () => { cancelled = true }
-  }, [uid])
-
-  // Persist active week to sessionStorage
-  useEffect(() => {
-    if (!uid || !weekID) return
-    try {
-      sessionStorage.setItem('mea_plan_last_week', weekID)
-    } catch {}
-  }, [uid, weekID])
 
   // Auto-clear remove confirm after 3 seconds
   useEffect(() => {
@@ -418,20 +468,23 @@ export default function PlanPage() {
   const handleAddFriendRecipe = async (recipeID: string) => {
     if (!user) return
     const recipe = recipes[recipeID]
-    await addRecipeToWeekPlan(user.uid, weekID, recipeID, resolveRecipeRole(recipe && {
-      ...recipe,
-      category: metas[recipeID]?.overrides?.category ?? recipe.category,
-    }))
-    await refetchCookingHistory()
-    setAddedFriendRecipe(recipeID)
-    setTimeout(() => setAddedFriendRecipe(null), 1500)
+    setPlanActionError('')
+    try {
+      await addRecipeToWeekPlan(user.uid, weekID, recipeID, resolveRecipeRole(recipe && {
+        ...recipe,
+        category: metas[recipeID]?.overrides?.category ?? recipe.category,
+      }))
+      await refetchCookingHistory()
+      setAddedFriendRecipe(recipeID)
+      setTimeout(() => setAddedFriendRecipe(null), 1500)
+    } catch {
+      setPlanActionError('Couldn’t add that recipe to your plan — try again.')
+    }
   }
 
   // ─── Derived plan state (day + role aware) ────────────────────────────────
   const weekDates = getWeekDates(weekID)
   const weekDateSet = new Set(weekDates)
-  const now = new Date()
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   // Read-time adapter: legacy string entries normalize to Unscheduled + a role
   // derived from the recipe's category; object entries keep their stored day/role.
   const plannedEntries = normalizePlanned(
@@ -488,16 +541,17 @@ export default function PlanPage() {
     date,
     entries: plannedEntries.filter(e => e.day === date).sort(sortByRole),
   }))
+  const mainDays = dayBuckets.filter(bucket => bucket.entries.some(entry => entry.role === 'main')).length
+  const currentWeek = weekDateSet.has(today)
   // Anything without a day (or a stale day outside this week) → Unscheduled.
   const unscheduledEntries = plannedEntries
     .filter(e => !e.day || !weekDateSet.has(e.day))
     .sort(sortByRole)
 
   // Surrounding weeks for move dropdown (2 before, 2 after)
-  const surroundingWeeks = [-2, -1, 1, 2].map(delta => ({
-    weekID: addWeeks(weekID, delta),
-    label: formatWeekLabel(addWeeks(weekID, delta)),
-  }))
+  const surroundingWeeks = [-2, -1, 1, 2].map(delta => addWeeks(weekID, delta))
+    .filter(week => normalizeRememberedWeekID(week) === week && week !== weekID)
+    .map(weekID => ({ weekID, label: formatWeekLabel(weekID) }))
 
   // ─── Calendar push (Batch 6) ──────────────────────────────────────────────
   // Group ALL day-assigned planned entries (cooked included — a cooked meal still
@@ -673,7 +727,8 @@ export default function PlanPage() {
     setDragOverKey(null)
     setDraggingId(null)
     if (!user || !id) return
-    const role = plannedEntries.find(e => e.recipeID === id)?.role ?? 'main'
+    const role = plannedEntries.find(e => e.recipeID === id)?.role
+    if (!role) return
     setPlanActionError('')
     try {
       await assignRecipeToDay(user.uid, weekID, id, day, role)
@@ -856,36 +911,47 @@ export default function PlanPage() {
     }
   }
 
-  // The same card and drop handlers are used in the agenda and week overview.
+  // The shortcut and the sheet trigger are independent controls.
   const renderPlannedCard = (entry: PlannedEntry) => {
     const id = entry.recipeID
     const recipe = recipes[id]
     const isCooked = cookedSet.has(id)
-    if (!recipe) return <div key={id} className="plan-missing">Recipe unavailable</div>
+    const overrides = metas[id]?.overrides
+    const sharedTitle = recipe?.title || 'Recipe unavailable'
+    const title = (recipe && overrides?.title) || sharedTitle
+    const cuisine = overrides?.cuisine || recipe?.cuisine
+    const content = recipe && !metasLoading && currentWeek && !isCooked
+      ? parseRecipeContent(overrides?.content || recipe.content) : null
+    const canStart = content && (content.ingredients.length > 0 || content.instructions?.length > 0)
     const open = (element: HTMLElement) => { sheetOpenerRef.current = element; setPlanActionError(''); setSheetFor(id) }
     return (
-      <div key={id} draggable
-        onDragStart={e => { setDraggingId(id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', id) } catch {} }}
-        onDragEnd={() => { setDraggingId(null); setDragOverKey(null) }}
-        onClick={e => open(e.currentTarget)}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e.currentTarget) } }}
-        role="button" tabIndex={0} aria-label={`${recipe.title}${isCooked ? ' — Cooked' : ''} — open actions`}
-        className={`plan-meal ${isCooked ? 'is-cooked' : ''} ${draggingId === id ? 'opacity-50' : ''}`}>
-        <RecipeImage src={metas[id]?.overrides?.imageURL || recipe.imageURL} alt=""
-          category={metas[id]?.overrides?.category ?? recipe.category} recipeID={recipe.id}
-          className="plan-meal-image" emojiClassName="text-2xl" />
-        <div className="plan-meal-copy">
-          <p className="plan-meal-title">{recipe.title}</p>
-          <p className="plan-meal-meta">{entry.role === 'main' ? 'Main' : 'Side'}{recipe.cuisine ? ` · ${recipe.cuisine}` : ''}</p>
-          {isCooked && <p className="plan-meal-cooked"><Check size={15} aria-hidden="true" /> Cooked</p>}
+      <div key={id} className="plan-row">
+        <div draggable
+          onDragStart={e => { setDraggingId(id); e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', id) } catch {} }}
+          onDragEnd={() => { setDraggingId(null); setDragOverKey(null) }}
+          onClick={e => open(e.currentTarget)}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e.currentTarget) } }}
+          role="button" tabIndex={0} aria-describedby={title !== sharedTitle ? `plan-title-${id}` : undefined}
+          aria-label={`${sharedTitle}${isCooked ? ' — Cooked' : ''} — open actions`}
+          className={`plan-meal ${isCooked ? 'is-cooked' : ''} ${draggingId === id ? 'opacity-50' : ''}`}>
+          <RecipeImage src={overrides?.imageURL || recipe?.imageURL} alt=""
+            category={overrides?.category ?? recipe?.category} recipeID={id}
+            className="plan-meal-image" emojiClassName="text-2xl" />
+          <div className="plan-meal-copy">
+            <p className="plan-meal-title" id={`plan-title-${id}`}>{title}</p>
+            <p className="plan-meal-meta">{entry.role === 'main' ? 'Main' : 'Side'}{cuisine ? ` · ${cuisine}` : ''}</p>
+            {isCooked && <p className="plan-meal-cooked"><Check size={15} aria-hidden="true" /> Cooked</p>}
+          </div>
+          <Ellipsis size={19} aria-hidden="true" />
         </div>
-        <GripVertical size={15} className="plan-drag-hint" aria-hidden="true" />
-        <ChevronRight size={19} aria-hidden="true" />
+        {canStart && <Link className="plan-start" href={`/recipes/${id}#cook`} aria-label={`Start cooking ${title}`}>
+          <ChefHat size={20} aria-hidden="true" />
+        </Link>}
       </div>
     )
   }
 
-  const emptyDayAffordance = (day: string | null) => (
+  const addMealLink = (day: string | null) => (
     <Link href={`/recipes?week=${weekID}&day=${day ?? 'unscheduled'}`} aria-label={day ? `Add meal for ${new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}` : 'Add meal to Unscheduled'} className="plan-add-meal" title="Browse recipes to add to a week">
       <Plus size={18} /> Add meal
     </Link>
@@ -894,26 +960,25 @@ export default function PlanPage() {
   // The planned entry / recipe whose action sheet is open (Batch 5.2).
   const sheetEntry = sheetFor ? (plannedEntries.find(e => e.recipeID === sheetFor) || null) : null
   const sheetRecipe = sheetEntry ? recipes[sheetEntry.recipeID] : null
-
-  if (!user) {
-    return <SignInPrompt title="Meal Planning" message="Sign in to plan your meals for the week and keep everything in sync across devices." />
-  }
+  const agendaReady = !planLoading && !loadingRecipes && !planSubscriptionError && !recipesError && !metasError && !cookingHistoryError
+  useEffect(() => {
+    if (agendaReady && location.hash === '#plan-day-' + today) {
+      document.getElementById('plan-day-' + today)?.scrollIntoView?.({ block: 'center' })
+    }
+  }, [agendaReady, today])
 
   return (
-    <div className="plan-page"><div className="plan-page-inner">
+    <>
       {/* Remove from plan confirmation modal */}
       {confirmRemoveFor && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 backdrop-blur-sm p-6"
-          onClick={() => setConfirmRemoveFor(null)}
-        >
+        <CenteredOverlay label="Remove from plan?" onClose={() => setConfirmRemoveFor(null)}>
           <div
             className="bg-surface border border-border rounded-2xl p-6 max-w-sm w-full animate-fade-in"
             onClick={e => e.stopPropagation()}
           >
             <h3 className="font-display text-2xl text-cream font-light mb-2">Remove from plan?</h3>
             <p className="text-faint text-sm font-body mb-5">
-              This will remove &quot;{recipes[confirmRemoveFor]?.title || 'this recipe'}&quot; from your week plan.
+              This will remove &quot;{metas[confirmRemoveFor]?.overrides?.title || recipes[confirmRemoveFor]?.title || 'this recipe'}&quot; from your week plan.
             </p>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setConfirmRemoveFor(null)} className="btn-ghost text-sm">Cancel</button>
@@ -925,28 +990,28 @@ export default function PlanPage() {
               </button>
             </div>
           </div>
-        </div>
+        </CenteredOverlay>
       )}
 
       {/* Tile action sheet (Batch 5.2) — bottom sheet on mobile, centered modal on
           desktop. Mirrors the LogFoodSheet shell. Every action calls an EXISTING plan
           writer (no plan logic reimplemented). */}
-      {sheetEntry && sheetRecipe && (
+      {sheetEntry && (
         <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="plan-sheet-title">
           <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={() => setSheetFor(null)} />
           <div ref={sheetRef} className="plan-sheet relative w-full sm:max-w-md bg-surface border border-border rounded-t-3xl sm:rounded-3xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
             {/* Header — thumbnail + name so it's clear which tile you're acting on */}
             <div className="flex items-center gap-3 p-4 border-b border-border shrink-0">
               <RecipeImage
-                src={metas[sheetEntry.recipeID]?.overrides?.imageURL || sheetRecipe.imageURL}
+                src={metas[sheetEntry.recipeID]?.overrides?.imageURL || sheetRecipe?.imageURL}
                 alt=""
-                category={metas[sheetEntry.recipeID]?.overrides?.category ?? sheetRecipe.category}
-                recipeID={sheetRecipe.id}
+                category={metas[sheetEntry.recipeID]?.overrides?.category ?? sheetRecipe?.category}
+                recipeID={sheetEntry.recipeID}
                 className="w-12 h-12 rounded-lg shrink-0"
                 emojiClassName="text-xl"
               />
               <div className="flex-1 min-w-0">
-                <h2 id="plan-sheet-title" className="plan-sheet-title">{sheetRecipe.title}</h2>
+                <h2 id="plan-sheet-title" className="plan-sheet-title">{metas[sheetEntry.recipeID]?.overrides?.title || sheetRecipe?.title || 'Recipe unavailable'}</h2>
                 <p className="plan-sheet-subtitle">{sheetEntry.day && weekDateSet.has(sheetEntry.day) ? new Date(sheetEntry.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) : 'Unscheduled'} · {sheetEntry.role === 'main' ? 'Main' : 'Side'}</p>
               </div>
               <button data-sheet-close onClick={() => setSheetFor(null)} aria-label="Close" className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all shrink-0">
@@ -956,6 +1021,7 @@ export default function PlanPage() {
 
             <div className="overflow-y-auto p-4 space-y-4">
               {planActionError && <p role="alert" className="rounded-xl px-3 py-2 text-sm">{planActionError}</p>}
+              {!sheetRecipe && <button className="btn-ghost" onClick={() => void refetchRecipes().catch(() => {})}>Retry</button>}
               {/* 1. View recipe — first, since tapping the tile no longer navigates */}
               <Link
                 href={`/recipes/${sheetEntry.recipeID}`}
@@ -1014,7 +1080,7 @@ export default function PlanPage() {
               {/* 4. Add to grocery (keeps the sheet open, shows feedback) */}
               <button
                 onClick={() => handleAddToGrocery(sheetEntry.recipeID)}
-                disabled={addingToGrocery === sheetEntry.recipeID || addedToGrocery === sheetEntry.recipeID}
+                disabled={!sheetRecipe || addingToGrocery === sheetEntry.recipeID || addedToGrocery === sheetEntry.recipeID}
                 className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl bg-card border border-border text-cream text-sm font-body hover:border-amber/30 transition-all disabled:opacity-70"
               >
                 {addingToGrocery === sheetEntry.recipeID
@@ -1027,6 +1093,7 @@ export default function PlanPage() {
 
               {/* 5. Mark cooked (closes the sheet; the servings/rating flow takes over) */}
               <button
+                disabled={!sheetRecipe && !cookedSet.has(sheetEntry.recipeID)}
                 onClick={() => { const rid = sheetEntry.recipeID; setSheetFor(null); handleMarkCooked(rid, !cookedSet.has(rid)) }}
                 className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl bg-card border border-border text-cream text-sm font-body hover:border-green-400/30 transition-all"
               >
@@ -1065,9 +1132,9 @@ export default function PlanPage() {
 
       {/* Cooked-servings prompt (centered overlay so it reads well from any column) */}
       {servingsPromptFor && recipes[servingsPromptFor] && (
-        <CenteredOverlay onClose={() => setServingsPromptFor(null)}>
+        <CenteredOverlay label="Log servings" onClose={() => setServingsPromptFor(null)}>
           <CookServingsModal
-            recipeName={recipes[servingsPromptFor].title}
+            recipeName={metas[servingsPromptFor]?.overrides?.title || recipes[servingsPromptFor].title}
             onConfirm={s => handleServingsConfirm(servingsPromptFor, s)}
             onSkip={() => handleServingsSkip(servingsPromptFor)}
           />
@@ -1076,9 +1143,9 @@ export default function PlanPage() {
 
       {/* Post-cook rating prompt */}
       {ratingPromptFor && recipes[ratingPromptFor] && (
-        <CenteredOverlay onClose={handleRatingSkip}>
+        <CenteredOverlay label="Rate recipe" onClose={handleRatingSkip}>
           <CookRatingModal
-            recipeName={recipes[ratingPromptFor].title}
+            recipeName={metas[ratingPromptFor]?.overrides?.title || recipes[ratingPromptFor].title}
             onSave={(r, n) => handleRatingSave(ratingPromptFor, r, n)}
             onSkip={handleRatingSkip}
             saving={savingRating}
@@ -1091,7 +1158,7 @@ export default function PlanPage() {
       {/* Calendar push — confirm + time step (Batch 6). Push runs only on the explicit
           "Add to Calendar" click here; nothing in plan data/effects triggers a write. */}
       {showCalendarPush && (
-        <CenteredOverlay onClose={() => { if (!pushing) setShowCalendarPush(false) }}>
+        <CenteredOverlay label="Add this week to Calendar" onClose={() => { if (!pushing) setShowCalendarPush(false) }}>
           <div className="bg-surface border border-amber/20 rounded-2xl p-6 animate-fade-in">
             <h3 className="font-display text-2xl text-cream font-light mb-1">Add this week to Calendar</h3>
             <p className="text-faint text-sm font-body mb-4">
@@ -1141,16 +1208,6 @@ export default function PlanPage() {
         </CenteredOverlay>
       )}
 
-      <header className="plan-header">
-        <h1>Meal Plan</h1>
-        <p>Plan meals for your week</p>
-      </header>
-      <div className="plan-week-nav">
-        <button onClick={() => navigateWeek(-1)} aria-label="Previous week"><ChevronLeft size={21} /></button>
-        <strong>{formatWeekLabel(weekID)}</strong>
-        <button className="plan-today" disabled={weekID === weekIDFromDate(new Date())} onClick={() => { manualNavigationRef.current = true; setWeekID(weekIDFromDate(new Date())) }}>This week</button>
-        <button onClick={() => navigateWeek(1)} aria-label="Next week"><ChevronRight size={21} /></button>
-      </div>
       {planActionError && !ratingPromptFor && !sheetFor && (
         <p role="alert" className="mb-4 rounded-xl border border-red-400/20 bg-red-400/5 px-4 py-3 text-red-400 text-sm font-body">
           {planActionError}
@@ -1184,41 +1241,36 @@ export default function PlanPage() {
       >
         <>
           <section className="plan-agenda-section" aria-label="Planned meals">
-            <div className="plan-agenda-heading">
-              <h2>Planned <span>{plannedEntries.length} {plannedEntries.length === 1 ? 'meal' : 'meals'}</span></h2>
-              {uncookedEntries.length > 0 && <button onClick={handleBulkAddToGrocery} disabled={bulkAddingGrocery} className="plan-bulk">
-                {bulkAddingGrocery ? <Loader2 size={16} className="animate-spin" /> : <ShoppingCart size={16} />}
-                {bulkAddResult || (bulkAddingGrocery ? 'Adding...' : 'Add all to grocery')}
-              </button>}
+            <div className="plan-progress">
+              <div><strong>{mainDays} of 7 days with a main</strong><p>Find dishes that share ingredients.</p></div>
+              <Link href={`/discover?week=${weekID}#finish-week`}><Sparkles size={18} /> Finish my week</Link>
             </div>
             {plannedEntries.length === 0 && <p className="plan-empty">No recipes planned this week</p>}
-            <p className="plan-add-help">Choose a day to add a recipe, or add one without a day.</p>
             <div className="plan-agenda">
-              {dayBuckets.map(({ date, entries }) => {
-                const d = new Date(date + 'T12:00:00')
-                return <div id={`plan-day-${date}`} key={date}
-                  onDragOver={e => { if (draggingId) { e.preventDefault(); setDragOverKey(date) } }}
-                  onDragLeave={() => setDragOverKey(k => k === date ? null : k)}
+              {[...dayBuckets, { date: null, entries: unscheduledEntries }].map(({ date, entries }) => {
+                const day = date ? new Date(date + 'T12:00:00') : null
+                const key = date ?? 'unscheduled'
+                return <section id={`plan-day-${key}`} key={key}
+                  onDragOver={e => { if (draggingId) { e.preventDefault(); setDragOverKey(key) } }}
+                  onDragLeave={() => setDragOverKey(k => k === key ? null : k)}
                   onDrop={e => { e.preventDefault(); handleDropOnDay(date) }}
-                  className={`plan-day ${date === today ? 'is-today' : ''} ${dragOverKey === date ? 'is-drag-over' : ''}`}>
-                  <div className="plan-day-heading"><h3>{d.toLocaleDateString('en-US', { weekday: 'long' })}</h3>
-                    <p>{d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</p>
+                  className={`plan-day ${!date ? 'plan-unscheduled' : ''} ${date === today ? 'is-today' : ''} ${dragOverKey === key ? 'is-drag-over' : ''}`}>
+                  <div className="plan-day-heading">
+                    <h3>{day ? day.toLocaleDateString('en-US', { weekday: 'long' }) : 'Unscheduled'}</h3>
+                    {day && <p>{day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</p>}
                     {date === today && <span>Today</span>}
                   </div>
-                  <div className="plan-day-meals">{entries.map(renderPlannedCard)}{emptyDayAffordance(date)}</div>
-                </div>
+                  <div className="plan-day-meals">
+                    {entries.length ? entries.map(renderPlannedCard) : <p>No meals planned</p>}
+                  </div>
+                  {addMealLink(date)}
+                </section>
               })}
             </div>
-            <div className="plan-unscheduled-add">{emptyDayAffordance(null)} <span>for Unscheduled</span></div>
-            {(unscheduledEntries.length > 0 || draggingId) && <div
-              onDragOver={e => { if (draggingId) { e.preventDefault(); setDragOverKey('unscheduled') } }}
-              onDragLeave={() => setDragOverKey(k => k === 'unscheduled' ? null : k)}
-              onDrop={e => { e.preventDefault(); handleDropOnDay(null) }}
-              className={`plan-unscheduled ${dragOverKey === 'unscheduled' ? 'is-drag-over' : ''}`}>
-              <h3>Unscheduled <span>{unscheduledEntries.length}</span></h3>
-              <p>Open a meal to assign it to a day.</p>
-              {unscheduledEntries.length > 0 ? <div className="plan-unscheduled-meals">{unscheduledEntries.map(renderPlannedCard)}</div> : <p>Drop here to unschedule</p>}
-            </div>}
+            {uncookedEntries.length > 0 && <button onClick={handleBulkAddToGrocery} disabled={bulkAddingGrocery} className="plan-bulk">
+              {bulkAddingGrocery ? <Loader2 size={16} className="animate-spin" /> : <ShoppingCart size={16} />}
+              {bulkAddResult || (bulkAddingGrocery ? 'Adding...' : 'Add all to grocery')}
+            </button>}
           </section>
 
           <div className="max-w-3xl mx-auto">
@@ -1275,7 +1327,7 @@ export default function PlanPage() {
                             return (
                               <div
                                 key={rid}
-                                className="bg-surface border border-border rounded-xl p-3 flex items-center gap-3"
+                                className="plan-friend bg-surface border border-border rounded-xl p-3 flex items-center gap-3"
                               >
                                 <RecipeImage
                                   src={metas[rid]?.overrides?.imageURL || recipe.imageURL}
@@ -1319,8 +1371,8 @@ export default function PlanPage() {
       </LoadingErrorRetry>
 
       {/* Sharing is explicit: private edits never mutate the persisted public snapshot. */}
-      {plannedIDList.length > 0 || publishedPlan ? (
-        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface/50 px-4 py-3">
+      {currentPublishedState && !sharedStatusError ? (
+        <div className="plan-sharing">
           <span role="status" className="text-sm font-body text-muted">
             Shared plan: {publishedPlan
               ? sharedPlanChanged ? 'Published — private changes not shared' : 'Published'
@@ -1388,6 +1440,6 @@ export default function PlanPage() {
         </div>
       )}
 
-    </div></div>
+    </>
   )
 }

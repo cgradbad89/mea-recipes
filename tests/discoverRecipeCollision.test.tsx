@@ -2462,3 +2462,56 @@ describe('Discover cache and late completions', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 })
+
+describe('Planner week handoff', () => {
+  const outside = '2021-12-27'
+  const picker = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Week for plan suggestions' })
+
+  it.each(['week=wrong', 'week=', 'week=2026-02-30', 'week=2021-12-28', 'week=2021-12-27&week=2021-12-27'])(
+    'never subscribes to an invalid selection %s', async query => {
+      const { weekIDFromDate } = await import('@/lib/weekDates')
+      window.history.replaceState({}, '', '/discover?' + query + '#finish-week')
+      const attempts = observeWeekSubscriptions()
+      render(<DiscoverPage />)
+      expect(attempts.map(a => a.week)).toEqual([weekIDFromDate(new Date())])
+      expect(picker().options).toHaveLength(5)
+      expect(fetch).not.toHaveBeenCalled()
+    },
+  )
+
+  it('uses an out-of-range Monday on the first read, empty path, retry and return', () => {
+    window.history.replaceState({}, '', '/discover?week=' + outside + '#finish-week')
+    const attempts = observeWeekSubscriptions()
+    render(<DiscoverPage />)
+    expect(attempts.map(a => a.week)).toEqual([outside])
+    expect(picker().selectedOptions[0].textContent).toContain('2021')
+    act(() => attempts[0].fail())
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(attempts.map(a => a.week)).toEqual([outside, outside])
+    act(() => attempts[1].publish([]))
+    expect(document.querySelector('a[href="/recipes?week=2021-12-27&day=unscheduled"]')).toBeTruthy()
+    expect(screen.getByText('View plan').closest('a')?.getAttribute('href')).toBe('/plan?week=' + outside)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
+
+  it('keeps week and hash in sync on dropdown, tab change, traversal and reload', () => {
+    const url = '/discover?week=' + outside + '#finish-week'
+    window.history.replaceState({}, '', url)
+    const attempts = observeWeekSubscriptions()
+    const view = render(<DiscoverPage />)
+    const next = picker().options[2].value
+    fireEvent.change(picker(), { target: { value: next } })
+    expect(location.search + location.hash).toBe('?week=' + next + '#finish-week')
+    fireEvent.click(screen.getByText('For you'))
+    expect(location.search).toBe('?week=' + next)
+    window.history.replaceState({}, '', url)
+    fireEvent(window, new PopStateEvent('popstate'))
+    expect(picker().value).toBe(outside)
+    expect(attempts.map(a => a.week)).toEqual([outside, next, outside])
+    view.unmount()
+    render(<DiscoverPage />)
+    expect(picker().value).toBe(outside)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})

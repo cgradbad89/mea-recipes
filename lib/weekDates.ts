@@ -3,9 +3,13 @@ export function weekIDFromDate(date: Date): string {
   const monday = new Date(date)
   const day = monday.getDay()
   monday.setDate(monday.getDate() - day + (day === 0 ? -6 : 1))
-  const year = String(monday.getFullYear()).padStart(4, '0')
-  const month = String(monday.getMonth() + 1).padStart(2, '0')
-  const dayOfMonth = String(monday.getDate()).padStart(2, '0')
+  return localDateISO(monday)
+}
+
+export function localDateISO(date: Date): string {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const dayOfMonth = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${dayOfMonth}`
 }
 

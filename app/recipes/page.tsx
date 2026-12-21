@@ -7,6 +7,7 @@ import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import { getAllWeekPlans } from '@/lib/userdata'
+import Tonight from '@/components/Tonight'
 import RecipeCard from '@/components/RecipeCard'
 import type { SourceFilter } from '@/components/RecipeFilters'
 import RecipeListingControls from '@/components/RecipeListingControls'
@@ -87,7 +88,8 @@ function RecipesContent() {
   const { user } = useAuth()
   const params = useSearchParams()
   const hasDestination = Boolean(params?.has('week') || params?.has('day'))
-  const destination = parsePlanDestination(params?.get('week') ?? null, params?.get('day') ?? null)
+  const repeated = params && (params.getAll('week').length > 1 || params.getAll('day').length > 1)
+  const destination = repeated ? null : parsePlanDestination(params?.get('week') ?? null, params?.get('day') ?? null)
   const {
     metas,
     recipes,
@@ -410,6 +412,7 @@ function RecipesContent() {
         {hasDestination && <div className="listing-destination" role="status">
           {destination ? <><strong>Adding to {destinationLabel(destination)}</strong><Link href={`/plan?week=${destination.weekID}`}>Return to Meal Plan or change day</Link></> : <strong>Invalid plan destination. Return to Meal Plan and choose a day.</strong>}
         </div>}
+        {user && !hasDestination && !collection && <Tonight />}
         <div className="listing-tools">
           <RecipeListingControls
             search={search} setSearch={setSearch} cuisine={cuisine} setCuisine={setCuisine}

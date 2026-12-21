@@ -132,6 +132,7 @@ function expectPending() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 9, 4, 20, 30))
+  window.history.replaceState({}, '', '/plan')
   sessionStorage.clear()
   mocks.user = {
     uid: 'owner-a', displayName: 'Owner A', email: 'owner@example.test', photoURL: '',
@@ -505,4 +506,78 @@ it('reports a destination write failure without claiming success', async () => {
   await act(async () => {})
   expect(screen.getByRole('alert').textContent).toContain('Couldn’t update the plan')
   expect(screen.queryByText('Added successfully.')).toBeNull()
+})
+
+describe('Meal plan agenda', () => {
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])('counts %i distinct days including cooked and unavailable mains', count => {
+    render(<PlanPage />)
+    expect(screen.queryByText(/of 7 days/)).toBeNull()
+    const days = [current, '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04']
+    const mains = days.slice(0, count).map((day, i) => ({ day, role: 'main' as const, recipeID: i ? 'lost' + i : 'recipe-a' }))
+    emit(current, { ...plan(current), plannedRecipeIDs: [
+      ...mains, 'legacy', { day: next, recipeID: 'future', role: 'main' },
+      { day: 'invalid', recipeID: 'bad', role: 'main' },
+      { day: current, recipeID: 'recipe-b', role: count ? 'main' : 'side' },
+      { day: days[6], recipeID: 'side', role: 'side' },
+    ], cookedRecipeIDs: ['recipe-a'] })
+    expect(screen.getByText(`${count} of 7 days with a main`)).toBeTruthy()
+    expect(document.querySelectorAll('.plan-day')).toHaveLength(8)
+    expect(screen.getAllByRole('link', { name: /Add meal/ })).toHaveLength(8)
+    expect(document.querySelector('.is-today')?.id).toBe('plan-day-2026-10-04')
+  })
+
+  it('keeps one unscheduled entry and separates review, finish and bulk actions', () => {
+    render(<PlanPage />)
+    emit(current, null)
+    expect(screen.getByRole('link', { name: 'Add meal to Unscheduled' }).getAttribute('href')).toBe('/recipes?week=2026-09-28&day=unscheduled')
+    expect(screen.getByRole('link', { name: 'Review groceries' }).getAttribute('href')).toBe('/grocery')
+    expect(screen.getByRole('link', { name: 'Finish my week' }).getAttribute('href')).toBe('/discover?week=2026-09-28#finish-week')
+    expect(screen.queryByRole('button', { name: 'Add all to grocery' })).toBeNull()
+    expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
+  })
+
+  it('prefers one explicit week from the first subscription and follows history without a stale sheet', () => {
+    sessionStorage.setItem('mea_plan_last_week', previous)
+    window.history.replaceState({}, '', '/plan?week=' + next)
+    render(<PlanPage />)
+    expect(mocks.plans.map(s => s.weekID)).toEqual([next])
+    expect(mocks.getWeekPlan).not.toHaveBeenCalled()
+    emit(next, plan(next))
+    expect(screen.queryByText('Today')).toBeNull()
+    expect(screen.queryByLabelText(/Start cooking/)).toBeNull()
+    fireEvent.click(screen.getByLabelText('Previous week'))
+    expect(location.search).toBe('?week=' + current)
+    emit(current, plan(current))
+    expect(screen.getByLabelText(/Start cooking/).getAttribute('href')).toBe('/recipes/recipe-a#cook')
+    fireEvent.click(screen.getByLabelText('Recipe A — open actions'))
+    window.history.replaceState({}, '', '/plan?week=' + next)
+    fireEvent(window, new PopStateEvent('popstate'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expectWeek(next)
+    expectPending()
+  })
+
+  it('ignores repeated URL weeks, masks denied coverage and never infers publication', () => {
+    window.history.replaceState({}, '', '/plan?week=' + next + '&week=' + next)
+    render(<PlanPage />)
+    act(() => subscription().error(new Error('denied')))
+    expect(screen.queryByText(/of 7 days/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    emit(current, plan(current))
+    act(() => mocks.publications[0].error(new Error('unknown')))
+    expect(screen.queryByText(/Shared plan: Private/)).toBeNull()
+    expect(screen.queryByText('Publish plan')).toBeNull()
+  })
+
+  it('keeps recovery and confirmed removal available for unresolved entries', () => {
+    render(<PlanPage />)
+    emit(current, plan(current, 'lost'))
+    fireEvent.keyDown(screen.getByRole('button', { name: /Recipe unavailable/ }), { key: ' ' })
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add ingredients to grocery' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from plan' }))
+    expect(screen.getByText('Remove from plan?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('Recipe unavailable')).toBeTruthy()
+  })
 })

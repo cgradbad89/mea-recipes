@@ -430,3 +430,41 @@ it('does not duplicate an explicit instruction section as a step heading', async
   expect(screen.queryByRole('heading', { name: 'DIRECTIONS:' })).toBeNull()
   expect(document.querySelector('.detail-step b')?.textContent).toBe('1')
 })
+
+it('consumes Start once against effective content and preserves the query and history state', async () => {
+  window.history.replaceState({ returnTo: 'listing' }, '', '/recipes/sample?from=home#cook')
+  mocks.metas = { sample: { overrides: { content: 'INGREDIENTS\nMint\nINSTRUCTIONS\nChop the mint.' } } }
+  const view = await detail()
+  const close = await screen.findByLabelText('Close cooking mode')
+  expect(within(close.closest<HTMLElement>('.cooking-mode')!).getByText('Chop the mint.')).toBeTruthy()
+  expect(location.hash).toBe('')
+  expect(location.search).toBe('?from=home')
+  expect(history.state.returnTo).toBe('listing')
+  expect(mocks.save).not.toHaveBeenCalled()
+  expect(mocks.grocery).not.toHaveBeenCalled()
+  fireEvent.click(close)
+  view.unmount()
+  await detail()
+  expect(screen.queryByLabelText('Close cooking mode')).toBeNull()
+})
+
+it.each(['guest', 'wrong path', 'empty recipe'])('does not launch cooking for %s', async reason => {
+  const path = reason === 'wrong path' ? '/recipes/other' : '/recipes/sample'
+  window.history.replaceState({}, '', path + '#cook')
+  await detail(reason === 'empty recipe' ? { content: '' } : {}, reason === 'guest' ? null : user())
+  expect(screen.queryByLabelText('Close cooking mode')).toBeNull()
+  window.history.replaceState({}, '', '/')
+})
+
+it('retires Start on an account change during the recipe read', async () => {
+  let resolve!: (recipe: Recipe) => void
+  vi.mocked(getRecipeById).mockReturnValueOnce(new Promise(done => { resolve = done }))
+  mocks.user = user('A')
+  window.history.replaceState({}, '', '/recipes/sample#cook')
+  const root = render(<RecipeDetailPage />)
+  mocks.user = user('B')
+  root.rerender(<RecipeDetailPage />)
+  await act(async () => resolve(mocks.recipe))
+  expect(screen.queryByLabelText('Close cooking mode')).toBeNull()
+  expect(location.hash).toBe('')
+})
