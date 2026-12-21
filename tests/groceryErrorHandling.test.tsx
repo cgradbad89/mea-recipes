@@ -15,6 +15,8 @@ vi.mock('@/lib/AuthContext', () => ({
   useAuth: () => ({ user: mocks.user }),
 }))
 
+vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: [], metas: {}, metasLoading: false }) }))
+
 vi.mock('@/lib/firebase', () => ({ db: {} }))
 
 vi.mock('firebase/firestore', () => ({
@@ -80,7 +82,7 @@ describe('grocery write errors', () => {
     mocks.updateDoc.mockRejectedValueOnce(new Error('offline'))
     render(<GroceryPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark Milk checked' }))
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Mark Milk checked' }))
 
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Couldn’t update “Milk”')
@@ -92,8 +94,8 @@ it('reports a failed rebuild and re-enables the control', async () => {
   mocks.rebuild.mockRejectedValueOnce(new Error('Rebuild stopped; grocery list was not changed.'))
   render(<GroceryPage />)
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild grocery list' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('grocery list was not changed')
+  fireEvent.click(await screen.findByRole('button', { name: 'Rebuild' }))
+  expect((await screen.findByText(/grocery list was not changed/)).getAttribute('role')).toBe('alert')
   expect(screen.getByRole('button', { name: 'Rebuild grocery list' }).hasAttribute('disabled')).toBe(false)
 })
 

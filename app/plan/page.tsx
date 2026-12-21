@@ -931,14 +931,14 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
           onDragEnd={() => { setDraggingId(null); setDragOverKey(null) }}
           onClick={e => open(e.currentTarget)}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(e.currentTarget) } }}
-          role="button" tabIndex={0} aria-describedby={title !== sharedTitle ? `plan-title-${id}` : undefined}
-          aria-label={`${sharedTitle}${isCooked ? ' — Cooked' : ''} — open actions`}
+          role="button" tabIndex={0}
+          aria-label={`${title}${isCooked ? ' — Cooked' : ''} — open actions`}
           className={`plan-meal ${isCooked ? 'is-cooked' : ''} ${draggingId === id ? 'opacity-50' : ''}`}>
           <RecipeImage src={overrides?.imageURL || recipe?.imageURL} alt=""
             category={overrides?.category ?? recipe?.category} recipeID={id}
             className="plan-meal-image" emojiClassName="text-2xl" />
           <div className="plan-meal-copy">
-            <p className="plan-meal-title" id={`plan-title-${id}`}>{title}</p>
+            <p className="plan-meal-title">{title}</p>
             <p className="plan-meal-meta">{entry.role === 'main' ? 'Main' : 'Side'}{cuisine ? ` · ${cuisine}` : ''}</p>
             {isCooked && <p className="plan-meal-cooked"><Check size={15} aria-hidden="true" /> Cooked</p>}
           </div>

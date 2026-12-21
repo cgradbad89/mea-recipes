@@ -110,7 +110,7 @@ function normalization(originalIndex = 0) {
 }
 
 async function startCleanup() {
-  fireEvent.click(await screen.findByRole('button', { name: 'AI Clean Up List' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'AI clean up list' }))
 }
 
 function expectNoChangesApplied() {
@@ -145,9 +145,9 @@ describe('grocery recipe provenance integration', () => {
     render(<GroceryPage />)
 
     await screen.findByRole('link', { name: /Recipe b/ })
-    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a'])
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a'])
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
-    expect(screen.getAllByRole('link').map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a', 'Recipe c'])
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a', 'Recipe c'])
     expect(mocks.items).toEqual(before)
     expectNoChangesApplied()
     expectNoSourceRequests()
@@ -163,7 +163,7 @@ describe('grocery recipe provenance integration', () => {
     render(<GroceryPage />)
 
     await screen.findAllByRole('link', { name: /Shared recipe title/ })
-    expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.getAttribute('href'))).toEqual([
       recipeUrl('document-a'), recipeUrl(encodeURIComponent(secondDocumentID)),
     ])
     expect(screen.getByText('+1 recipe unavailable')).toBeTruthy()
@@ -200,7 +200,7 @@ describe('grocery recipe provenance integration', () => {
 
     expect(await screen.findByText('No recipe linked')).toBeTruthy()
     expect(screen.getByText('Added manually')).toBeTruthy()
-    expect(screen.queryAllByRole('link')).toHaveLength(0)
+    expect(screen.queryAllByRole('link', { name: /recipe for/ })).toHaveLength(0)
     expect(Object.hasOwn(legacy, 'sourceRecipeIDs')).toBe(false)
     expectNoChangesApplied()
     expectNoSourceRequests()
@@ -212,8 +212,8 @@ describe('grocery recipe provenance integration', () => {
     mocks.items = [item(0), item(1)]
     const view = render(<GroceryPage />)
     expect(await screen.findAllByText('Loading recipes…')).toHaveLength(2)
-    expect(screen.getByRole('button', { name: 'Mark Ingredient number0 checked' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Mark Ingredient number1 checked' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Mark Ingredient number0 checked' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Mark Ingredient number1 checked' })).toBeTruthy()
     expect(screen.queryByText(/Recipe unavailable/i)).toBeNull()
     expect(screen.queryByText('Recipe links are temporarily unavailable. Your grocery list is still usable.')).toBeNull()
     expect(screen.queryByText('Recipe links unavailable')).toBeNull()
@@ -223,7 +223,7 @@ describe('grocery recipe provenance integration', () => {
     view.rerender(<GroceryPage />)
     expect(screen.getAllByText('Recipe links are temporarily unavailable. Your grocery list is still usable.')).toHaveLength(1)
     expect(screen.getAllByText('Recipe links unavailable')).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', { name: 'Mark Ingredient number0 checked' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mark Ingredient number0 checked' }))
     await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalledTimes(1))
     expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({ isChecked: true })
     expectNoSourceRequests()
@@ -234,12 +234,12 @@ describe('grocery recipe provenance integration', () => {
     mocks.items = [item(0, { isChecked: true, sourceRecipeIDs: ['a', 'b', 'c'] })]
     render(<GroceryPage />)
     fireEvent.click((await screen.findAllByRole('button', { name: /Show checked/ }))[0])
-    expect(await screen.findByRole('button', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
+    expect(await screen.findByRole('checkbox', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('link', { name: /Recipe a/ }))
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
     fireEvent.click(screen.getByRole('link', { name: /Recipe c/ }))
-    expect(screen.getByRole('button', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
     expect(mocks.items[0].isChecked).toBe(true)
     expect(screen.queryByPlaceholderText('qty')).toBeNull()
     expectNoChangesApplied()
@@ -255,13 +255,14 @@ describe('grocery recipe provenance integration', () => {
     }))
     const before = structuredClone(mocks.items)
     render(<GroceryPage />)
-    const checkbox = await screen.findByRole('button', { name: 'Mark Ingredient number0 checked' })
-    expect(screen.getAllByRole('link')).toHaveLength(500)
+    const checkbox = await screen.findByRole('checkbox', { name: 'Mark Ingredient number0 checked' })
+    expect(screen.getAllByRole('link', { name: /recipe for/ })).toHaveLength(500)
     expect(screen.getAllByText('+1 recipe unavailable')).toHaveLength(250)
     expectNoChangesApplied()
     expectNoSourceRequests()
 
-    const row = within(checkbox.parentElement!)
+    const row = within(checkbox.closest<HTMLElement>('.grocery-row')!)
+    fireEvent.click(row.getByRole('button', { name: /More actions/ }))
     fireEvent.click(row.getByTitle('Edit name'))
     const quantityInput = row.getByPlaceholderText('qty')
     expect(quantityInput).toBeTruthy()
@@ -284,7 +285,7 @@ describe('grocery recipe provenance integration', () => {
     await act(async () => { mocks.onItems!([reloaded]) })
     expect(screen.getByRole('link', { name: /Recipe b/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
-    expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['a', 'b', 'c'].map(recipeUrl))
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.getAttribute('href'))).toEqual(['a', 'b', 'c'].map(recipeUrl))
     expect(reloaded.sourceRecipeIDs).toEqual(['a', 'b', 'c'])
     expectNoChangesApplied()
     expectNoSourceRequests()
@@ -315,7 +316,7 @@ describe('AI grocery cleanup page workflow', () => {
     expect(localStorage.getItem(lastCleanedKey)).toBe('1720000000000')
     expect(screen.queryByRole('button', { name: 'Apply changes' })).toBeNull()
     expect(screen.queryByText(/private provider output/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'AI Clean Up List' }).hasAttribute('disabled')).toBe(false)
+    expect(screen.getByRole('button', { name: 'AI clean up list' }).hasAttribute('disabled')).toBe(false)
   }, 20_000)
 
   it.each(['not JSON: private provider body', JSON.stringify({ error: 'private provider output', changes: [normalization()] })])('ignores an untrusted 422 body: %s', async body => {

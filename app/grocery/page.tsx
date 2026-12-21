@@ -2,9 +2,10 @@
 
 import SignInPrompt from '@/components/SignInPrompt'
 
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type CSSProperties } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode, type KeyboardEvent, useCallback } from 'react'
 import Link from 'next/link'
-import { createPortal } from 'react-dom'
+import { normalizePlanned } from '@/lib/weekPlanNormalize'
+import { localDateISO, weekIDFromDate } from '@/lib/weekDates'
 import {
   doc, updateDoc, deleteDoc, setDoc, serverTimestamp
 } from 'firebase/firestore'
@@ -16,10 +17,10 @@ import {
   MANUAL_CATEGORIES,
   type GroceryCategory,
 } from '@/lib/groceryCategories'
-import { ShoppingCart, Check, Trash2, Loader2, Sparkles, ChevronDown, ChevronUp, X, CheckCheck, Plus, Minus, RefreshCw, Tag, Pencil, House } from 'lucide-react'
-import { weekIDFromDate, getWeekPlan, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
+import { Check, Trash2, Sparkles, ChevronDown, ChevronUp, X, Plus, Minus, RefreshCw, Tag, Pencil, House, ListChecks, Ellipsis } from 'lucide-react'
+import { getWeekPlan, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
 import { getRecipeById, parseRecipeContent } from '@/lib/recipes'
-import { parseIngredient, normalizeNoun, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
+import { parseIngredient, parseQuantityNumber, normalizeNoun, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
   USUALLY_ON_HAND_SECTION,
@@ -33,20 +34,6 @@ import { commitFirestoreBatches, type FirestoreBatchOperation } from '@/lib/fire
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import GroceryRecipeSources from '@/components/GroceryRecipeSources'
 import { requestGroceryCleanup, type GroceryCleanupPlan } from '@/lib/groceryCleanup'
-
-const CATEGORY_EMOJI: Record<GroceryCategory, string> = {
-  'Produce': '🥦',
-  'Meat & Seafood': '🥩',
-  'Dairy & Eggs': '🧀',
-  'Bakery & Bread': '🍞',
-  'Pantry & Dry Goods': '🍚',
-  'Canned & Jarred': '🥫',
-  'Sauces & Condiments': '🫙',
-  'Spices & Seasonings': '🌶️',
-  'Nuts, Seeds & Nut Butters': '🥜',
-  'Beverages': '🧃',
-  'Other': '🛒',
-}
 
 function getCategory(item: GroceryItem): GroceryCategory {
   return effectiveGroceryCategory(item)
@@ -71,30 +58,177 @@ function extractIngredientName(name: string): string {
   return s.trim() || name.trim()
 }
 
+type Shopper = NonNullable<ReturnType<typeof useAuth>['user']>
+type Plan = Awaited<ReturnType<typeof getWeekPlan>>
+type ReviewedRecipe = Readonly<{
+  recipeID: string
+  title: string
+  content: string
+}>
+type RebuildReview = Readonly<{
+  week: string
+  plan: Plan
+  inputs: string
+  recipes: readonly (ReviewedRecipe | null)[]
+}>
+type RecipeInputs = Pick<ReturnType<typeof useAppData>, 'recipes' | 'metas' | 'metasLoading' | 'metasError'>
+type SharedRecipe = Readonly<{ id: string; title: string; content: string }>
+type ReviewContext = Readonly<{
+  review: RebuildReview
+  // A deferred catalog cannot tell us what removing an override would reveal.
+  shared: ReadonlyMap<string, SharedRecipe>
+  attempt: symbol
+}>
+const stale = 'The plan, list or week changed. Preview the current week again.'
+
+function effectiveRecipe(recipe: SharedRecipe, metas: RecipeInputs['metas']): ReviewedRecipe | null {
+  const overrides = metas[recipe.id]?.overrides
+  const title = overrides?.title || recipe.title
+  const content = overrides?.content || (recipe.content ?? '')
+  if (!title || typeof title !== 'string' || typeof content !== 'string') return null
+  return { recipeID: recipe.id, title, content }
+}
+
+function matchesRecipe(expected: ReviewedRecipe, recipe: SharedRecipe, metas: RecipeInputs['metas']) {
+  const current = effectiveRecipe(recipe, metas)
+  return current?.recipeID === expected.recipeID && current.title === expected.title && current.content === expected.content
+}
+
+function matchesReview({ review, shared }: ReviewContext, data: RecipeInputs) {
+  return !data.metasLoading && !data.metasError && review.recipes.every(expected => {
+    if (!expected) return true // Unavailable rows have their own warning and disable confirmation.
+    const recipe = data.recipes.find(r => r.id === expected.recipeID) ?? shared.get(expected.recipeID)
+    return recipe && matchesRecipe(expected, recipe, data.metas)
+  })
+}
+
+function submitOnEnter(event: KeyboardEvent<HTMLFormElement>) {
+  if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
+    event.preventDefault()
+    event.currentTarget.requestSubmit()
+  }
+}
+
+function GroceryDialog({ title, children, close, busy }: {
+  title: string
+  children: ReactNode
+  close: () => void
+  busy?: boolean
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    const opener = document.activeElement
+    if (node.showModal) node.showModal()
+    else node.open = true
+    node.querySelector<HTMLElement>('.grocery-dialog-body button:not(:disabled)')?.focus()
+    return () => {
+      node.close?.()
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [])
+  return <dialog className="mea-modal grocery-dialog" ref={dialog} aria-label={title} aria-modal="true"
+    onCancel={event => { event.preventDefault(); if (!busy) close() }}
+    onKeyDown={event => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!busy) close()
+      }
+      if (event.key !== 'Tab') return
+      const buttons = event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled)')
+      const first = buttons[0], last = buttons[buttons.length - 1]
+      if (!first || document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        const next = event.shiftKey ? last : first
+        next?.focus()
+      }
+    }}>
+    <div className="mea-modal-head"><h2>{title}</h2><button aria-label="Close" disabled={busy} onClick={close}><X /></button></div>
+    <div className="grocery-dialog-body">{children}</div>
+  </dialog>
+}
+
+function weekRange(week: string) {
+  const date = new Date(week + 'T12:00:00')
+  const format = () => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  const start = format()
+  date.setDate(date.getDate() + 6)
+  return { label: start + ' – ' + format(), end: localDateISO(date) }
+}
+
+function snapshotKey(items: GroceryItem[]) {
+  // Subscription order is not part of a cleanup proposal's identity.
+  return JSON.stringify(items.map(i => [i.id, i.name, i.quantity, i.unit, i.manualSection, i.isManual,
+    i.isChecked, i.needThisTrip, i.sourceRecipeIDs]).sort(([a], [b]) => String(a).localeCompare(String(b))))
+}
+
+function planKey(plan: Plan) {
+  return JSON.stringify([normalizePlanned(plan?.plannedRecipeIDs), plan?.cookedRecipeIDs ?? []])
+}
+
+// The existing local timestamp has no owner. Only redisplay a value witnessed
+// in this authenticated session, never an unowned timestamp on a shared device.
+const witnessedCleanup = new WeakMap<Shopper, string>()
+
 export default function GroceryPage() {
-  const { user } = useAuth()
-  const { metas, recipes, recipesLoading, recipesError, requestCatalog } = useAppData()
+  const { user, loading } = useAuth()
+  if (loading) return <div className="grocery-page grocery-loading" role="status">Loading grocery list…</div>
+  if (!user) return <SignInPrompt title="Grocery" message="Sign in to view your grocery list" />
+  return <GrocerySession key={user.uid} user={user} />
+}
+
+function GrocerySession({ user }: { user: Shopper }) {
+  const [error, setError] = useState('')
+  if (error) return <div className="grocery-page grocery-loading">
+    <LoadingErrorRetry loading={false} error={error} retry={() => setError('')}
+      errorPrefix="Couldn’t load your grocery list.">{null}</LoadingErrorRetry>
+  </div>
+  return <ShoppingList user={user} fail={setError} />
+}
+
+function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) => void }) {
+  const { metas, recipes, recipesLoading, recipesError, requestCatalog, metasError, metasLoading, refetchMetas } = useAppData()
+  const live = useRef(false)
+  useLayoutEffect(() => {
+    live.current = true
+    return () => { live.current = false }
+  }, [])
+  const locks = useRef(new Set<string>())
+  const [pending, setPending] = useState(new Set<string>())
+  async function run(key: string, action: () => Promise<void>) {
+    const keys = locks.current
+    if (!live.current || keys.has(key) || keys.has('bulk') || (key === 'bulk' && keys.size)) return
+    keys.add(key)
+    setPending(new Set(keys))
+    setGroceryError('')
+    setCleanupMessage('')
+    try { await action() }
+    finally {
+      keys.delete(key)
+      if (live.current) setPending(new Set(keys))
+    }
+  }
+  const bulk = pending.has('bulk')
   const [items, setItems] = useState<GroceryItem[]>([])
   const [loading, setLoading] = useState(true)
-  const [snapshotOwner, setSnapshotOwner] = useState<string | null>(null)
-  const [subscriptionError, setSubscriptionError] = useState('')
-  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0)
   const [groceryError, setGroceryError] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set([USUALLY_ON_HAND_SECTION]),
   )
   const [categoryPickerFor, setCategoryPickerFor] = useState<string | null>(null)
-  // Viewport-fixed coords for the category menu — it's portaled to <body> so the
-  // category tile's overflow-hidden can't clip it (small tiles cut it off before).
-  const [pickerStyle, setPickerStyle] = useState<CSSProperties | null>(null)
-  const categoryTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const categoryMenuRef = useRef<HTMLDivElement | null>(null)
+  const [pantry, setPantry] = useState(false)
+  const [savedState, setSavedState] = useState<'loading' | 'error' | 'ready'>('loading')
+  const savedVersion = useRef(0)
+  const remainingButton = useRef<HTMLButtonElement>(null)
+  const addInput = useRef<HTMLInputElement>(null)
+  const [context, setContext] = useState<ReviewContext | null>(null)
+  const review = context?.review
+  const attempt = useRef<symbol | null>(null)
   const [cleanupLoading, setCleanupLoading] = useState(false)
   const [cleanupPlan, setCleanupPlan] = useState<{ uid: string; plan: GroceryCleanupPlan } | null>(null)
   const cleanupChanges = cleanupPlan?.uid === user?.uid ? cleanupPlan?.plan.changes ?? null : null
   const [cleanupMessage, setCleanupMessage] = useState('')
-  const cleanupOwner = useRef(user?.uid)
-  useLayoutEffect(() => { cleanupOwner.current = user?.uid; }, [user?.uid])
   const [rejectedChanges, setRejectedChanges] = useState<Set<number>>(new Set())
   const [applyingCleanup, setApplyingCleanup] = useState(false)
   const [showAddItem, setShowAddItem] = useState(false)
@@ -103,13 +237,10 @@ export default function GroceryPage() {
   const [newItemUnit, setNewItemUnit] = useState('')
   const [newItemCategory, setNewItemCategory] = useState<GroceryCategory>('Other')
   const [addingItem, setAddingItem] = useState(false)
-  const [showRebuildConfirm, setShowRebuildConfirm] = useState(false)
-  const [rebuilding, setRebuilding] = useState(false)
-  const [rebuildDone, setRebuildDone] = useState(false)
   const [lastCleaned, setLastCleaned] = useState<Date | null>(null)
   const [savedItems, setSavedItems] = useState<SavedGroceryItem[]>([])
   const [showAutocomplete, setShowAutocomplete] = useState(false)
-  const [confirmClearAll, setConfirmClearAll] = useState(false)
+  const [clearSnapshot, setClearSnapshot] = useState<string | null>(null)
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   const [editingItemName, setEditingItemName] = useState('')
   const [editingItemQuantity, setEditingItemQuantity] = useState('')
@@ -117,8 +248,16 @@ export default function GroceryPage() {
   const [showCheckedItems, setShowCheckedItems] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
   const [recentlyChecked, setRecentlyChecked] = useState<Set<string>>(new Set())
-  const [updatingUsuallyOnHand, setUpdatingUsuallyOnHand] = useState<Set<string>>(new Set())
-  const [updatingNeedThisTrip, setUpdatingNeedThisTrip] = useState<Set<string>>(new Set())
+  const latest = useRef(items)
+  const listKey = useMemo(() => snapshotKey(items), [items])
+  // Compare the catalog and personal content only during rebuild review.
+  const catalog = useRef({ recipes, metas, metasLoading, metasError })
+  useLayoutEffect(() => { catalog.current = { recipes, metas, metasLoading, metasError } })
+  const currentInputs = useRef(listKey)
+  useLayoutEffect(() => {
+    latest.current = items
+    currentInputs.current = listKey
+  }, [items, listKey])
 
   // The provider already owns catalog/metadata reads. Resolve associations only
   // in memory, using the actual document ID (legacy recipeID can differ).
@@ -153,7 +292,7 @@ export default function GroceryPage() {
   }
 
   const saveEditItem = async () => {
-    if (!user || !editingItemId) return
+    if (!editingItemId) return
     const newName = editingItemName.trim()
     if (!newName) { cancelEditItem(); return }
     setGroceryError('')
@@ -165,14 +304,16 @@ export default function GroceryPage() {
         unit: editingItemUnit.trim(),
         updatedAt: serverTimestamp(),
       })
-      cancelEditItem()
+      if (live.current) cancelEditItem()
     } catch (e) {
+      if (!live.current) return
       console.error('Failed to save item:', e)
       setGroceryError('Couldn’t save the item changes — try again.')
     }
   }
 
   const cancelEditItem = () => {
+    restoreEdit.current = !!editingItemId
     setEditingItemId(null)
     setEditingItemName('')
     setEditingItemQuantity('')
@@ -180,60 +321,54 @@ export default function GroceryPage() {
   }
 
   useEffect(() => {
-    if (!confirmClearAll) return
-    const timer = setTimeout(() => setConfirmClearAll(false), 5000)
-    return () => clearTimeout(timer)
-  }, [confirmClearAll])
-
-  useEffect(() => {
-    setItems([])
-    setSnapshotOwner(null)
-    setRecentlyChecked(new Set())
-    setCleanupPlan(null)
-    setRejectedChanges(new Set())
-    setCleanupMessage('')
-    if (!user) { setLoading(false); setSubscriptionError(''); return }
-    setLoading(true)
-    setSubscriptionError('')
     let active = true
-    const owner = user.uid
-    const unsub = subscribeGroceryItems(owner, data => {
-      if (!active) return
-      setSnapshotOwner(owner)
-      setItems(data)
-      if (data.length) requestCatalog?.()
-      setLoading(false)
-      setSubscriptionError('')
-    }, error => {
-      if (!active) return
-      setSnapshotOwner(owner)
-      setSubscriptionError(error.message || 'The grocery list stopped updating')
-      setLoading(false)
-    })
-    return () => { active = false; unsub() }
-  }, [user, subscriptionAttempt, requestCatalog])
+    let stop: (() => void) | undefined
+    const denied = () => {
+      if (!active || !live.current) return
+      active = false
+      live.current = false
+      fail('Check your access and try again.')
+    }
+    try {
+      stop = subscribeGroceryItems(user.uid, data => {
+        if (!active || !live.current) return
+        // A writer can resume before React commits this subscription update.
+        currentInputs.current = snapshotKey(data)
+        setItems(data)
+        if (data.length) requestCatalog?.()
+        setLoading(false)
+      }, denied)
+    } catch { denied() }
+    return () => { active = false; stop?.() }
+  }, [user.uid, requestCatalog, fail])
+
+  const loadSaved = useCallback(async () => {
+    const version = ++savedVersion.current
+    try {
+      const data = await getSavedGroceryItems(user.uid)
+      if (!live.current || version !== savedVersion.current) return
+      setSavedItems(data)
+      setSavedState('ready')
+    } catch {
+      if (live.current && version === savedVersion.current) {
+        setSavedItems([])
+        setSavedState('error')
+      }
+    }
+  }, [user.uid])
 
   useEffect(() => {
-    const stored = localStorage.getItem('mea-grocery-last-cleaned')
-    if (stored) setLastCleaned(new Date(parseInt(stored)))
-  }, [])
+    if (!live.current) return
+    void loadSaved()
+    try {
+      const stamp = localStorage.getItem('mea-grocery-last-cleaned')
+      if (stamp && witnessedCleanup.get(user) === stamp) setLastCleaned(new Date(Number(stamp)))
+    } catch { /* storage is optional */ }
+  }, [loadSaved, user])
 
-  useEffect(() => {
-    if (!user) return
-    getSavedGroceryItems(user.uid).then(setSavedItems).catch(e => {
-      console.error('Failed to load saved grocery items:', e)
-      setGroceryError('Couldn’t load your previously added items.')
-    })
-  }, [user])
-
-  const savedIdentityLookup = useMemo(
-    () => buildSavedGroceryIdentityLookup(savedItems),
-    [savedItems],
-  )
-
+  const savedIdentityLookup = useMemo(() => buildSavedGroceryIdentityLookup(savedItems), [savedItems])
   const { categories: grouped, usuallyOnHand: usuallyOnHandItems } = useMemo(() => {
-    const visible = items.filter(item => showCheckedItems || !item.isChecked || recentlyChecked.has(item.id))
-    const sections = deriveGrocerySections(visible, savedItems, true)
+    const sections = deriveGrocerySections(items, savedItems, true)
     const compareNames = (a: GroceryItem, b: GroceryItem) =>
       extractIngredientName(a.name).toLowerCase().localeCompare(extractIngredientName(b.name).toLowerCase())
     Object.values(sections.categories).forEach(sectionItems => {
@@ -244,42 +379,43 @@ export default function GroceryPage() {
     })
     sections.usuallyOnHand.sort(compareNames)
     return sections
-  }, [items, savedItems, showCheckedItems, recentlyChecked])
+  }, [items, savedItems])
 
   const uncheckedCount = items.filter(i => !i.isChecked).length
-  const checkedCount = items.filter(i => i.isChecked).length
-  const visibleItemCount = items.filter(item => showCheckedItems || !item.isChecked || recentlyChecked.has(item.id)).length
+  const checkedCount = items.length - uncheckedCount
+  const skipped = usuallyOnHandItems.filter(i => !i.isChecked).length
+  const remaining = uncheckedCount - skipped
+  const preferencesReady = savedState === 'ready'
 
   const toggleItem = async (item: GroceryItem) => {
-    if (!user) return
     setGroceryError('')
     setRecentlyChecked(previous => { const next = new Set(previous); if (item.isChecked) next.delete(item.id); else next.add(item.id); return next })
     try {
       const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', item.id)
       await updateDoc(ref, { isChecked: !item.isChecked })
     } catch {
+      if (!live.current) return
       setRecentlyChecked(previous => { const next = new Set(previous); if (item.isChecked) next.add(item.id); else next.delete(item.id); return next })
       setGroceryError(`Couldn’t update “${item.name}” — try again.`)
     }
   }
 
   const deleteItem = async (item: GroceryItem) => {
-    if (!user || item.id.includes('/')) return
+    if (item.id.includes('/')) return
     setGroceryError('')
     try {
       await deleteDoc(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', item.id))
     } catch {
+      if (!live.current) return
       setGroceryError(`Couldn’t delete “${item.name}” — try again.`)
     }
   }
 
   const updateUsuallyOnHandPreference = async (item: GroceryItem) => {
-    if (!user) return
     const identity = groceryIdentity(item.name)
-    if (!identity || updatingUsuallyOnHand.has(identity)) return
+    if (!identity || !preferencesReady) return
     const nextValue = !isUsuallyOnHand(item, savedIdentityLookup)
-    setGroceryError('')
-    setUpdatingUsuallyOnHand(previous => new Set(previous).add(identity))
+    savedVersion.current++
 
     try {
       // Marking the durable preference means "normally have this", so clear
@@ -288,9 +424,14 @@ export default function GroceryPage() {
       // corrupted.
       if (nextValue) {
         await setGroceryItemNeedThisTrip(user.uid, item.id, false)
+        if (!live.current) return
         setItems(previous => previous.map(candidate =>
           candidate.id === item.id ? { ...candidate, needThisTrip: false } : candidate,
         ))
+      }
+      if (!latest.current.some(i => i.id === item.id && groceryIdentity(i.name) === identity)) {
+        setGroceryError('This item changed. Review it before updating your preference.')
+        return
       }
       const savedItem = await setSavedGroceryItemUsuallyOnHand(
         user.uid,
@@ -298,6 +439,8 @@ export default function GroceryPage() {
         getCategory(item),
         nextValue,
       )
+      if (!live.current) return
+      savedVersion.current++
       setSavedItems(previous => {
         let found = false
         const updated = previous.map(candidate => {
@@ -314,119 +457,75 @@ export default function GroceryPage() {
       if (!nextValue && item.needThisTrip === true) {
         try {
           await setGroceryItemNeedThisTrip(user.uid, item.id, false)
+          if (!live.current) return
           setItems(previous => previous.map(candidate =>
             candidate.id === item.id ? { ...candidate, needThisTrip: false } : candidate,
           ))
         } catch (error) {
+          if (!live.current) return
           console.error('Failed to clear inactive Need This Trip metadata:', error)
           setGroceryError(`“${item.name}” is no longer Usually On Hand, but its inactive trip marker couldn’t be cleared.`)
         }
       }
     } catch (error) {
+      if (!live.current) return
       console.error('Failed to update Usually On Hand preference:', error)
       setGroceryError(`Couldn’t update “${item.name}” — try again.`)
-    } finally {
-      setUpdatingUsuallyOnHand(previous => {
-        const next = new Set(previous)
-        next.delete(identity)
-        return next
-      })
     }
   }
 
   const updateNeedThisTrip = async (item: GroceryItem, needThisTrip: boolean) => {
-    if (!user || updatingNeedThisTrip.has(item.id)) return
-    setGroceryError('')
-    setUpdatingNeedThisTrip(previous => new Set(previous).add(item.id))
     try {
       await setGroceryItemNeedThisTrip(user.uid, item.id, needThisTrip)
+      if (!live.current) return
       setItems(previous => previous.map(candidate =>
         candidate.id === item.id ? { ...candidate, needThisTrip } : candidate,
       ))
     } catch (error) {
+      if (!live.current) return
       console.error('Failed to update Need This Trip:', error)
       setGroceryError(`Couldn’t update “${item.name}” — try again.`)
-    } finally {
-      setUpdatingNeedThisTrip(previous => {
-        const next = new Set(previous)
-        next.delete(item.id)
-        return next
-      })
     }
   }
 
-  // Dismiss the category menu on scroll/resize/Escape or a click outside it — the
-  // menu is position:fixed (portaled), so it must close rather than float away.
-  useEffect(() => {
-    if (!categoryPickerFor) return
-    const close = () => setCategoryPickerFor(null)
-    categoryMenuRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); categoryTriggerRef.current?.focus() } }
-    const onPointer = (e: Event) => {
-      if (!(e.target as HTMLElement).closest?.('[data-cat-picker]')) close()
-    }
-    window.addEventListener('scroll', close, true)
-    window.addEventListener('resize', close)
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('pointerdown', onPointer, true)
-    return () => {
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pointerdown', onPointer, true)
-    }
-  }, [categoryPickerFor])
-
   const setManualCategory = async (itemId: string, category: GroceryCategory | null) => {
-    if (!user) return
     setGroceryError('')
     try {
       const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', itemId)
       await updateDoc(ref, { manualSection: category || null })
-      setCategoryPickerFor(null)
+      if (live.current) setCategoryPickerFor(null)
     } catch {
+      if (!live.current) return
       setGroceryError('Couldn’t change that item’s category — try again.')
     }
   }
 
-  const clearChecked = async () => {
-    if (!user) return
-    setGroceryError('')
+  async function clear(all: boolean) {
+    if (all && clearSnapshot !== listKey) return
+    const operations = items.filter(item => all || item.isChecked).map<FirestoreBatchOperation>(item => batch => {
+      if (!live.current) throw new Error('Session ended')
+      batch.delete(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', item.id))
+    })
     try {
-      const operations = items
-        .filter(item => item.isChecked)
-        .map<FirestoreBatchOperation>(item => batch => {
-          batch.delete(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', item.id))
-        })
       await commitFirestoreBatches(db, operations)
+      if (live.current) setRecentlyChecked(new Set())
     } catch {
-      setGroceryError('Couldn’t clear the checked items — try again.')
-    }
-  }
-
-  const clearAll = async () => {
-    if (!user) return
-    setGroceryError('')
-    try {
-      const operations = items.map<FirestoreBatchOperation>(item => batch => {
-        batch.delete(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', item.id))
-      })
-      await commitFirestoreBatches(db, operations)
-      setConfirmClearAll(false)
-    } catch {
-      setGroceryError('Couldn’t clear the grocery list — try again.')
+      if (live.current) setGroceryError('Couldn’t finish clearing the list. Some items may already be removed. Review before retrying.')
+    } finally {
+      if (live.current) setClearSnapshot(null)
     }
   }
 
   const markCleanupComplete = () => {
     const now = new Date()
     setLastCleaned(now)
+    witnessedCleanup.set(user, String(now.getTime()))
     // Storage availability must not turn a successful save into a retryable failure.
     try { localStorage.setItem('mea-grocery-last-cleaned', now.getTime().toString()) } catch { /* optional local history */ }
   }
 
   const handleAICleanup = async () => {
-    if (!user || cleanupLoading) return
+    if (!live.current || cleanupLoading) return
     setGroceryError('')
     setCleanupMessage('')
     if (!items.some(item => item.isChecked === false)) {
@@ -438,11 +537,12 @@ export default function GroceryPage() {
     setRejectedChanges(new Set())
     try {
       const plan = await requestGroceryCleanup(items, async batch => {
-        if (cleanupOwner.current !== owner) throw new Error('Please sign in again to clean up your grocery list.')
+        if (!live.current) throw new Error('Please sign in again to clean up your grocery list.')
         let token: string
         try { token = await user.getIdToken() } catch {
           throw new Error('Please sign in again to clean up your grocery list.')
         }
+        if (!live.current) throw new Error('Session ended')
         let res: Response
         try {
           res = await fetch('/api/grocery-cleanup', {
@@ -474,43 +574,53 @@ export default function GroceryPage() {
         }
         return data
       })
-      if (cleanupOwner.current !== owner) return
+      if (!live.current) return
+      if (snapshotKey(plan.items) !== snapshotKey(latest.current.filter(i => !i.isChecked))) {
+        setGroceryError('Your list changed. Review it and run cleanup again.')
+        return
+      }
       if (plan.changes.length) setCleanupPlan({ uid: owner, plan })
       else {
         setCleanupMessage('No items need cleanup.')
         markCleanupComplete()
       }
     } catch (error) {
-      if (cleanupOwner.current === owner) {
+      if (live.current) {
         setGroceryError(error instanceof Error ? error.message : 'Cleanup could not be completed safely. Please try again.')
       }
     } finally {
-      setCleanupLoading(false)
+      if (live.current) setCleanupLoading(false)
     }
   }
 
   const applyCleanup = async () => {
-    if (!user || !cleanupPlan || cleanupPlan.uid !== user.uid || applyingCleanup) return
+    if (!cleanupPlan || cleanupPlan.uid !== user.uid || applyingCleanup) return
     const owner = user.uid
     setApplyingCleanup(true)
     setGroceryError('')
     setCleanupMessage('')
     try {
+      if (snapshotKey(cleanupPlan.plan.items) !== snapshotKey(latest.current.filter(i => !i.isChecked))) {
+        setGroceryError('Your list changed. Review it and run cleanup again.')
+        return
+      }
       await applyGroceryCleanup(owner, cleanupPlan.plan, rejectedChanges)
-      if (cleanupOwner.current !== owner) return
+      if (!live.current) return
       markCleanupComplete()
       setCleanupMessage('Cleanup changes saved.')
     } catch (error) {
-      if (cleanupOwner.current === owner) {
+      if (live.current) {
         setGroceryError(error instanceof GroceryCleanupApplyError
           ? error.message
           : 'Cleanup changes could not be fully saved. Please review the list and run cleanup again.')
       }
     } finally {
       // A failed or partially saved plan must never be replayed against newer data.
-      setCleanupPlan(null)
-      setRejectedChanges(new Set())
-      setApplyingCleanup(false)
+      if (live.current) {
+        setCleanupPlan(null)
+        setRejectedChanges(new Set())
+        setApplyingCleanup(false)
+      }
     }
   }
 
@@ -520,9 +630,10 @@ export default function GroceryPage() {
   const aiParseLine = async (
     line: string,
   ): Promise<{ quantity: string; unit: string; name: string } | null> => {
-    if (!user) return null
+    if (line.length > 1000) return null
     try {
       const token = await user.getIdToken()
+      if (!live.current) return null
       const res = await fetch('/api/grocery-cleanup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -544,7 +655,7 @@ export default function GroceryPage() {
   }
 
   const handleAddItem = async () => {
-    if (!user || !newItemName.trim()) return
+    if (!newItemName.trim()) return
     setAddingItem(true)
     setGroceryError('')
     const typedName = newItemName.trim()
@@ -562,6 +673,7 @@ export default function GroceryPage() {
     let parsed = parseIngredient(typedName)
     if (parsed.confidence === 'low' && !(typedQty && typedUnit)) {
       const ai = await aiParseLine(typedName)
+      if (!live.current) return
       if (ai) parsed = { ...ai, confidence: 'high' }
     }
     const prepared = prepareGroceryItem({
@@ -583,7 +695,7 @@ export default function GroceryPage() {
       // items are managed by rebuild and must not absorb manual quantities, so we
       // never merge across that boundary (a near-duplicate is safer than a lost
       // quantity). No exact match → add a new line.
-      const target = items.find(
+      const target = latest.current.find(
         it => it.isManual && !it.id.includes('/') && normalizeNoun(it.name) === noun,
       )
       if (target) {
@@ -617,27 +729,54 @@ export default function GroceryPage() {
           updatedAt: serverTimestamp(),
         })
       }
+      if (!live.current) return
       setNewItemName('')
       setNewItemQty('')
       setNewItemUnit('')
       setNewItemCategory('Other')
       setShowAddItem(false)
     } catch (e) {
+      if (!live.current) return
       console.error('Add item error:', e)
       setGroceryError('Couldn’t add that item — try again.')
       return
     } finally {
-      setAddingItem(false)
+      if (live.current) setAddingItem(false)
     }
-    // Save the cleaned item name to savedGroceryItems in the background — must
-    // not block form flow.
-    upsertSavedGroceryItem(user.uid, finalName, category)
-      .then(() => getSavedGroceryItems(user.uid))
-      .then(setSavedItems)
-      .catch(e => {
-        console.error('Failed to save grocery item to saved list:', e)
-        setGroceryError('The item was added, but it couldn’t be saved for quick reuse.')
+    if (!live.current) return
+    addInput.current?.focus({ preventScroll: true })
+    void remember(finalName, category)
+  }
+
+  async function remember(name: string, category: GroceryCategory) {
+    try {
+      await upsertSavedGroceryItem(user.uid, name, category)
+      if (live.current) await loadSaved()
+    } catch {
+      if (live.current) setGroceryError('The item was added, but it couldn’t be saved for quick reuse.')
+    }
+  }
+
+  async function changeShortcut(saved: SavedGroceryItem, remove: boolean) {
+    try {
+      if (remove) {
+        await deleteSavedGroceryItem(user.uid, saved.id)
+        if (!live.current) return
+        savedVersion.current++
+        setSavedItems(previous => previous.filter(s => s.id !== saved.id))
+        return
+      }
+      const id = saved.name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 80) + '-' + Date.now()
+      await setDoc(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', id), {
+        id, name: saved.name, quantity: '', unit: '', isChecked: false, isManual: true,
+        manualSection: saved.defaultCategory, sourceRecipeIDs: [],
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       })
+      if (live.current) void remember(saved.name, saved.defaultCategory)
+    } catch {
+      if (live.current) setGroceryError(remove ? `Couldn’t remove “${saved.name}” from saved items — try again.` :
+        `Couldn’t quick-add “${saved.name}” — try again.`)
+    }
   }
 
   const toggleCollapse = (cat: string) => {
@@ -648,679 +787,430 @@ export default function GroceryPage() {
     })
   }
 
-  const handleRebuildGrocery = async () => {
-    if (!user) return
-    setRebuilding(true)
-    setShowRebuildConfirm(false)
-    setGroceryError('')
+  const [week, setWeek] = useState(() => weekIDFromDate(new Date()))
+  const changed = context && (context.review.week !== week || context.review.inputs !== listKey ||
+    !matchesReview(context, { recipes, metas, metasLoading, metasError }))
+  const unavailable = review?.recipes.includes(null)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>
+    function refresh() {
+      clearTimeout(timer)
+      const now = new Date()
+      setWeek(weekIDFromDate(now))
+      const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = setTimeout(refresh, tomorrow.getTime() - now.getTime())
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('pageshow', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('pageshow', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  function closeReview() {
+    attempt.current = null
+    setContext(null)
+  }
+
+  // The UID-keyed session owns both refs. A returning UID gets a new mount.
+  function active(token: symbol) {
+    return live.current && attempt.current === token
+  }
+
+  function ensureCurrent(token: symbol, expectedWeek: string, inputs: string) {
+    if (!active(token) || weekIDFromDate(new Date()) !== expectedWeek || currentInputs.current !== inputs ||
+      catalog.current.metasLoading || catalog.current.metasError) throw new Error(stale)
+  }
+
+  async function previewRebuild() {
+    const token = Symbol()
+    attempt.current = token
     try {
-      const currentWeekID = weekIDFromDate(new Date())
-      const plan = await getWeekPlan(user.uid, currentWeekID)
-      const recipeIDs = plan?.plannedRecipeIDs || []
-      await rebuildGroceryFromPlan(user.uid, recipeIDs, getRecipeById, parseRecipeContent, metas)
-      setRebuildDone(true)
-      setTimeout(() => setRebuildDone(false), 2000)
+      ensureCurrent(token, week, listKey)
+      const plan = await getWeekPlan(user.uid, week)
+      ensureCurrent(token, week, listKey)
+      if (plan && plan.weekID !== week) throw new Error(stale)
+
+      // Resolve each document once and preserve normalized plan order, including repeats.
+      const ids = normalizePlanned(plan?.plannedRecipeIDs).map(entry => entry.recipeID)
+      const shared = new Map<string, SharedRecipe>()
+      await Promise.all([...new Set(ids)].map(async id => {
+        if (!id || typeof id !== 'string') throw new Error(stale)
+        const recipe = recipes.find(r => r.id === id) ?? await getRecipeById(id)
+        if (!recipe) return
+        if (recipe.id !== id) throw new Error(stale)
+        shared.set(id, { id, title: recipe.title, content: recipe.content })
+      }))
+      ensureCurrent(token, week, listKey)
+      const resolved = ids.map(id => {
+        const recipe = shared.get(id)
+        return recipe ? effectiveRecipe(recipe, metas) : null
+      })
+      const next: ReviewContext = {
+        attempt: token, shared, review: { week, plan, inputs: listKey, recipes: resolved },
+      }
+      if (!matchesReview(next, catalog.current)) throw new Error(stale)
+      setContext(next)
     } catch (error) {
-      setGroceryError(error instanceof Error ? error.message : 'Couldn’t rebuild the grocery list. Try again.')
-    } finally {
-      setRebuilding(false)
+      if (active(token)) setGroceryError(error instanceof Error && error.message === stale ? stale :
+        'Couldn’t load this week’s plan. Try the preview again.')
     }
   }
 
-  if (!user) {
-    return <SignInPrompt title="Grocery" message="Sign in to view your grocery list" />
+  async function confirmRebuild() {
+    if (!context || !review || changed || unavailable || !active(context.attempt)) return
+    const token = context.attempt
+    const assertCurrent = (observed?: GroceryItem[]) => {
+      ensureCurrent(token, review.week, review.inputs)
+      if (!matchesReview(context, catalog.current) ||
+        (observed && snapshotKey(observed) !== review.inputs)) throw new Error(stale)
+    }
+    try {
+      assertCurrent()
+      const fresh = await getWeekPlan(user.uid, review.week)
+      assertCurrent()
+      if ((fresh && fresh.weekID !== review.week) || planKey(fresh) !== planKey(review.plan)) throw new Error(stale)
+      await rebuildGroceryFromPlan(user.uid, review.plan?.plannedRecipeIDs ?? [], async id => {
+        assertCurrent()
+        const recipe = await getRecipeById(id)
+        assertCurrent()
+        if (!recipe) return null
+        const expected = review.recipes.find(row => row?.recipeID === id)
+        // The writer applies the metadata passed at confirmation. Check its body
+        // too if the provider published equivalent overrides during this read.
+        if (!expected || !matchesRecipe(expected, recipe, catalog.current.metas) ||
+          (metas[id]?.overrides?.content || recipe.content) !== expected.content) throw new Error(stale)
+        return recipe
+      }, parseRecipeContent, metas, assertCurrent)
+      // Acknowledgement can follow the batch's own snapshot. Only check ownership now.
+      if (active(token)) {
+        setRecentlyChecked(new Set())
+        setCleanupMessage('Recipe items rebuilt.')
+      }
+    } catch (error) {
+      if (active(token)) setGroceryError(error instanceof Error ? error.message : 'Couldn’t rebuild the grocery list. Try again.')
+    } finally {
+      if (active(token)) closeReview()
+    }
   }
 
-  if (loading || snapshotOwner !== user.uid || subscriptionError) {
-    return (
-      <div className="grocery-page grocery-loading">
-      <LoadingErrorRetry
-        loading={loading || snapshotOwner !== user.uid}
-        error={subscriptionError}
-        retry={() => setSubscriptionAttempt(attempt => attempt + 1)}
-        loadingLabel="Loading grocery list…"
-        errorPrefix="Couldn’t load your grocery list."
-        className="min-h-[60vh]"
-      >
-        {null}
-      </LoadingErrorRetry>
-      </div>
-    )
+  function selectView(all: boolean) {
+    setRecentlyChecked(new Set())
+    setShowCheckedItems(all)
+    setActionsFor(null)
+    cancelEditItem()
   }
 
-  return (
-    <div className="grocery-page"><div className="grocery-inner">
-      {/* Header */}
-      <div className="flex items-start justify-between mb-6">
-        <div>
-          <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">Grocery</h1>
-          <p className="text-faint text-sm font-body">
-            {uncheckedCount} item{uncheckedCount !== 1 ? 's' : ''} remaining
-            {checkedCount > 0 && ` · ${checkedCount} checked`}
-          </p>
-        </div>
+  function dismissAdd() {
+    setShowAutocomplete(false)
+    setShowAddItem(false)
+    setNewItemName('')
+    setNewItemQty('')
+    setNewItemUnit('')
+    setNewItemCategory('Other')
+    addInput.current?.focus()
+  }
 
+  const focusFallback = useRef<HTMLElement | null>(null)
+  const editOpener = useRef<HTMLButtonElement | null>(null)
+  const restoreEdit = useRef(false)
+  useLayoutEffect(() => {
+    if (restoreEdit.current && !editingItemId) {
+      restoreEdit.current = false
+      if (document.activeElement === document.body) editOpener.current?.focus({ preventScroll: true })
+    }
+    const old = focusFallback.current
+    if (old && !old.isConnected && document.activeElement === document.body) {
+      remainingButton.current?.focus({ preventScroll: true })
+    }
+  })
+
+  if (loading) return <div className="grocery-page grocery-loading">
+    <LoadingErrorRetry loading error={null} retry={() => {}} loadingLabel="Loading grocery list…" className="min-h-[60vh]">{null}</LoadingErrorRetry>
+  </div>
+
+  const range = weekRange(week)
+  const picker = items.find(item => item.id === categoryPickerFor)
+  const notice = groceryError ? <p role="alert">{groceryError}</p> : cleanupMessage && <p role="status">{cleanupMessage}</p>
+  const savedNotice = !preferencesReady && (savedState === 'error'
+    ? <div role="alert">Couldn’t load saved items. Showing all unchecked groceries.
+      <button onClick={() => { setSavedState('loading'); void loadSaved() }}>Retry</button></div>
+    : <p role="status">Loading preferences. Showing all unchecked groceries.</p>)
+
+  function preferenceActions(item: GroceryItem) {
+    const preferred = isUsuallyOnHand(item, savedIdentityLookup)
+    const key = 'preference:' + groceryIdentity(item.name)
+    const disabled = !preferencesReady || bulk || pending.has(key) || pending.has('item:' + item.id)
+    return <>
+      <button disabled={disabled} aria-pressed={preferred}
+        aria-label={preferred ? `Remove ${item.name} from Usually On Hand` : `Mark ${item.name} as Usually On Hand`}
+        onClick={() => void run(key, () => updateUsuallyOnHandPreference(item))}>
+        <House size={17} />{preferred ? 'Remove preference' : 'Usually on hand'}
+      </button>
+      {preferred && <button disabled={disabled}
+        aria-label={item.needThisTrip ? `Usually Have ${item.name}` : `Need ${item.name} This Trip`}
+        onClick={() => void run(key, () => updateNeedThisTrip(item, !item.needThisTrip))}>
+        {item.needThisTrip ? 'Usually Have This' : 'Need This Trip'}
+      </button>}
+    </>
+  }
+
+  const reviewing = cleanupLoading || pending.has('preview')
+  function renderRow(item: GroceryItem) {
+    const open = actionsFor === item.id
+    const key = 'item:' + item.id
+    const saving = pending.has(key) || pending.has('preference:' + groceryIdentity(item.name))
+    const disabled = saving || bulk
+    const recent = item.isChecked && !showCheckedItems
+    const source = recipeSources.get(item.id)!
+    const links = <GroceryRecipeSources ingredientName={item.name} isManual={item.isManual}
+      {...source} catalogState={recipeCatalogState} />
+    const editing = editingItemId === item.id
+    const number = editing ? parseQuantityNumber(editingItemQuantity || '0') : null
+    return <div key={item.id} className="grocery-row" aria-busy={saving}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !open) return
+        if (editing) cancelEditItem()
+        else setActionsFor(null)
+        event.currentTarget.querySelector<HTMLButtonElement>('.grocery-more')?.focus()
+      }}>
+      <label className="grocery-check">
+        <input type="checkbox" checked={item.isChecked} aria-disabled={disabled}
+          aria-label={`Mark ${item.name} ${item.isChecked ? 'unchecked' : 'checked'}`}
+          onChange={() => { if (!disabled) void run(key, () => toggleItem(item)) }} />
+        <span>{[item.quantity, item.unit, item.name].filter(Boolean).join(' ')}</span>
+        {saving ? <small role="status">Saving…</small> : recent && <small>Undo</small>}
+      </label>
+      <div className="grocery-desktop">{links}</div>
+      <button className="grocery-more" aria-label={`More actions for ${item.name}`} aria-expanded={open}
+        onClick={() => { cancelEditItem(); setActionsFor(open ? null : item.id) }}><Ellipsis /></button>
+      {open && <div className="grocery-row-actions">
+        {editing ? <form onKeyDown={submitOnEnter} onSubmit={e => { e.preventDefault(); void run(key, saveEditItem) }}>
+          <input autoFocus aria-label="Edit item name" placeholder="name" value={editingItemName}
+            onChange={e => setEditingItemName(e.target.value)} />
+          <div className="grocery-line">
+            <button type="button" aria-label="Decrease quantity" disabled={number === null || number < 1}
+              onClick={() => setEditingItemQuantity(String((number ?? 1) - 1))}><Minus /></button>
+            <input aria-label="Edit quantity" placeholder="qty" value={editingItemQuantity} onChange={e => setEditingItemQuantity(e.target.value)} />
+            <button type="button" aria-label="Increase quantity" disabled={number === null}
+              onClick={() => setEditingItemQuantity(String((number ?? 0) + 1))}><Plus /></button>
+            <input aria-label="Edit unit" placeholder="unit" value={editingItemUnit} onChange={e => setEditingItemUnit(e.target.value)} />
+          </div>
+          <button type="submit" className="grocery-primary" disabled={disabled || !editingItemName.trim()}>Save</button>
+          <button type="button" onClick={cancelEditItem}>Cancel</button>
+        </form> : <>
+          {preferenceActions(item)}
+          {!item.id.includes('/') && <>
+            <button disabled={disabled} title="Edit name" aria-label={`Edit ${item.name}`} ref={editOpener} onClick={() => startEditItem(item)}><Pencil size={16} />Edit</button>
+            <button disabled={disabled || reviewing} aria-label={`Change category for ${item.name}`} aria-haspopup="dialog"
+              aria-expanded={categoryPickerFor === item.id} onClick={() => setCategoryPickerFor(item.id)}><Tag size={16} />Category</button>
+            <button disabled={disabled} className="grocery-danger" aria-label={`Remove ${item.name}`}
+              onClick={() => void run(key, () => deleteItem(item))}><Trash2 size={16} />Remove</button>
+          </>}
+          {!!source.sourceCount && <details className="grocery-mobile"><summary>Used in {source.sourceCount}</summary>{links}</details>}
+        </>}
+      </div>}
+    </div>
+  }
+
+  const suggestions = showAutocomplete && newItemName.trim()
+    ? savedItems.filter(s => s.name.toLowerCase().includes(newItemName.trim().toLowerCase())).slice(0, 5) : []
+  const selected = (cleanupChanges?.length ?? 0) - rejectedChanges.size
+  const modal = pantry || picker || cleanupChanges || review || clearSnapshot
+  return <div className="grocery-page" onFocusCapture={e => { focusFallback.current = e.target }}>
+    <div className="grocery-inner">
+      <div className="grocery-heading">
+        <h1>Grocery list</h1>
+        <Link className="grocery-primary" href="/plan"><ListChecks size={19} />Review plan</Link>
       </div>
-
-      {(groceryError || cleanupMessage) && (
-        <p role={groceryError ? 'alert' : 'status'} className={`text-xs font-body mb-4 rounded-xl border px-3 py-2 ${groceryError ? 'text-red-400 border-red-400/20 bg-red-400/5' : 'text-cream border-border bg-surface'}`}>
-          {groceryError || cleanupMessage}
-        </p>
-      )}
-
-      {/* Add Item button + form */}
-      <div className="mb-4">
-        {showAddItem ? (
-          <div className="bg-surface border border-border rounded-2xl p-4 space-y-3">
-            <p className="text-faint text-xs font-body uppercase tracking-widest">Add Item</p>
-            <div className="grocery-entry-fields flex gap-2">
-              <input
-                aria-label="Quantity"
-                value={newItemQty}
-                onChange={e => setNewItemQty(e.target.value)}
-                placeholder="Qty"
-                className="input-field w-20 shrink-0"
-              />
-              <input
-                aria-label="Unit"
-                value={newItemUnit}
-                onChange={e => setNewItemUnit(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleAddItem()}
-                placeholder="Unit"
-                className="input-field w-20 shrink-0"
-              />
-              <div className="relative flex-1">
-                <input
-                  aria-label="Item name"
-                  value={newItemName}
-                  onChange={e => {
-                    setNewItemName(e.target.value)
-                    setShowAutocomplete(e.target.value.length > 0)
-                  }}
-                  onKeyDown={e => e.key === 'Enter' && handleAddItem()}
-                  onBlur={() => setTimeout(() => setShowAutocomplete(false), 150)}
-                  onFocus={() => newItemName.length > 0 && setShowAutocomplete(true)}
-                  placeholder="Item name"
-                  className="input-field w-full"
-                  autoFocus
-                />
-                {showAutocomplete && newItemName.length > 0 && (() => {
-                  const matches = savedItems
-                    .filter(s => s.name.toLowerCase().includes(newItemName.toLowerCase()))
-                    .slice(0, 5)
-                  if (!matches.length) return null
-                  return (
-                    <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-surface border border-border rounded-xl shadow-lg overflow-hidden">
-                      {matches.map(s => (
-                        <button
-                          key={s.id}
-                          onMouseDown={e => {
-                            e.preventDefault()
-                            setNewItemName(s.name)
-                            setNewItemCategory(s.defaultCategory)
-                            setShowAutocomplete(false)
-                          }}
-                          className="w-full flex items-center gap-2 px-3 py-2 text-sm font-body text-cream hover:bg-card transition-colors"
-                        >
-                          <span>{CATEGORY_EMOJI[s.defaultCategory]}</span>
-                          <span className="truncate">{s.name}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )
-                })()}
-              </div>
+      <div className="grocery-shop">
+        <p className="grocery-hint">One list for all weeks. In Plan, add ingredients from a meal or add all uncooked meals.</p>
+        {!modal && notice}
+        <form className="grocery-add" onSubmit={event => { event.preventDefault(); void run('add', handleAddItem) }}
+          onKeyDown={event => {
+            submitOnEnter(event)
+            if (event.key !== 'Escape') return
+            if (suggestions.length) setShowAutocomplete(false)
+            else dismissAdd()
+          }}>
+          <div className="grocery-line">
+            <div className="grocery-input" onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setShowAutocomplete(false)
+            }}>
+              <input ref={addInput} aria-label="Item name" placeholder="Add an item" autoComplete="off" readOnly={addingItem}
+                value={newItemName} onChange={e => { setNewItemName(e.target.value); setShowAutocomplete(true) }}
+                onFocus={() => setShowAutocomplete(true)} />
+              {!!suggestions.length && <div className="grocery-suggestions">
+                {suggestions.map(s => <button key={s.id} type="button" onMouseDown={e => e.preventDefault()}
+                  onClick={() => {
+                    setNewItemName(s.name)
+                    setNewItemCategory(s.defaultCategory)
+                    addInput.current?.focus()
+                    setShowAutocomplete(false)
+                  }}>{s.name} · {s.defaultCategory}</button>)}
+              </div>}
             </div>
-            <select
-              aria-label="Item category"
-              value={newItemCategory}
-              onChange={e => setNewItemCategory(e.target.value as GroceryCategory)}
-              className="input-field w-full"
-            >
-              {MANUAL_CATEGORIES.map(c => (
-                <option key={c} value={c}>{CATEGORY_EMOJI[c]} {c}</option>
-              ))}
+            <button className="grocery-primary" type="submit" disabled={bulk || addingItem || !newItemName.trim()}>
+              <Plus size={18} />{addingItem ? 'Adding…' : 'Add'}
+            </button>
+          </div>
+          <button className="grocery-details" type="button" aria-expanded={showAddItem}
+            onClick={() => setShowAddItem(!showAddItem)}>Quantity, unit, category & saved items <ChevronDown size={15} /></button>
+          {!showAddItem && (newItemQty || newItemUnit || newItemCategory !== 'Other') &&
+            <p className="grocery-hint">{newItemQty} {newItemUnit} · {newItemCategory}</p>}
+          {showAddItem && <div className="grocery-fields">
+            <div className="grocery-line">
+              <input aria-label="Quantity" value={newItemQty} onChange={e => setNewItemQty(e.target.value)} placeholder="Qty" />
+              <input aria-label="Unit" value={newItemUnit} onChange={e => setNewItemUnit(e.target.value)} placeholder="Unit" />
+            </div>
+            <select aria-label="Item category" value={newItemCategory} onChange={e => setNewItemCategory(e.target.value as GroceryCategory)}>
+              {MANUAL_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
-            <div className="flex gap-2">
-              <button onClick={() => setShowAddItem(false)} className="btn-ghost flex-1 text-xs">Cancel</button>
-              <button
-                onClick={handleAddItem}
-                disabled={addingItem || !newItemName.trim()}
-                className="btn-primary flex-1 text-xs flex items-center justify-center gap-1.5"
-              >
-                {addingItem ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                Add to list
-              </button>
-            </div>
-
-            {/* Previously added saved items */}
-            {savedItems.length > 0 && (
-              <div>
-                <p className="text-faint text-xs font-body uppercase tracking-widest mb-2">Previously added</p>
-                <div className="max-h-48 overflow-y-auto space-y-1">
-                  {savedItems.map(s => (
-                    <div key={s.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-card/50 transition-colors">
-                      <span className="text-cream text-sm font-body flex-1 truncate">{s.name}</span>
-                      <span className="text-sm shrink-0">{CATEGORY_EMOJI[s.defaultCategory]}</span>
-                      <button
-                        onClick={async () => {
-                          if (!user) return
-                          setGroceryError('')
-                          try {
-                            const sanitizeId = (str: string) => str.replace(/[/\\]/g, '-').replace(/[^a-zA-Z0-9-_]/g, '-').substring(0, 80)
-                            const quickId = sanitizeId(s.name.toLowerCase()) + '-' + Date.now()
-                            const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', quickId)
-                            await setDoc(ref, {
-                              id: quickId,
-                              name: s.name,
-                              quantity: '',
-                              unit: '',
-                              isChecked: false,
-                              isManual: true,
-                              manualSection: s.defaultCategory,
-                              sourceRecipeIDs: [],
-                              createdAt: serverTimestamp(),
-                              updatedAt: serverTimestamp(),
-                            })
-                          } catch (e) {
-                            console.error('Quick-add error:', e)
-                            setGroceryError(`Couldn’t quick-add “${s.name}” — try again.`)
-                            return
-                          }
-                          upsertSavedGroceryItem(user.uid, s.name, s.defaultCategory)
-                            .then(() => getSavedGroceryItems(user.uid))
-                            .then(setSavedItems)
-                            .catch(e => {
-                              console.error('Failed to update saved item:', e)
-                              setGroceryError('The item was added, but its saved shortcut couldn’t be refreshed.')
-                            })
-                        }}
-                        className="text-amber hover:text-amber/80 transition-colors shrink-0 p-1"
-                        title="Add to list" aria-label={`Add ${s.name} to list`}
-                      >
-                        <Plus size={14} />
-                      </button>
-                      <button
-                        onClick={async () => {
-                          if (!user) return
-                          setGroceryError('')
-                          try {
-                            await deleteSavedGroceryItem(user.uid, s.id)
-                            setSavedItems(prev => prev.filter(i => i.id !== s.id))
-                          } catch (e) {
-                            console.error('Failed to delete saved item:', e)
-                            setGroceryError(`Couldn’t remove “${s.name}” from saved items — try again.`)
-                          }
-                        }}
-                        className="text-faint hover:text-red-400 transition-colors shrink-0 p-1"
-                        title="Remove from saved" aria-label={`Remove ${s.name} from saved items`}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  ))}
+            <button type="button" onClick={dismissAdd}>Cancel</button>
+            {!!savedItems.length && <><h3>Previously added · most used first</h3>
+              <div className="grocery-saved">{savedItems.map(s => {
+                const key = 'preference:' + groceryIdentity(s.name)
+                return <div key={s.id} className="grocery-line">
+                  <span>{s.name}</span>
+                  <button type="button" disabled={bulk || pending.has(key)} aria-label={`Add ${s.name} to list`}
+                    onClick={() => void run(key, () => changeShortcut(s, false))}><Plus size={18} /></button>
+                  <button type="button" disabled={bulk || pending.has(key)} aria-label={`Remove ${s.name} from saved items`}
+                    onClick={() => void run(key, () => changeShortcut(s, true))}><Trash2 size={17} /></button>
                 </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <button
-            onClick={() => setShowAddItem(true)}
-            className="grocery-add"
-          >
-            <Plus size={18} />
-            Add item manually
-          </button>
-        )}
-      </div>
+              })}</div></>}
+          </div>}
+        </form>
 
-      <div className="grocery-view-controls">
-        <button onClick={() => { setRecentlyChecked(new Set()); setShowCheckedItems(false) }} aria-pressed={!showCheckedItems}>Remaining</button>
-        <button onClick={() => { setRecentlyChecked(new Set()); setShowCheckedItems(true) }} aria-pressed={showCheckedItems}>All ({items.length})</button>
-      </div>
-
-      {/* Empty state */}
-      {items.length === 0 && (
-        <div className="text-center py-20 border border-border rounded-2xl">
-          <ShoppingCart size={40} className="text-faint mx-auto mb-4" />
-          <p className="font-display text-2xl text-faint font-light mb-2">List is empty</p>
-          <p className="text-faint text-sm font-body">Add recipes to your meal plan to populate your grocery list</p>
-          <Link href="/plan" className="btn-ghost mt-3 inline-flex">Open Meal Plan</Link>
-        </div>
-      )}
-
-      {items.length > 0 && visibleItemCount === 0 && (
-        <div className="text-center py-16 border border-border rounded-2xl">
-          <CheckCheck size={36} className="text-faint mx-auto mb-4" />
-          <p className="font-display text-2xl text-faint font-light mb-2">All items checked</p>
-          <button
-            onClick={() => setShowCheckedItems(true)}
-            className="btn-ghost inline-flex items-center gap-1.5 text-xs"
-          >
-            <ChevronDown size={13} />
-            Show checked ({checkedCount})
+        <div className="grocery-tools">
+          <button aria-haspopup="dialog" disabled={reviewing || bulk} onClick={() => setPantry(true)}><House size={17} />Usually on hand</button>
+          <button aria-disabled={cleanupLoading} disabled={!!pending.size || !items.length} onClick={handleAICleanup} aria-describedby="cleanup-scope">
+            <Sparkles size={17} />{cleanupLoading ? 'Reviewing…' : 'AI clean up list'}
           </button>
         </div>
-      )}
+        <p className="grocery-hint" id="cleanup-scope">AI reviews all {uncheckedCount} unchecked items, including pantry and manual items. You choose what to apply.</p>
+        {lastCleaned && <p className="grocery-hint">Last cleaned {lastCleaned.toLocaleString()}</p>}
+        {!pantry && savedNotice}
 
-      {recipeCatalogState === 'error' && items.length > 0 && (
-        <p className="hidden lg:block mb-4 text-xs font-body text-muted">
+        <div className="grocery-view-controls">
+          <button ref={remainingButton} onClick={() => selectView(false)} aria-pressed={!showCheckedItems}>Remaining ({remaining})</button>
+          <button onClick={() => selectView(true)} aria-pressed={showCheckedItems}>All ({items.length})</button>
+        </div>
+        {!items.length ? <div className="grocery-empty"><h2>List is empty</h2>Add an item above or review your plan.</div>
+          : !showCheckedItems && !remaining && preferencesReady && <div className="grocery-empty" role="status">
+            {skipped ? <p>Nothing left for this trip. {skipped} unchecked in Usually on hand.</p>
+              : <><p>All items checked</p><button onClick={() => selectView(true)}>Show checked ({checkedCount})</button></>}
+          </div>}
+        {recipeCatalogState === 'error' && !!items.length && <p className="grocery-desktop">
           Recipe links are temporarily unavailable. Your grocery list is still usable.
-        </p>
-      )}
-
-      {/* Grouped items */}
-      <div className="space-y-4">
+        </p>}
         {[...GROCERY_CATEGORIES, USUALLY_ON_HAND_SECTION].map(section => {
-          const isUsuallyOnHandSection = section === USUALLY_ON_HAND_SECTION
-          const catItems = isUsuallyOnHandSection
-            ? usuallyOnHandItems
-            : grouped[section as GroceryCategory]
-          if (!catItems.length) return null
-          const isCollapsed = collapsed.has(section)
-          const checkedInCat = catItems.filter(i => i.isChecked).length
-
-          return (
-            <div key={section} className="bg-surface border border-border rounded-2xl overflow-hidden">
-              {/* Category header */}
-              <button
-                onClick={() => toggleCollapse(section)}
-                aria-expanded={!isCollapsed}
-                className="grocery-category-header w-full flex items-center justify-between px-4 py-3 hover:bg-card/50 transition-colors"
-              >
-                <div className="flex items-center gap-2.5">
-                  {isUsuallyOnHandSection
-                    ? <House size={16} className="text-amber" />
-                    : <span className="text-base">{CATEGORY_EMOJI[section as GroceryCategory]}</span>}
-                  <span className="font-body font-medium text-cream text-sm">
-                    {isUsuallyOnHandSection
-                      ? `${USUALLY_ON_HAND_SECTION} (${catItems.length})`
-                      : section}
-                  </span>
-                  {!isUsuallyOnHandSection && (
-                    <span className="text-faint text-xs font-body">
-                      {showCheckedItems && checkedInCat > 0 ? `${checkedInCat}/${catItems.length}` : catItems.length}
-                    </span>
-                  )}
-                </div>
-                <span className="flex items-center justify-end lg:justify-between lg:w-56 xl:w-72 shrink-0">
-                  <span aria-hidden="true" className="hidden lg:inline font-body text-xs text-muted">Used In</span>
-                  {isCollapsed ? <ChevronDown size={14} className="text-faint" /> : <ChevronUp size={14} className="text-faint" />}
-                </span>
-              </button>
-
-              {/* Items */}
-              {!isCollapsed && (
-                <div className="divide-y divide-border/50">
-                  {catItems.map(item => (
-                    <div
-                      key={item.id}
-                      className="grocery-row flex items-center gap-3 px-4 py-3 transition-colors"
-                    >
-                      {/* Checkbox */}
-                      <button
-                        onClick={() => toggleItem(item)}
-                        aria-label={item.isChecked ? `Mark ${item.name} unchecked` : `Mark ${item.name} checked`}
-                        aria-pressed={item.isChecked}
-                        className={`grocery-check rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                          item.isChecked
-                            ? 'bg-amber border-amber'
-                            : 'border-border hover:border-amber/50'
-                        }`}
-                      >
-                        {item.isChecked && <Check size={11} className="text-ink" />}
-                      </button>
-
-                      {/* Name (edit mode or display mode) */}
-                      {editingItemId === item.id ? (
-                        <div className="flex-1 flex items-center gap-1.5 min-w-0">
-                          <input
-                            value={editingItemQuantity}
-                            onChange={e => setEditingItemQuantity(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') saveEditItem()
-                              else if (e.key === 'Escape') cancelEditItem()
-                            }}
-                            placeholder="qty"
-                            className="w-12 shrink-0 bg-card border border-amber/30 rounded-lg px-1.5 py-1 text-sm font-body text-cream outline-none focus:border-amber/60"
-                          />
-                          <input
-                            value={editingItemUnit}
-                            onChange={e => setEditingItemUnit(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') saveEditItem()
-                              else if (e.key === 'Escape') cancelEditItem()
-                            }}
-                            placeholder="unit"
-                            className="w-16 shrink-0 bg-card border border-amber/30 rounded-lg px-1.5 py-1 text-sm font-body text-cream outline-none focus:border-amber/60"
-                          />
-                          <input
-                            value={editingItemName}
-                            onChange={e => setEditingItemName(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') saveEditItem()
-                              else if (e.key === 'Escape') cancelEditItem()
-                            }}
-                            placeholder="name"
-                            autoFocus
-                            className="flex-1 min-w-0 bg-card border border-amber/30 rounded-lg px-2 py-1 text-sm font-body text-cream outline-none focus:border-amber/60"
-                          />
-                          <button
-                            onClick={saveEditItem}
-                            className="text-green-400 hover:text-green-300 transition-colors shrink-0 p-1"
-                            title="Save"
-                          >
-                            <Check size={12} />
-                          </button>
-                          <button
-                            onClick={cancelEditItem}
-                            className="text-faint hover:text-cream transition-colors shrink-0 p-1"
-                            title="Cancel"
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex-1 min-w-0">
-                          <p className={`text-sm font-body ${item.isChecked ? 'text-faint line-through' : 'text-cream'}`}>
-                            {item.quantity && item.unit
-                              ? `${item.quantity} ${item.unit} ${item.name}`
-                              : item.quantity
-                              ? `${item.quantity} ${item.name}`
-                              : item.name}
-                          </p>
-                        </div>
-                      )}
-
-                      <button className="grocery-more" aria-label={`More actions for ${item.name}`} aria-expanded={actionsFor === item.id}
-                        onClick={() => setActionsFor(actionsFor === item.id ? null : item.id)}
-                        onKeyDown={e => { if (e.key === 'Escape') { setActionsFor(null); e.currentTarget.focus() } }}>•••</button>
-                      <div className={`grocery-row-actions ${actionsFor === item.id ? 'is-open' : ''}`} onKeyDown={e => {
-                        if (e.key === 'Escape') { setActionsFor(null); (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus() }
-                      }}>
-                      {/* Persistent ingredient preference */}
-                      {editingItemId !== item.id && (
-                        <button
-                          onClick={() => { void updateUsuallyOnHandPreference(item) }}
-                          disabled={updatingUsuallyOnHand.has(groceryIdentity(item.name))}
-                          aria-label={
-                            isUsuallyOnHand(item, savedIdentityLookup)
-                              ? `Remove ${item.name} from Usually On Hand`
-                              : `Mark ${item.name} as Usually On Hand`
-                          }
-                          title={
-                            isUsuallyOnHand(item, savedIdentityLookup)
-                              ? 'Remove from Usually On Hand'
-                              : 'Mark as Usually On Hand'
-                          }
-                          className={`transition-colors shrink-0 p-1 disabled:opacity-40 ${
-                            isUsuallyOnHand(item, savedIdentityLookup)
-                              ? 'text-amber hover:text-amber/80'
-                              : 'text-faint hover:text-amber'
-                          }`}
-                        >
-                          {updatingUsuallyOnHand.has(groceryIdentity(item.name))
-                            ? <Loader2 size={12} className="animate-spin" />
-                            : <House size={12} />}
-                        </button>
-                      )}
-
-                      {/* Temporary active-list exception. It is available only
-                          while the durable Usually On Hand preference is true. */}
-                      {editingItemId !== item.id && isUsuallyOnHand(item, savedIdentityLookup) && (
-                        <button
-                          onClick={() => { void updateNeedThisTrip(item, item.needThisTrip !== true) }}
-                          disabled={updatingNeedThisTrip.has(item.id)}
-                          aria-label={
-                            item.needThisTrip === true
-                              ? `Usually Have ${item.name}`
-                              : `Need ${item.name} This Trip`
-                          }
-                          className="shrink-0 rounded-lg border border-amber/20 px-2 py-1 text-[10px] font-body text-amber hover:bg-amber/10 transition-colors disabled:opacity-40"
-                        >
-                          {updatingNeedThisTrip.has(item.id)
-                            ? <Loader2 size={11} className="animate-spin" />
-                            : item.needThisTrip === true ? 'Usually Have This' : 'Need This Trip'}
-                        </button>
-                      )}
-
-                      {/* Edit button */}
-                      {editingItemId !== item.id && !item.id.includes('/') && (
-                        <button
-                          onClick={() => startEditItem(item)}
-                          className="text-faint hover:text-amber transition-colors shrink-0 p-1"
-                          title="Edit name" aria-label={`Edit ${item.name}`}
-                        >
-                          <Pencil size={12} />
-                        </button>
-                      )}
-
-                      {/* Delete button */}
-                      {editingItemId !== item.id && !item.id.includes('/') && (
-                        <button
-                          onClick={() => deleteItem(item)}
-                          aria-label={`Remove ${item.name}`}
-                          className="text-faint hover:text-red-400 transition-colors shrink-0 p-1"
-                        >
-                          <Minus size={12} />
-                        </button>
-                      )}
-
-                      {/* Category picker trigger */}
-                      <div className="relative shrink-0" data-cat-picker>
-                        <button
-                          onClick={(e) => {
-                            if (categoryPickerFor === item.id) {
-                              setCategoryPickerFor(null)
-                            } else {
-                              categoryTriggerRef.current = e.currentTarget
-                              const rect = e.currentTarget.getBoundingClientRect()
-                              const right = Math.max(8, window.innerWidth - rect.right)
-                              setPickerStyle(
-                                rect.top > window.innerHeight / 2
-                                  ? { right, bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(120, rect.top - 12) }
-                                  : { right, top: rect.bottom + 6, maxHeight: Math.max(120, window.innerHeight - rect.bottom - 12) },
-                              )
-                              setCategoryPickerFor(item.id)
-                            }
-                          }}
-                          className="text-faint hover:text-muted transition-colors text-xs font-body flex items-center gap-1"
-                          title="Change category" aria-label={`Change category for ${item.name}`} aria-expanded={categoryPickerFor === item.id}
-                        >
-                          <Tag size={11} />
-                        </button>
-
-                        {/* Category picker dropdown — portaled to <body> and
-                            viewport-fixed so the tile's overflow-hidden never clips it */}
-                        {categoryPickerFor === item.id && pickerStyle && createPortal(
-                          <div
-                            data-cat-picker
-                            ref={categoryMenuRef}
-                            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setCategoryPickerFor(null); categoryTriggerRef.current?.focus() } }}
-                            style={pickerStyle}
-                            className="grocery-category-menu fixed z-[80] bg-surface border border-border rounded-xl shadow-lg w-52 max-w-[calc(100vw-2rem)] overflow-y-auto max-h-[75vh]"
-                          >
-                            <p className="text-faint text-xs font-body px-3 py-2 border-b border-border uppercase tracking-widest">Category</p>
-                            {MANUAL_CATEGORIES.map(cat => (
-                              <button
-                                key={cat}
-                                onClick={() => { void setManualCategory(item.id, cat); categoryTriggerRef.current?.focus() }}
-                                aria-pressed={getCategory(item) === cat}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-body hover:bg-card transition-colors ${
-                                  getCategory(item) === cat ? 'text-amber' : 'text-muted'
-                                }`}
-                              >
-                                <span>{CATEGORY_EMOJI[cat]}</span>
-                                {cat}
-                              </button>
-                            ))}
-                            {item.manualSection && (
-                              <button
-                                onClick={() => { void setManualCategory(item.id, null); categoryTriggerRef.current?.focus() }}
-                                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-body text-faint hover:text-red-400 hover:bg-card transition-colors border-t border-border"
-                              >
-                                <X size={11} /> Reset to auto
-                              </button>
-                            )}
-                          </div>,
-                          document.body,
-                        )}
-                      </div>
-                      <GroceryRecipeSources
-                        ingredientName={item.name}
-                        isManual={item.isManual}
-                        {...recipeSources.get(item.id)!}
-                        catalogState={recipeCatalogState}
-                      />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
+          const staple = section === USUALLY_ON_HAND_SECTION
+          if (staple && !showCheckedItems) return null
+          const rows = staple ? usuallyOnHandItems : grouped[section as GroceryCategory]
+          const visible = showCheckedItems ? rows : rows.filter(i => !i.isChecked || recentlyChecked.has(i.id))
+          if (!visible.length) return null
+          const folded = collapsed.has(section)
+          return <section key={section} className="grocery-category">
+            <button className="grocery-category-header" onClick={() => toggleCollapse(section)} aria-expanded={!folded}>
+              <span>{section}</span> ({showCheckedItems ? rows.length : rows.filter(i => !i.isChecked).length})
+              <span className="grocery-desktop" aria-hidden="true">Used In</span>
+              {folded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+            </button>
+            {!folded && visible.map(renderRow)}
+          </section>
         })}
-      </div>
-      <section className="grocery-maintenance" aria-label="List options">
-        <h2>List options</h2>
-        <div className="grocery-maintenance-buttons">
-          {checkedCount > 0 && (
-            <button onClick={clearChecked} className="btn-ghost flex items-center gap-1.5 text-xs">
-              <CheckCheck size={13} />Clear checked
-            </button>
-          )}
-          {items.length > 0 && !confirmClearAll && (
-            <button onClick={() => setConfirmClearAll(true)} className="btn-ghost flex items-center gap-1.5 text-xs text-faint hover:text-red-400">
-              <Trash2 size={13} />Clear all
-            </button>
-          )}
-          {confirmClearAll && (
-            <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
-              <span className="text-red-400 text-xs font-body">Are you sure? This cannot be undone.</span>
-              <button onClick={() => { void clearAll() }} className="text-red-400 text-xs font-body font-semibold hover:text-red-300">
-                Yes, clear all
-              </button>
-              <button onClick={() => setConfirmClearAll(false)} className="text-faint text-xs font-body hover:text-cream">Cancel</button>
-            </div>
-          )}
-        </div>
-      {/* Rebuild grocery from plan */}
-      {showRebuildConfirm ? (
-        <div className="bg-surface border border-amber/20 rounded-xl p-4 mb-6 animate-fade-in">
-          <p className="text-cream text-sm font-body mb-3">
-            This will remove recipe-sourced items and re-add fresh ingredients from this week&apos;s planned recipes. Your manually added items will be kept.
-          </p>
-          <div className="flex gap-2">
-            <button onClick={handleRebuildGrocery} className="btn-primary text-xs px-3 py-1.5">Rebuild</button>
-            <button onClick={() => setShowRebuildConfirm(false)} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
-          </div>
-        </div>
-      ) : (
-        <button
-          onClick={() => rebuildDone ? null : setShowRebuildConfirm(true)}
-          disabled={rebuilding}
-          className="flex items-center gap-2 text-sm font-body text-faint hover:text-amber transition-colors mb-6"
-        >
-          {rebuilding ? <Loader2 size={14} className="animate-spin" /> : rebuildDone ? <Check size={14} className="text-green-400" /> : <RefreshCw size={14} />}
-          {rebuilding ? 'Rebuilding…' : rebuildDone ? 'Done!' : 'Rebuild grocery list'}
-        </button>
-      )}
 
-      {/* AI Cleanup button */}
-      {items.length > 0 && !cleanupChanges && (
-        <div className="mb-6 space-y-1">
-          <button
-            onClick={handleAICleanup}
-            disabled={cleanupLoading}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-amber/20 bg-amber/5 text-amber text-sm font-body hover:bg-amber/10 transition-colors"
-          >
-            {cleanupLoading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-            {cleanupLoading ? 'AI is reviewing your list...' : 'AI Clean Up List'}
+        <section className="grocery-maintenance" aria-label="List options">
+          <h2>List options</h2>
+          <p>Applies to the whole list, including hidden items. Saved items stay separate.</p>
+          <div className="grocery-tools">
+            {!!checkedCount && <button disabled={!!pending.size || reviewing} onClick={() => void run('bulk', () => clear(false))}>Clear checked ({checkedCount})</button>}
+            {!!items.length && <button className="grocery-danger" disabled={!!pending.size || reviewing} onClick={() => setClearSnapshot(listKey)}>Clear all</button>}
+          </div>
+          <p>Current week · {range.label}</p>
+          {metasError && <p role="alert">Couldn’t load personal recipes. <button onClick={() => void refetchMetas().catch(() => {})}>Retry</button></p>}
+          <button aria-disabled={pending.has('preview')} disabled={(!pending.has('preview') && !!pending.size) || cleanupLoading || !!metasLoading || !!metasError} onClick={() => void run('preview', previewRebuild)}>
+            <RefreshCw size={17} />{pending.has('preview') ? 'Loading plan…' : 'Rebuild grocery list'}
           </button>
-          {lastCleaned && (
-            <p className="text-faint text-xs font-body">
-              Last cleaned {lastCleaned.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at {lastCleaned.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            </p>
-          )}
-        </div>
-      )}
+        </section>
+      </div>
+    </div>
 
-      {/* Cleanup diff view */}
-      {cleanupChanges && (
-        <div className="mb-6 bg-surface border border-amber/20 rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-            <div>
-              <p className="text-cream text-sm font-body font-medium">AI Suggestions</p>
-              <p className="text-faint text-xs font-body mt-0.5">
-                {cleanupChanges.length - rejectedChanges.size} of {cleanupChanges.length} changes will apply
-              </p>
-            </div>
-            <button onClick={() => { setCleanupPlan(null); setRejectedChanges(new Set()) }} className="text-faint hover:text-cream">
-              <X size={16} />
-            </button>
-          </div>
-          <div className="max-h-72 overflow-y-auto divide-y divide-border">
-            {cleanupChanges.map((change, i) => {
-              const original = cleanupPlan?.plan.items[change.originalIndex]
-              const isRejected = rejectedChanges.has(i)
-              return (
-                <div key={i} className={`px-4 py-2.5 flex items-center gap-3 ${isRejected ? 'opacity-40 line-through' : change.action === 'remove' ? 'opacity-50' : ''}`}>
-                  <span className={`text-xs font-body px-1.5 py-0.5 rounded font-medium shrink-0 ${
-                    change.action === 'remove' ? 'bg-red-500/10 text-red-400' :
-                    change.action === 'merge' ? 'bg-violet-500/10 text-violet-400' :
-                    change.action === 'normalize' ? 'bg-amber/10 text-amber' :
-                    'bg-card text-faint'
-                  }`}>
-                    {change.action}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    {original && (
-                      <p className="text-faint text-xs font-body line-through truncate">{original.name}</p>
-                    )}
-                    {change.action !== 'remove' && (
-                      <p className="text-cream text-xs font-body truncate">{change.name}</p>
-                    )}
-                  </div>
-                  {change.action !== 'remove' && (
-                    <span className="text-faint text-xs font-body shrink-0">{change.category}</span>
-                  )}
-                  <button
-                    onClick={() => {
-                      setRejectedChanges(prev => {
-                        const next = new Set(prev)
-                        if (next.has(i)) next.delete(i)
-                        else next.add(i)
-                        return next
-                      })
-                    }}
-                    className={`shrink-0 p-1 rounded transition-colors ${
-                      isRejected ? 'text-amber hover:text-amber-glow' : 'text-faint hover:text-red-400'
-                    }`}
-                    title={isRejected ? 'Restore this change' : 'Reject this change'}
-                    aria-label={`${isRejected ? 'Restore' : 'Reject'} change for ${original?.name || change.name}`}
-                    aria-pressed={isRejected}
-                  >
-                    <X size={12} />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          <div className="px-4 py-3 border-t border-border flex gap-2">
-            <button onClick={() => { setCleanupPlan(null); setRejectedChanges(new Set()) }} className="btn-ghost text-xs flex-1">Discard</button>
-            <button
-              onClick={applyCleanup}
-              disabled={applyingCleanup || rejectedChanges.size === cleanupChanges.length}
-              className="btn-primary text-xs flex-1 flex items-center justify-center gap-1.5"
-            >
-              {applyingCleanup ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-              Apply changes
-            </button>
-          </div>
-        </div>
-      )}
+    {pantry && <GroceryDialog title="Usually on hand" close={() => setPantry(false)}>
+      <p>Skip these items in Remaining. Need This Trip brings an item back without changing your preference.</p>
+      {notice}{savedNotice}
+      {!items.length && <p>Add an item to your list first.</p>}
+      {items.map(item => <div className="grocery-choice" key={item.id}>
+        <strong>{item.name}{item.isChecked && ' · Checked'}{item.needThisTrip && isUsuallyOnHand(item, savedIdentityLookup) && ' · Needed this trip'}</strong>
+        {preferenceActions(item)}
+      </div>)}
+      <button className="grocery-primary" onClick={() => setPantry(false)}>Done</button>
+    </GroceryDialog>}
 
-      </section>
-    </div></div>
-  )
+    {picker && <GroceryDialog title="Change category" close={() => setCategoryPickerFor(null)}>
+      {notice}
+      {[...MANUAL_CATEGORIES, null].map(category => category || picker.manualSection
+        ? <button key={category ?? 'auto'} className="grocery-option" aria-pressed={getCategory(picker) === category}
+            disabled={pending.has('item:' + picker.id)}
+            onClick={() => void run('item:' + picker.id, () => setManualCategory(picker.id, category))}>
+            {category ?? 'Reset to auto'}{getCategory(picker) === category && <Check size={16} />}
+          </button>
+        : null)}
+    </GroceryDialog>}
+
+    {clearSnapshot && <GroceryDialog title="Clear all items?" busy={bulk} close={() => setClearSnapshot(null)}>
+      <p>Remove all {items.length} active items, including checked, manual and hidden items. Saved shortcuts stay. This cannot be undone.</p>
+      <button disabled={bulk} onClick={() => setClearSnapshot(null)}>Cancel</button>
+      {clearSnapshot !== listKey && !bulk && <p role="alert">The list changed. Cancel and review it again.</p>}
+      <button disabled={bulk || clearSnapshot !== listKey} className="grocery-danger" onClick={() => void run('bulk', () => clear(true))}>Yes, clear all</button>
+    </GroceryDialog>}
+
+    {review && <GroceryDialog title="Rebuild grocery list" busy={bulk} close={closeReview}>
+      <strong>Current week · {weekRange(review.week).label}</strong>
+      <p>Replace all recipe items, including items from other weeks. Rebuilt recipe items lose their checkmarks. Manual items stay unchanged.</p>
+      <p>Includes cooked and unscheduled meals. Partial purchases can’t be preserved.</p>
+      {!review.recipes.length && <p role="alert">This plan is empty. Rebuilding may remove all recipe items.</p>}
+      {normalizePlanned(review.plan?.plannedRecipeIDs).map(({ recipeID, day }, i) =>
+        <p key={i} className="grocery-choice"><strong>{review.recipes[i]?.title || 'Recipe unavailable'}</strong>
+          {day && day >= review.week && day <= weekRange(review.week).end ? day : 'Unscheduled'}
+          {review.plan?.cookedRecipeIDs?.includes(recipeID) && ' · Cooked'}
+        </p>)}
+      {unavailable && <p role="alert">Resolve unavailable recipes in Plan before rebuilding.</p>}
+      {changed && !bulk && <p role="alert">{stale}</p>}
+      <button disabled={bulk} onClick={closeReview}>Cancel</button>
+      <button className="grocery-danger" disabled={!!pending.size || !!changed || unavailable}
+        onClick={() => void run('bulk', confirmRebuild)}>{bulk ? 'Rebuilding…' : 'Rebuild'}</button>
+    </GroceryDialog>}
+
+    {cleanupPlan && cleanupChanges && <GroceryDialog title="AI Suggestions" busy={applyingCleanup} close={() => setCleanupPlan(null)}>
+      <p>{selected} of {cleanupChanges.length} changes will apply</p>
+      {cleanupChanges.map((change, i) => {
+        const rejected = rejectedChanges.has(i)
+        const originals = [change.originalIndex, ...change.mergedWith].map(index => cleanupPlan.plan.items[index])
+        return <div className="grocery-choice" key={i}>
+          <strong>{rejected ? 'Rejected' : change.action}</strong>
+          {originals.map(row => <p key={row.id}>Was {row.quantity} {row.unit} <span className="line-through">{row.name}</span> · {getCategory(row)}</p>)}
+          {change.action === 'remove' ? <p>Remove from list</p> :
+            <p>Proposed {change.quantity} {change.unit} {change.name} · {change.category}</p>}
+          <button disabled={applyingCleanup} aria-pressed={rejected}
+            aria-label={`${rejected ? 'Restore' : 'Reject'} change for ${originals[0].name}`}
+            onClick={() => setRejectedChanges(previous => {
+              const next = new Set(previous)
+              if (next.has(i)) next.delete(i)
+              else next.add(i)
+              return next
+            })}>{rejected ? 'Restore' : 'Reject'}</button>
+        </div>
+      })}
+      <button disabled={applyingCleanup} onClick={() => setCleanupPlan(null)}>Discard</button>
+      <button disabled={!!pending.size || !selected} className="grocery-primary" onClick={() => void run('bulk', applyCleanup)}>
+        {applyingCleanup ? 'Saving…' : 'Apply changes'}
+      </button>
+    </GroceryDialog>}
+  </div>
 }

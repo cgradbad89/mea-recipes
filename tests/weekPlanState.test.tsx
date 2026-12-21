@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   } as {
     uid: string; displayName: string; email: string; photoURL: string; getIdTokenResult: ReturnType<typeof vi.fn>
   } | null,
+  title: '',
   plans: [] as Subscription<WeekPlan | null>[],
   publications: [] as Subscription<SharedPlanEntry | null>[],
   friends: [] as Subscription<SharedPlanEntry[]>[],
@@ -37,7 +38,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
   recipes: mocks.recipes, recipesLoading: false, recipesError: null,
-  metas: {}, metasError: null, favoritesError: null, cookingHistoryError: null,
+  metas: mocks.title ? { 'recipe-a': { overrides: { title: mocks.title } } } : {}, metasError: null, favoritesError: null, cookingHistoryError: null,
   refetchRecipes: vi.fn(), refetchMetas: vi.fn(), refetchCookingHistory: vi.fn(), refetchFavorites: vi.fn(),
   isFavorite: () => false, toggleFavorite: vi.fn(), isWantToTry: () => false, toggleWantToTry: vi.fn(),
 }) }))
@@ -133,6 +134,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 9, 4, 20, 30))
   window.history.replaceState({}, '', '/plan')
+  mocks.title = ''
   sessionStorage.clear()
   mocks.user = {
     uid: 'owner-a', displayName: 'Owner A', email: 'owner@example.test', photoURL: '',
@@ -580,4 +582,21 @@ describe('Meal plan agenda', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByText('Recipe unavailable')).toBeTruthy()
   })
+})
+
+it.each([
+  ['My Basil Chicken', false],
+  ['My Basil Chicken', true],
+  ['', false],
+] as const)('names the meal by its visible title "%s" with cooked state %s', (override, cooked) => {
+  mocks.title = override
+  sessionStorage.setItem('mea_plan_last_week', current)
+  render(<PlanPage />)
+  emit(current, { ...plan(current), cookedRecipeIDs: cooked ? ['recipe-a'] : [] })
+  const title = override || 'Recipe A'
+  const row = screen.getByText(title).closest('[role="button"]')!
+  expect(row.getAttribute('aria-label')).toBe(`${title}${cooked ? ' — Cooked' : ''} — open actions`)
+  expect(screen.getByRole('button', { name: row.getAttribute('aria-label')! })).toBe(row)
+  expect(mocks.recipes[0].title).toBe('Recipe A')
+  expect(Boolean(screen.queryByRole('link', { name: 'Start cooking ' + title }))).toBe(!cooked)
 })

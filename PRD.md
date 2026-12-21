@@ -84,8 +84,10 @@ with sign-in for guests. Saving a generated recipe directly requires Save to My 
 Outside ideas continue through the queue. Neither path adds a meal to a plan.
 
 **R05, R05A and R05C accepted locally.** The combined Discover and history isolation
-checkpoint is `fa539d9fdf888b52b0e0fe96b72c7627c4626ad7`. R06 continues under John's
-December 20, 2026 HTML exception and awaits local visual review. No release is authorized.
+checkpoint is `fa539d9fdf888b52b0e0fe96b72c7627c4626ad7`. **R06 accepted locally** at
+`281f2324a49e2e8aef98d4ac35cf75775c6e2f67`. John extended the December 20, 2026 R01C
+HTML exception to R07. Grocery and the planner accessible name await local review.
+No release is authorized.
 The December 20, 2026 R01C HTML exception
 covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
 requires sign-in. The default For you view uses the three provider groups, returned reasons
@@ -104,11 +106,11 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
-| Recipe list | `/recipes` (`app/recipes/page.tsx`) | R06 in local review | Signed-in Tonight above browsing controls. My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
-| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally | One-use `#cook` shortcut in R06 review. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | R05C accepted locally, R06 in review | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
-| Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
-| Plan | `/plan` (`app/plan/page.tsx`) | R06 in local review | Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove, servings and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
+| Recipe list | `/recipes` (`app/recipes/page.tsx`) | R06 accepted locally | Signed-in Tonight above browsing controls. My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
+| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally | One-use `#cook` shortcut accepted in R06. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
+| Discover | `/discover` (`app/discover/page.tsx`) | R06 accepted locally | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
+| Grocery | `/grocery` (`app/grocery/page.tsx`) | R07 local review | One live account list. Remaining and All, quick entry and saved items, Usually on hand, cleanup preview, Review plan and separate current-week rebuild. Used In column from 1024px and disclosure inside More on smaller screens. |
+| Plan | `/plan` (`app/plan/page.tsx`) | R06 accepted locally | Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove, servings and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
 | Queue | `/queue` (`app/queue/page.tsx`) | R04 accepted locally | Private drafts in queue order, Review, Save draft, confirmed Discard, explicit Publish to collection, cleanup retry, Add recipe and browser bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
@@ -882,17 +884,36 @@ retained as historical data and are not modified or deleted by this app.
     failed/partial saves do not advance it. `parse-line`, authentication, Gateway configuration,
     ownership paths, and Firestore rules are unchanged.
 
+    **R07 shopping and review.** Derive the 11 effective category sections and pantry
+    from the complete active snapshot and exact saved preferences. Remaining counts each
+    unchecked active document once unless Usually On Hand applies without Need This Trip.
+    All counts every active document. Saved suggestions, collapsed sections and recent
+    checked rows never affect these totals. Recent checks stay reversible until a view reset.
+    The collapsed pantry section lives in All. The pantry dialog includes active manual items.
+    Until preferences resolve, show unchecked rows and withhold completion. Offer retry on failure.
+    Quick entry keeps Other as the manual default. Explicit quantities, units and category win.
+    Numeric edit steps affect the draft only. Compound quantities remain editable as text.
+
+    Review plan links to `/plan`, preserving the remembered selection. Plan links back to
+    `/grocery` without filtering or writing. Use Plan for explicit single or bulk additions.
+    Grocery List options previews the current **local** Monday through Sunday, independent of
+    that selection. Include cooked, legacy and unscheduled entries and effective personal content.
+    Recheck the plan at confirmation and invalidate changed list, recipe, week or session inputs.
+    Empty replacement can remove every recipe item. Rebuilding replaces recipe rows from any
+    week and resets their checks. Manual documents survive. Only the existing rebuild helper
+    writes. Clearing active rows leaves saved data alone.
+
     **Desktop recipe provenance:** At the existing `lg` breakpoint (1024px), Grocery widens to
     `max-w-5xl` and adds a Used In column within the existing category cards. The page memoizes
     one lookup from the existing AppData `recipes` and `metas`, keyed by authoritative `Recipe.id`
     (legacy `recipeID` can differ), and resolves stored source IDs in deterministic first-seen order.
     Personal title overrides use the existing effective-title fallback. `GroceryRecipeSources`
     renders the first two valid recipe links and a native `+N more` / `Show less` inline disclosure
-    for remaining valid references. Links use `recipeUrl` with the document ID encoded as one path
+    for remaining valid references. Links use same-origin `/recipes/<id>` with the document ID encoded as one path
     segment, `target="_blank"`, and `rel="noopener noreferrer"`. Complete titles remain accessible
     and wrap on hover/focus. Source controls do not mutate groceries or trigger row actions; checked
     groceries retain legible desktop links. Below 1024px the new column/header/status is hidden,
-    preserving existing mobile spacing, opacity, and controls.
+    and More offers a separate Used in disclosure for rows with sources using the same in-memory data.
 
     Manual items without sources say “Added manually”; recipe-derived items without sources say
     “No recipe linked.” Unavailable catalog matches show neutral unavailable text/counts without
@@ -914,6 +935,22 @@ retained as historical data and are not modified or deleted by this app.
     recreated identities. Manual documents survive untouched, including same-name ID collisions.
     Repeating a rebuild derives from recipe sources again and never doubles quantities. Independent
     clear operations may still use sequential batches of at most 450 writes.
+
+    Grocery keeps the effective title and full content actually resolved for each planned
+    document in memory during review, including direct reads when the catalog is deferred.
+    An equivalent catalog arrival or a shared change masked by a personal override preserves
+    the review. Recheck the normalized plan and cooked entries at confirmation. Fresh recipe
+    reads must match the reviewed document IDs and effective values. Unavailable recipes
+    block replacement. Changed inputs require another preview.
+
+    The Grocery caller checks its active review, mounted account session, current local
+    week, observed recipe inputs and live list against the reviewed state. Compare the
+    writer's list too, using document IDs and ignoring order. Check after the list read,
+    after preparation (even for a no-op) and immediately before batch submission.
+    The synchronous optional sixth argument to `rebuildGroceryFromPlan` receives the
+    listener-compatible projection of the existing grocery read, even for an empty plan.
+    A failed check prevents submission. After submission only the active session may
+    display the result.
 12. **Flavor pairing scoring** — `getComplementaryIngredients` normalizes input ingredients
     (strips quantities/units/prep words), looks up pairings (exact → suffix → last word), and
     scores candidates by rank-weighted frequency, returning the top N not already present.
@@ -1084,7 +1121,9 @@ retained as historical data and are not modified or deleted by this app.
     Setting a recipe's `defaultRole` (recipe-detail control, §3) applies to **future adds only** — it
     **never** rewrites the stored role on entries already in any week plan; existing object entries keep
     their stored role and legacy-string entries stay category-derived (frozen, independent of `defaultRole`).
-    **R06 agenda.** Count distinct displayed dates with a main, including cooked placements.
+    **R06 agenda.** In R07 the meal action's accessible name starts with the exact visible
+    effective title, followed by cooked state where applicable and open-actions context. This
+    private display choice never changes the shared recipe or published plan. Count distinct displayed dates with a main, including cooked placements.
     Exclude sides, legacy strings and stale or invalid days. Those without a valid assignment
     appear in Unscheduled. Each target links to `/recipes?week=<Monday>&day=<date or unscheduled>`.
     Explicit add uses the existing transaction. A conflicting placement needs a reviewed move.
@@ -2004,7 +2043,21 @@ retained as historical data and are not modified or deleted by this app.
   An AI reason is model text and may be inaccurate. Blocked browser storage
   can prevent cache updates across reloads. A failed follow-up does not undo a created recipe.
 
-- **R06 local review.** Never truncate UTC timestamps to construct agenda keys. A local day
+- **R07 local review.** The grocery listener, drafts, pending dialogs and follow-up work
+  belong to the mounted account session. The existing numeric last-cleaned value has no UID.
+  Redisplay it only when witnessed with the same authenticated user object in this runtime.
+  A fresh load cannot attribute an older stamp. Cleanup includes every unchecked item, even
+  staples hidden from Remaining. A reorder preserves captured indices, a changed unchecked
+  snapshot requires fresh review. Separate batches can partially succeed. Grocery rebuild
+  checks also cover an empty plan, which has no recipe callbacks. These are client checks.
+  They cannot see unpublished remote edits (including personal metadata), lock the plan
+  across clients or recall an already submitted batch. Its own list update can precede
+  acknowledgement. Retired sessions suppress completion notices. Plan's separate rebuild
+  still uses its existing confirmation and five-argument writer call without Grocery's
+  review snapshot or optional submission guard.
+  Purchase amounts and per-recipe allocations cannot be recovered from checkmarks or source IDs.
+
+- **R06 local calendar.** Never truncate UTC timestamps to construct agenda keys. A local day
   can differ from UTC, and a local week can cross a daylight saving boundary. Tonight retires
   its listener on owner, Monday or retry changes. An unresolved catalog or denied plan cannot
   establish an empty day. Weekly cooked IDs cannot identify a running session or a dinner date.
@@ -2183,8 +2236,7 @@ retained as historical data and are not modified or deleted by this app.
   exact per-recipe contributions. “Recipe unavailable” means missing from the successfully loaded
   catalog, not confirmed deletion: the existing catalog cache has no TTL/realtime deletion feed,
   excludes titleless records, and can temporarily retain a subsequently deleted recipe. No new
-  per-source fetch or migration is performed. `recipeUrl` uses the canonical production origin
-  even in local/preview builds. Desktop source columns appear from 1024px; long ingredient text
+  per-source fetch or migration is performed. Grocery uses same-origin recipe links. Desktop source columns appear from 1024px; long ingredient text
   may wrap more at that width. Approved design and validation records are in
   `docs/design/grocery-recipe-provenance-2026-10-17-*.md`.
 
@@ -3060,11 +3112,13 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
-| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight is in R06 review. Resume remains deferred. |
+| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight was accepted in R06. Resume remains deferred. |
 | R02A My recipes refinements | — | Accepted locally December 20, 2026 at `72e5a10` | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
 | R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. Persistent Resume, Serve Together and the in-cooking assistant remain deferred. |
 | R05/R05A Discover, recommendations and generation | — | R05, R05A and R05C accepted locally, unreleased | R01C HTML exception extended to R05A. Four views, early local chooser, personal facts, private queue path, explicit recipe and week actions, one-use search handoff. R05C isolates history and versions the two affected caches. Owner deferred the independent physical Firefox keyboard check. |
-| R06 Meal planning, Tonight and Finish my week | — | Local visual review pending, December 20, 2026 | R01C HTML exception. Selected-week agenda, truthful Tonight and one-use Cooking Mode entry. Resume, Serve Together, combined timers, R07 grocery redesign, R08 cooking redesign and physical Firefox verification remain deferred. |
+| R06 Meal planning, Tonight and Finish my week | — | Accepted locally | Checkpoint `281f2324a49e2e8aef98d4ac35cf75775c6e2f67`. Agenda, Tonight and one-use Cooking Mode entry. Resume, Serve Together and combined timers remain deferred. |
+| R07 Grocery review and shopping | — | HOLD pending local review | R01C HTML exception. Trip counts, quick add, pantry, sources, cleanup and explicit rebuild preview. Includes the private planner title accessibility correction and R07B grocery rebuild safeguards. Browser geometry, genuine mobile keyboard and owner-deferred physical Firefox verification remain open. |
+| Grocery reconciliation decisions | — | Deferred | Decide selective per-recipe inclusion and per-change plan application separately from partial purchase tracking and purchase-preserving reconciliation. These require product rules and a persistence contract. No R08 work. |
 | R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |

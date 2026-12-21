@@ -60,15 +60,15 @@ import GroceryPage from '@/app/grocery/page'
 
 async function openAddForm() {
   render(<GroceryPage />)
-  fireEvent.click(await screen.findByRole('button', { name: /add item manually/i }))
+  fireEvent.click(await screen.findByRole('button', { name: /quantity, unit, category/i }))
 }
 
 function fillAndSubmit(opts: { name: string; qty?: string; unit?: string; category?: string }) {
-  fireEvent.change(screen.getByPlaceholderText('Item name'), { target: { value: opts.name } })
+  fireEvent.change(screen.getByLabelText('Item name'), { target: { value: opts.name } })
   if (opts.qty !== undefined) fireEvent.change(screen.getByPlaceholderText('Qty'), { target: { value: opts.qty } })
   if (opts.unit !== undefined) fireEvent.change(screen.getByPlaceholderText('Unit'), { target: { value: opts.unit } })
   if (opts.category !== undefined) fireEvent.change(screen.getByRole('combobox'), { target: { value: opts.category } })
-  fireEvent.click(screen.getByRole('button', { name: /add to list/i }))
+  fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
 }
 
 beforeEach(() => {

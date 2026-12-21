@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore'
 import type { GroceryItem, RecipeMeta, WeekPlan } from '@/lib/userdata'
 import type { Recipe } from '@/types/recipe'
+import { weekIDFromDate } from '@/lib/weekDates'
 import { parseRecipeContent } from '@/lib/recipeContent'
 
 const sdk = vi.hoisted(() => ({
@@ -153,7 +154,7 @@ beforeEach(() => {
   sdk.recipes = [recipe('recipe-a', fixture)]
   sdk.metas = {}
   sdk.plan = {
-    weekID: '2026-10-05', weekStartISO: '2026-10-05',
+    weekID: weekIDFromDate(new Date()), weekStartISO: weekIDFromDate(new Date()),
     plannedRecipeIDs: [{ recipeID: 'recipe-a', day: null, role: 'main' }], cookedRecipeIDs: [],
   }
   sdk.attempts = []
@@ -200,6 +201,31 @@ async function persistedMetas(overrides: RecipeMeta['overrides']) {
 }
 
 describe('direct grocery writer → real persisted state', () => {
+  it.each([1, 2, 3])('honors synchronous rejection at guard checkpoint %i before commit', async stop => {
+    const existing = item('automatic', { isManual: false })
+    await setDoc(doc(writers.groceryPath(sdk.user.uid), existing.id), { ...existing, id: 'legacy' })
+    const before = await list()
+    let calls = 0
+    const assertCurrent = (observed: GroceryItem[]) => {
+      expect(observed).toEqual([existing])
+      if (++calls === stop) throw new Error('stale review')
+    }
+    const load = vi.fn(async () => sdk.recipes[0])
+    await expect(writers.rebuildGroceryFromPlan(sdk.user.uid, ['recipe-a'], load, parseRecipeContent, {}, assertCurrent))
+      .rejects.toThrow('stale review')
+    expect(calls).toBe(stop)
+    expect(load).toHaveBeenCalledTimes(stop === 1 ? 0 : 1)
+    expect(await list()).toEqual(before)
+  })
+
+  it('checks a zero-write replacement again after preparation', async () => {
+    await seedItem(item('manual'))
+    const check = vi.fn()
+    await writers.rebuildGroceryFromPlan(sdk.user.uid, [], async () => null, parseRecipeContent, {}, check)
+    expect(check.mock.calls).toEqual([[[item('manual')]], [[item('manual')]]])
+    expect(await list()).toEqual([item('manual')])
+  })
+
   it.each([
     [['1 tbsp olive oil', '2 tbsp olive oil'], 'olive oil', '3', 'tbsp'],
     [['1 cup stock', '8 tbsp stock'], 'stock', '1.5', 'cup'],
@@ -403,14 +429,21 @@ describe('rebuild → real persisted replacement', () => {
 })
 
 type Pathway = 'Recipe Detail Add all' | 'Plan single Add' | 'Plan bulk Add' | 'Plan rebuild' | 'Grocery rebuild'
-async function runPathway(pathway: Pathway) {
+async function runPathway(pathway: Pathway, expectedListSize = 0) {
   render(pathway === 'Recipe Detail Add all' ? <DetailPage /> : pathway === 'Grocery rebuild' ? <GroceryPage /> : <PlanPage />)
   if (pathway === 'Plan single Add') {
     fireEvent.click(await screen.findByRole('button', { name: 'Recipe A — open actions' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add ingredients to grocery' }))
   } else if (pathway === 'Plan rebuild' || pathway === 'Grocery rebuild') {
+    if (pathway === 'Grocery rebuild') {
+      // A cached empty snapshot may precede the seeded rows. Review only the
+      // expected snapshot because any intervening change invalidates consent.
+      await screen.findByRole('button', { name: `All (${expectedListSize})` })
+    }
     fireEvent.click(await screen.findByRole('button', { name: 'Rebuild grocery list' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
+    const confirm = await screen.findByRole('button', { name: 'Rebuild' })
+    await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(confirm)
   } else {
     fireEvent.click(await screen.findByRole('button', { name: 'Add all to grocery' }))
   }
@@ -456,7 +489,7 @@ describe('all five actual component handlers → real grocery persistence', () =
       if (pathway.endsWith('rebuild')) {
         await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', ['1 cup flour', '1 cup milk'])
       }
-      await runPathway(pathway)
+      await runPathway(pathway, 2)
       if (pathway.endsWith('rebuild')) expect(sdk.rebuild.mock.calls[0][4]).toEqual(sdk.metas)
       expect(await automatic()).toMatchObject([
         { name: 'butter', quantity: '1', unit: 'tbsp' }, { name: 'flour', quantity: '3', unit: 'cups' },

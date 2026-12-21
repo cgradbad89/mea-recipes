@@ -109,6 +109,14 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+async function openMore(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'More actions for ' + name }))
+}
+
+async function showAll() {
+  fireEvent.click(await screen.findByRole('button', { name: 'All (1)' }))
+}
+
 describe('Usually On Hand section UI', () => {
   it('does not render an empty section', async () => {
     mocks.items = [activeItem()]
@@ -124,6 +132,7 @@ describe('Usually On Hand section UI', () => {
     mocks.saved = [savedItem()]
     render(<GroceryPage />)
 
+    await showAll()
     const header = await screen.findByRole('button', { name: 'Usually On Hand (1)' })
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('2 tbsp olive oil')).toBeNull()
@@ -137,6 +146,8 @@ describe('Usually On Hand section UI', () => {
   it('marks an active item, clears trip intent, and moves it without changing other active fields', async () => {
     mocks.items = [activeItem()]
     render(<GroceryPage />)
+    await showAll()
+    await openMore('olive oil')
     const mark = await screen.findByRole('button', { name: 'Mark olive oil as Usually On Hand' })
 
     fireEvent.click(mark)
@@ -155,8 +166,10 @@ describe('Usually On Hand section UI', () => {
     mocks.saved = [savedItem()]
     render(<GroceryPage />)
 
+    await showAll()
     const header = await screen.findByRole('button', { name: 'Usually On Hand (1)' })
     fireEvent.click(header)
+    await openMore('olive oil')
     fireEvent.click(screen.getByRole('button', { name: 'Need olive oil This Trip' }))
 
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Usually On Hand (1)' })).toBeNull())
@@ -176,6 +189,7 @@ describe('Usually On Hand section UI', () => {
     mocks.saved = [savedItem()]
     render(<GroceryPage />)
 
+    await openMore('olive oil')
     fireEvent.click(await screen.findByRole('button', { name: 'Remove olive oil from Usually On Hand' }))
 
     await waitFor(() => expect(mocks.setPreference).toHaveBeenCalledWith(
@@ -204,10 +218,11 @@ describe('Usually On Hand section UI', () => {
     fireEvent.click(showCheckedButtons[0])
     const header = await screen.findByRole('button', { name: 'Usually On Hand (1)' })
     fireEvent.click(header)
+    await openMore('oat milk')
     fireEvent.click(screen.getByRole('button', { name: 'Need oat milk This Trip' }))
 
     await screen.findByText('Dairy & Eggs')
-    expect(screen.getByRole('button', { name: 'Mark oat milk unchecked' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Mark oat milk unchecked' })).toBeTruthy()
     expect(mocks.updateDoc).not.toHaveBeenCalled()
   })
 
@@ -228,13 +243,15 @@ describe('Usually On Hand section UI', () => {
     })]
     render(<GroceryPage />)
 
+    await showAll()
     const header = await screen.findByRole('button', { name: 'Usually On Hand (1)' })
     fireEvent.click(header)
-    fireEvent.click(screen.getByRole('button', { name: 'Mark oat milk checked' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mark oat milk checked' }))
 
     expect(mocks.updateDoc.mock.calls[0][1]).toEqual({ isChecked: true })
     expect(mocks.setPreference).not.toHaveBeenCalled()
 
+    await openMore('oat milk')
     fireEvent.click(screen.getByRole('button', { name: 'Remove oat milk from Usually On Hand' }))
 
     await waitFor(() => expect(
@@ -249,7 +266,7 @@ describe('Usually On Hand section UI', () => {
 describe('grocery display controls', () => {
   const categoryItemLabels = (category: RegExp) => within(
     screen.getByRole('button', { name: category }).parentElement!,
-  ).getAllByRole('button', { name: /^Mark .+ (un)?checked$/ }).map(button =>
+  ).getAllByRole('checkbox', { name: /^Mark .+ (un)?checked$/ }).map(button =>
     button.getAttribute('aria-label'),
   )
 
@@ -267,9 +284,9 @@ describe('grocery display controls', () => {
   it('keeps a newly checked item visible at the end of its Remaining category until unchecked', async () => {
     mocks.items = shoppingItems
     render(<GroceryPage />)
-    const apple = await screen.findByRole('button', { name: 'Mark apple checked' })
+    const apple = await screen.findByRole('checkbox', { name: 'Mark apple checked' })
 
-    expect(screen.getByRole('button', { name: 'Remaining', pressed: true })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remaining (4)', pressed: true })).toBeTruthy()
     expect(categoryItemLabels(/Produce/)).toEqual(['Mark apple checked', 'Mark zucchini checked'])
     expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
 
@@ -280,7 +297,7 @@ describe('grocery display controls', () => {
       })))
     })
 
-    const checkedApple = screen.getByRole('button', { name: 'Mark apple unchecked', pressed: true })
+    const checkedApple = screen.getByRole('checkbox', { name: 'Mark apple unchecked', checked: true })
     expect(checkedApple).toBe(apple)
     expect(categoryItemLabels(/Produce/)).toEqual(['Mark zucchini checked', 'Mark apple unchecked'])
     expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
@@ -290,7 +307,7 @@ describe('grocery display controls', () => {
       mocks.onItems!(shoppingItems.map(item => ({ ...item })))
     })
 
-    expect(screen.getByRole('button', { name: 'Mark apple checked', pressed: false })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Mark apple checked', checked: false })).toBeTruthy()
     expect(categoryItemLabels(/Produce/)).toEqual(['Mark apple checked', 'Mark zucchini checked'])
     expect(categoryItemLabels(/Dairy & Eggs/)).toEqual(['Mark milk checked', 'Mark yogurt checked'])
     const appleRef = {
@@ -330,8 +347,8 @@ describe('grocery display controls', () => {
   it('exposes checked state and the item actions disclosure', async () => {
     mocks.items = [activeItem()]
     render(<GroceryPage />)
-    const check = await screen.findByRole('button', { name: 'Mark olive oil checked' })
-    expect(check.getAttribute('aria-pressed')).toBe('false')
+    const check = await screen.findByRole('checkbox', { name: 'Mark olive oil checked' })
+    expect((check as HTMLInputElement).checked).toBe(false)
     const more = screen.getByRole('button', { name: 'More actions for olive oil' })
     fireEvent.click(more)
     expect(more.getAttribute('aria-expanded')).toBe('true')
@@ -345,10 +362,12 @@ describe('grocery display controls', () => {
   it('focuses the category menu and restores the trigger on Escape', async () => {
     mocks.items = [activeItem()]
     render(<GroceryPage />)
+    await openMore('olive oil')
     const trigger = await screen.findByRole('button', { name: 'Change category for olive oil' })
+    trigger.focus()
     fireEvent.click(trigger)
     expect(document.activeElement?.textContent).toContain('Produce')
-    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(trigger)
   })

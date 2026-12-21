@@ -936,10 +936,15 @@ export async function rebuildGroceryFromPlan(
   getRecipeById: (id: string) => Promise<Recipe | null>,
   parseContent: (content: string) => { ingredients: string[]; instructions: string[]; description: string },
   metas?: Record<string, { overrides?: { content?: string } }>,
+  assertCurrent?: (observedItems: GroceryItem[]) => void,
 ): Promise<void> {
   // Read the current state, but do not mutate it until every replacement recipe
   // has resolved, parsed, merged, validated, and fit inside one atomic batch.
   const snap = await getDocs(groceryPath(uid))
+  // Grocery reviews must also guard empty plans, which have no recipe callbacks.
+  // Project once, using the same document identity and compatibility as the listener.
+  const observed = assertCurrent ? snap.docs.map(d => readGroceryItem(d.id, d.data())) : []
+  assertCurrent?.(observed)
   const overriddenRecipeIdentities = new Set<string>()
   const manualDocumentIDs = new Set<string>()
   const existingAutoDocuments = snap.docs.filter(item => {
@@ -1037,6 +1042,7 @@ export async function rebuildGroceryFromPlan(
     )
   }
 
+  assertCurrent?.(observed)
   if (writeCount === 0) return
   const batch = writeBatch(db)
   staleAutoDocuments.forEach(item => batch.delete(item.ref))
@@ -1047,6 +1053,7 @@ export async function rebuildGroceryFromPlan(
       updatedAt: serverTimestamp(),
     })
   }
+  assertCurrent?.(observed)
   await batch.commit()
 }
 
