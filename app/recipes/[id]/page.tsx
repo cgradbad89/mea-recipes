@@ -5,7 +5,7 @@ import PrivateComments from '@/components/PrivateComments'
 import { createPortal } from 'react-dom'
 import { useCookingSession } from '@/components/CookingSessionProvider'
 import { computeCookingMappingSourceHash } from '@/lib/cookingStepMapping'
-import { useEffectEvent, useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useId, useEffectEvent, useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import {
   ArrowLeft,
@@ -30,6 +30,7 @@ import {
   Check,
 } from 'lucide-react'
 import {
+  invalidateRecipeCache,
   getRecipeById,
   parseRecipeContent,
   deleteRecipe,
@@ -38,6 +39,7 @@ import {
   setRecipeDefaultRole,
 } from '@/lib/recipes'
 import {
+  getRecipeMeta,
   saveRecipeMeta,
   setServingsOverride,
   addRecipeToWeekPlan,
@@ -52,6 +54,8 @@ import { useAppData } from '@/components/AppDataProvider'
 import { useAuth } from '@/lib/AuthContext'
 import RecipeEditModal from '@/components/RecipeEditModal'
 import { COOKING_METHOD_LABELS, resolveCookingMethods } from '@/lib/cookingMethods'
+import { ServeTogether } from '@/components/ServeTogether'
+import type { PairDraft, PairedSession, Slot, Dish } from '@/lib/serveTogether'
 import CookingMode from '@/components/CookingMode'
 import StarRating from '@/components/StarRating'
 import NutritionSection from '@/components/NutritionSection'
@@ -128,7 +132,10 @@ function RecipeAssistant({
   dirty: boolean
 }) {
   const { user, signIn } = useAuth()
-  const activeId = useCookingSession()?.session?.sessionId
+  const assistantTitle = useId()
+  const activeSession = useCookingSession()?.session
+  const activeId = activeSession?.sessionId
+  const activeDish = activeSession?.version === 2 ? activeSession.active : undefined
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -150,7 +157,7 @@ function RecipeAssistant({
       setQuestion('')
     }
     return () => pending.current?.abort()
-  }, [activeId])
+  }, [activeId, activeDish])
   useLayoutEffect(() => {
     const panel = dialog.current
     if (!panel) return
@@ -248,7 +255,7 @@ function RecipeAssistant({
     <dialog
       ref={dialog}
       className="detail-assistant"
-      aria-labelledby="assistant-title"
+      aria-labelledby={assistantTitle}
       aria-modal="true"
       onCancel={(event) => {
         event.preventDefault()
@@ -274,7 +281,7 @@ function RecipeAssistant({
       }}
     >
       <header className="detail-row">
-        <h2 id="assistant-title">Recipe assistant{step && ` · ${step}`}</h2>
+        <h2 id={assistantTitle}>Recipe assistant{step && ` · ${step}`}</h2>
         <button aria-label="Close" onClick={close}>
           <X />
         </button>
@@ -604,7 +611,8 @@ function RecipeLoader({ id }: { id: string }) {
     }
   }, [id, recipeLoadAttempt])
 
-  const exit = cooking?.session?.recipeId === id && <div className="detail-content"><EndCooking /></div>
+  const current = cooking?.session
+  const exit = (current?.version === 2 ? current.dishes.some(d => d.recipeId === id) : current?.recipeId === id) && <div className="detail-content"><EndCooking /></div>
   if (loading) {
     return (
       <div className="app-loading" role="status" aria-busy="true" aria-label="Loading recipe">
@@ -673,7 +681,7 @@ function EndCooking() {
   return <>
     <button className="btn-ghost" onClick={() => confirm(session.sessionId)}>End session</button>
     {expected === session.sessionId && <CookingPrompt title="End this session?" close={() => confirm(undefined)}>
-      <p>This clears your cooking progress and timers without marking the recipe cooked.</p>
+      <p>This clears your cooking progress and timers. Unsaved dishes won’t be marked cooked. Submitted saves may still complete.</p>
       <button className="cook-primary" onClick={() => cooking.end(expected)}>End session</button>
     </CookingPrompt>}
   </>
@@ -721,6 +729,48 @@ function CookingPhoto({ src }: { src: string }) {
 type Occurrence = { session?: string, date: Date, pending?: Promise<unknown> }
 const confirmations = new WeakMap<NonNullable<ReturnType<typeof useCookingSession>>['start'], Occurrence>()
 
+type PairRecipes = [Recipe, Recipe]
+type Runtime = NonNullable<ReturnType<typeof useCookingSession>>
+const pairWrites = new WeakMap<Runtime['start'], Map<string, Promise<void>>>()
+
+function effective(recipe: Recipe, meta?: RecipeMeta | null): Recipe {
+  const own = meta?.overrides
+  return {
+    ...recipe,
+    title: own?.title || recipe.title,
+    cuisine: own?.cuisine || recipe.cuisine,
+    category: normalizeRecipeCategory(own?.category ?? recipe.category, recipe.id) ?? own?.category ?? recipe.category,
+    content: own?.content || recipe.content,
+    imageURL: own?.imageURL || recipe.imageURL,
+    prepTime: own?.prepTime || recipe.prepTime || '',
+    cookTime: own?.cookTime || recipe.cookTime || '',
+  }
+}
+
+function sourceError(message: string) {
+  return Object.assign(new Error(message), { code: 'source' })
+}
+
+// Compare both fresh documents and viewer overrides to the reviewed snapshots.
+// Refuse to use a new recipe's indices or a changed nutrition divisor.
+async function readPair(expected: PairRecipes, uid: string | undefined, metas: Record<string, RecipeMeta>) {
+  return Promise.all(expected.map(async before => {
+    const [raw, meta] = await Promise.all([getRecipeById(before.id), uid ? getRecipeMeta(uid, before.id) : null])
+    if (!raw || raw.id !== before.id) throw sourceError('A dish is missing. Refresh recipes before trying again.')
+    const recipe = effective(raw, meta)
+    const { ingredients, instructions } = parseRecipeContent(recipe.content)
+    const divisor = meta?.overrides?.servings
+    if (!instructions.length || recipe.content !== before.content || recipe.title !== before.title ||
+        recipe.category !== before.category || recipe.cuisine !== before.cuisine ||
+        recipe.defaultRole !== before.defaultRole || divisor !== metas[before.id]?.overrides?.servings ||
+        JSON.stringify(recipe.nutrition) !== JSON.stringify(before.nutrition)) {
+      throw sourceError('A dish changed. Refresh recipes and review both dishes.')
+    }
+    const hash = await computeCookingMappingSourceHash(ingredients, instructions).catch(() => '')
+    return { hash, recipe, divisor, count: instructions.length }
+  }))
+}
+
 function RecipeDetail({ id, initial, intent, consume }: {
   id: string
   initial: Recipe
@@ -730,7 +780,8 @@ function RecipeDetail({ id, initial, intent, consume }: {
   const router = useRouter()
   const { user } = useAuth()
   const {
-    recipes,
+    recipes = [],
+    recipesLoading, recipesError,
     metas,
     metasLoading,
     metasError,
@@ -783,7 +834,12 @@ function RecipeDetail({ id, initial, intent, consume }: {
   const session = cooking?.session
   const [open, setOpen] = useState<{ id?: string, source: string }>()
   const [questionStep, setQuestionStep] = useState<number>()
-  const [replacement, setReplacement] = useState<{ expected: string, source: string }>()
+  const [replacement, setReplacement] = useState<{ expected: string, source: string, draft?: PairDraft, snapshot?: PairRecipes }>()
+  const [setup, setSetup] = useState(false)
+  const setupOpener = useRef<HTMLButtonElement>(null)
+  const [pairOpen, setPairOpen] = useState<{ id: string, recipes: PairRecipes }>()
+  const [checkingPair, setCheckingPair] = useState(false)
+  const attempt = useRef(0)
   const [hashAttempt, retryHash] = useState(0)
   const [verified, setVerified] = useState<{ source: string, hash: string | null, attempt: number }>()
   const [intentError, setIntentError] = useState('')
@@ -864,19 +920,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
 
   const cookingMethods = resolveCookingMethods(recipe, meta?.overrides)
   const source = meta?.overrides?.content || recipe.content
-  const displayRecipe = {
-    ...recipe,
-    title: meta?.overrides?.title || recipe.title,
-    cuisine: meta?.overrides?.cuisine || recipe.cuisine,
-    category:
-      normalizeRecipeCategory(meta?.overrides?.category ?? recipe.category, recipe.id) ??
-      meta?.overrides?.category ??
-      recipe.category,
-    content: source,
-    imageURL: meta?.overrides?.imageURL || recipe.imageURL,
-    prepTime: meta?.overrides?.prepTime || recipe.prepTime || '',
-    cookTime: meta?.overrides?.cookTime || recipe.cookTime || '',
-  }
+  const displayRecipe = effective(recipe, meta)
 
   const handleSaveNote = async (nextNote = note, appendReply = false) => {
     if (!user || !id || savingNote || noteRefreshPending || metasLoading || metasError) return false
@@ -1054,19 +1098,93 @@ function RecipeDetail({ id, initial, intent, consume }: {
   }, [managed, canCook, ready, source, ingredients, instructions, hashAttempt])
 
   const hash = verified?.source === source && verified.attempt === hashAttempt ? verified.hash : undefined
-  const matching = session?.recipeId === id
-  const previousTitle = session && (metas[session.recipeId]?.overrides?.title ||
-    recipes?.find(row => row.id === session.recipeId)?.title)
-  const valid = matching && hash === session.sourceHash && canCook &&
-    session.stepIndex < Math.max(instructions.length, 1) &&
-    session.checkedIndices.every(i => i < ingredients.length && !detectIngredientHeader(ingredients[i]).isHeader)
-  const eligible = ready && canCook && (!managed || hash !== undefined)
+  const paired = session?.version === 2 ? session : null
+  const member = session?.version === 1 ? session : paired?.dishes.find(d => d.recipeId === id)
+  const matching = member?.recipeId === id
+  const previousId = session?.version === 1 ? session.recipeId : paired?.dishes[paired.active].recipeId
+  const previousTitle = previousId && (metas[previousId]?.overrides?.title || recipes.find(row => row.id === previousId)?.title)
+  const pairWaiting = !!paired && cooking?.pairStatus === 'checking'
+  const pairUnavailable = !!paired && (cooking?.pairStatus === 'unavailable' ||
+    cooking?.pairStatus === 'missing' || cooking?.pairStatus === 'denied')
+  const valid = matching && hash === member.sourceHash && canCook &&
+    (!paired || cooking?.pairStatus === 'verified') &&
+    member.stepIndex < Math.max(instructions.length, 1) &&
+    member.checkedIndices.every(i => i < ingredients.length && !detectIngredientHeader(ingredients[i]).isHeader)
+  const eligible = ready && canCook && (!managed || hash !== undefined) && !checkingPair &&
+    !(matching && (pairWaiting || pairUnavailable))
+  const catalogReady = ready && !recipesLoading && !recipesError
+  const needCatalog = !!(setup || checkingPair || replacement?.draft || paired)
+  const catalog = useMemo(() => needCatalog ? recipes.map(row => effective(row, metas[row.id])) : [],
+    [needCatalog, recipes, metas])
+  const pairVisible = paired && pairOpen?.id === paired.sessionId && cooking?.pairStatus === 'verified' &&
+    catalogReady && pairOpen.recipes.every(dish => catalog.some(row => row.id === dish.id &&
+      row.content === dish.content && row.title === dish.title && row.cuisine === dish.cuisine && row.category === dish.category))
+  const catalogKey = useMemo(() => JSON.stringify([catalogReady, session?.sessionId,
+    catalog.map(r => [r.id, r.content, r.title, metas[r.id]?.overrides?.servings])]), [catalogReady, session?.sessionId, catalog, metas])
+  useLayoutEffect(() => {
+    setCheckingPair(false)
+    const counter = attempt
+    return () => { counter.current++ }
+  }, [catalogKey])
+  const temporaryId = cooking?.temporary ? paired?.sessionId : undefined
+  const retire = cooking?.end
+  useLayoutEffect(() => () => { if (temporaryId) retire?.(temporaryId) }, [temporaryId, retire])
+
+  async function openPair(expected: string | null, draft?: PairDraft, replacingPair = false, reviewed?: PairRecipes) {
+    if (!catalogReady || !cooking?.isCurrent?.(expected) || checkingPair) return
+    const ids = draft?.ids ?? paired?.dishes.map(d => d.recipeId)
+    if (!ids || ids[0] === ids[1]) return
+    const first = catalog.find(r => r.id === ids[0]), second = catalog.find(r => r.id === ids[1])
+    if (!first || !second) return setIntentError('A dish is missing. Refresh recipes and retry.')
+    const snapshot: PairRecipes = reviewed ?? [first, second]
+    setSetup(false)
+    setIntentError('')
+    if (draft && expected && !replacingPair) return setReplacement({ expected, source, draft, snapshot })
+    setReplacement(undefined)
+    const request = ++attempt.current
+    const current = () => request === attempt.current && detailScopeRef.current === detailScope && cooking.isCurrent?.(expected)
+    setCheckingPair(true)
+    try {
+      const results = await readPair(snapshot, user?.uid, metas)
+      if (!current()) return
+      const recipes: PairRecipes = [results[0].recipe, results[1].recipe]
+      if (!draft && paired) {
+        if (results.some((r, i) => r.hash !== paired.dishes[i].sourceHash)) throw sourceError('Recipe changed. Review it before restarting.')
+        cooking.update(paired.sessionId, s => s.version === 2 ? { ...s, active: s.dishes[0].recipeId === id ? 0 : 1 } : s)
+        setPairOpen({ id: paired.sessionId, recipes })
+        return
+      }
+      if (!draft || !(draft.serveAt > Date.now()) || results.some((r, i) => r.count !== draft.times[i].length)) {
+        throw sourceError('Review both recipes and choose a future serving time.')
+      }
+      const dish = (slot: Slot): Dish => ({
+        recipeId: draft.ids[slot], sourceHash: results[slot].hash, stepIndex: 0, checkedIndices: [],
+        timers: [], times: draft.times[slot], saved: false, occurredAt: null,
+      })
+      const next: PairedSession = {
+        version: 2, sessionId: globalThis.crypto?.randomUUID?.() ?? Date.now() + '-' + Math.random(),
+        ownerUid: user?.uid ?? '', active: 0, dishes: [dish(0), dish(1)],
+        largeText: false, updatedAt: Date.now(), serveAt: draft.serveAt,
+      }
+      const temporary = !user || results.some(r => !r.hash)
+      const started = temporary ? !expected && cooking.startTemporary?.(next) : cooking.start(next, expected)
+      if (started) setPairOpen({ id: next.sessionId, recipes })
+      else setIntentError('Couldn’t verify the new session. End any existing session before cooking in memory.')
+    } catch (error) {
+      if (current()) setIntentError((error as { code?: string }).code === 'source' ? (error as Error).message :
+        (error as { code?: string }).code === 'permission-denied' ? 'Permission denied for a dish. Check access and retry.' :
+        'Couldn’t read both recipes. Check your connection and retry.')
+    } finally {
+      if (request === attempt.current) setCheckingPair(false)
+    }
+  }
   const showing = open?.source === source && (open.id ? valid && open.id === session?.sessionId : !session)
   const replacing = replacement && replacement.expected === session?.sessionId && replacement.source === source
   function launch(expected: string | null, replace = false) {
     if (!eligible || (session?.sessionId ?? null) !== expected) return
     setIntentError('')
-    if (valid) return setOpen({ id: session.sessionId, source })
+    if (valid && paired) return void openPair(expected)
+    if (valid && session) return setOpen({ id: session.sessionId, source })
     if (expected && !replace) return setReplacement({ expected, source })
     if (user && cooking && hash) {
       const sessionId = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
@@ -1082,7 +1200,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
   }
 
   const applyIntent = useEffectEvent(() => {
-    if (!intent || !ready || (canCook && managed && hash === undefined)) return
+    if (!intent || !ready || (matching && (pairWaiting || pairUnavailable)) || (canCook && managed && hash === undefined)) return
     consume()
     if (intent.expected !== (session?.sessionId ?? null)) return
     if (intent.resume && !valid) {
@@ -1091,7 +1209,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
     }
     launch(intent.expected)
   })
-  useEffect(() => { applyIntent() }, [intent, ready, canCook, managed, hash])
+  useEffect(() => { applyIntent() }, [intent, ready, canCook, managed, hash, matching, pairWaiting, pairUnavailable])
 
   async function markCooked(servingsEaten: number) {
     if (!ready || !user || !open || !showing || detailScopeRef.current !== detailScope) throw new Error('Recipe unavailable')
@@ -1355,16 +1473,26 @@ function RecipeDetail({ id, initial, intent, consume }: {
                 <p>{cookingMethods.map((method) => COOKING_METHOD_LABELS[method]).join(' · ')}</p>
               ) : null}
               {intentError && <p role="status">{intentError}</p>}
-              {matching && ready && (!canCook || (hash && !valid)) &&
+              {(checkingPair || recipesLoading) && <p role="status">Checking recipes…</p>}
+              {(recipesError || pairUnavailable || intentError && !intentError.includes('resumed')) && <p>
+                {cooking?.pairStatus === 'missing' ? 'A dish is missing.' :
+                  cooking?.pairStatus === 'denied' ? 'Permission denied for a dish.' : 'Recipe details unavailable.'}
+                <button onClick={() => {
+                  cooking?.retryPair?.()
+                  invalidateRecipeCache()
+                  retryHash(n => n + 1)
+                  void Promise.allSettled([refetchRecipes(), refetchMetas()])
+                }}>Refresh recipes</button></p>}
+              {matching && ready && !pairWaiting && !pairUnavailable && (!canCook || (hash && !valid)) &&
                 <p role="alert">The recipe changed. End this session or restart to clear the previous progress and timers.</p>}
               {managed && hash === null && <p role="alert">Couldn’t verify this recipe. Cooking is available in memory only.
                 <button onClick={() => retryHash(n => n + 1)}>Retry verification</button></p>}
-              {matching && valid && ready && <p>Cooking now · {instructions.length > 0 && `Step ${session.stepIndex + 1} of ${instructions.length} · `}
+              {matching && valid && ready && <p>Cooking now · {instructions.length > 0 && `Step ${member.stepIndex + 1} of ${instructions.length} · `}
                 {cooking?.storageAvailable ? 'This tab only' : 'Memory only. Reloading loses progress.'}
-                {session.timers.map(t => <span key={t.id}> · {t.label} {t.status === 'finished' ? 'Done!' : t.status}</span>)}</p>}
+                {member.timers.map(t => <span key={t.id}> · {t.label} {t.status === 'finished' ? 'Done!' : t.status}</span>)}</p>}
               {matching && !ready && <p>Progress kept while recipe details are unavailable.</p>}
               <div className="detail-actions">
-                {matching && !showing && <EndCooking />}
+                {matching && !showing && !pairVisible && <EndCooking />}
                 {canCook && (
                   <button ref={startButton} disabled={!eligible || (!!session && hash === null)}
                     onClick={() => launch(session?.sessionId ?? null)} className="btn-primary">
@@ -1458,6 +1586,8 @@ function RecipeDetail({ id, initial, intent, consume }: {
               </div>
               <div className="detail-actions">
                 {ask}
+                {!!instructions.length && cooking && <button className="btn-ghost" aria-haspopup="dialog"
+                  ref={setupOpener} disabled={!catalogReady || checkingPair} onClick={() => setSetup(true)}>Serve together</button>}
                 {displayRecipe.sourceURL && (
                   <a href={displayRecipe.sourceURL} target="_blank" rel="noopener noreferrer">
                     <ExternalLink size={16} /> Source
@@ -1683,18 +1813,34 @@ function RecipeDetail({ id, initial, intent, consume }: {
           />
         </div>
 
+        {setup && catalogReady && <ServeTogether recipes={catalog} initialId={id} onClose={() => setSetup(false)}
+          onStart={draft => void openPair(session?.sessionId ?? null, draft)} />}
         {replacing && session && replacement && <CookingPrompt
-          title={matching ? 'Restart this recipe?' : 'Replace this session?'} close={() => setReplacement(undefined)}>
+          title={matching && !replacement.draft ? 'Restart this recipe?' : 'Replace this session?'} close={() => setReplacement(undefined)}>
           <p>Starting again clears progress and timers for {previousTitle || 'your previous recipe'}.</p>
-          {!matching && <button onClick={() => {
+          {(!matching || replacement.draft) && <button onClick={() => {
             if (notesDirty && !noteRefreshPending && !window.confirm('Leave without saving your note and rating?')) return
             setReplacement(undefined)
-            router.push(`/recipes/${encodeURIComponent(session.recipeId)}#resume`)
+            if (previousId === id && valid) launch(session.sessionId)
+            else router.push(`/recipes/${encodeURIComponent(previousId!)}#resume`)
           }}>Resume instead</button>}
-          <button className="cook-primary" disabled={!eligible || !hash} onClick={() => launch(replacement.expected, true)}>
+          <button className="cook-primary" disabled={replacement.draft ? !catalogReady : !eligible || !hash}
+            onClick={() => replacement.draft ? void openPair(replacement.expected, replacement.draft, true, replacement.snapshot) :
+              launch(replacement.expected, true)}>
             End &amp; start new
           </button>
         </CookingPrompt>}
+        {pairVisible && pairOpen && paired && cooking && <PairKitchen key={paired.sessionId}
+          recipes={pairOpen.recipes} session={paired} runtime={cooking}
+          detailId={id} dirty={notesDirty} saving={savingNote} error={saveError}
+          refresh={noteRefreshPending ? handleRetryNoteRefresh : undefined}
+          append={reply => handleSaveNote(note ? note + '\n\n' + reply : reply, true)}
+          close={() => {
+            if (cooking.temporary) cooking.end(paired.sessionId)
+            setPairOpen(undefined)
+            const opener = matching ? startButton : setupOpener
+            opener.current?.focus({ preventScroll: true })
+          }} />}
         {showing && open && (
           <>
             <CookingPhoto src={displayRecipe.imageURL} />
@@ -1730,4 +1876,121 @@ function RecipeDetail({ id, initial, intent, consume }: {
       </div>
     </LoadingErrorRetry></>
   )
+}
+
+// One verified pair owns this mounted workspace. An unmounted continuation can
+// acknowledge a submitted transaction on its original runtime, never submit another.
+function reviewClock() {
+  // The review retains this callback across both awaits, including a midnight
+  // boundary. Only dispatched dishes persist an occurrence.
+  let confirmed: number | undefined
+  return () => confirmed ??= Date.now()
+}
+
+function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append, saving, error, refresh }: {
+  session: PairedSession, recipes: PairRecipes, runtime: Runtime, close: () => void,
+  detailId: string, dirty: boolean, append: (reply: string) => Promise<boolean>,
+  saving: boolean, error: string, refresh?: () => Promise<void>,
+}) {
+  const { user } = useAuth()
+  const { metas, refetchMetas } = useAppData()
+  const live = useRef(false)
+  const [ask, setAsk] = useState<{ button: HTMLButtonElement, step: number }>()
+  const [writing, setWriting] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const [needsRefresh, setNeedsRefresh] = useState(false)
+  const { active, sessionId } = session
+  const dish = recipes[active]
+  const { ingredients, instructions } = useMemo(() => parseRecipeContent(dish.content), [dish.content])
+  useLayoutEffect(() => {
+    live.current = true
+    return () => { live.current = false }
+  }, [])
+  const current = () => live.current && runtime.isCurrent?.(sessionId) && user?.uid === session.ownerUid
+
+  const confirmedAt = reviewClock()
+  async function saveDish(slot: Slot, servings: number) {
+    if (!user || !current() || !Number.isFinite(servings) || servings <= 0) throw sourceError('Unavailable')
+    const prior = session.dishes[slot]
+    if (prior.saved) return
+    const key = sessionId + ':' + slot
+    const writes = pairWrites.get(runtime.start) ?? new Map<string, Promise<void>>()
+    pairWrites.set(runtime.start, writes)
+    const existing = writes.get(key)
+    if (existing) return existing
+    const occurredAt = prior.occurredAt ?? confirmedAt()
+    async function submit(uid: string) {
+      const fresh = await readPair(recipes, uid, metas)
+      if (!current() || fresh.some((item, i) => item.hash !== session.dishes[i].sourceHash)) throw sourceError('Unavailable')
+      const { recipe, divisor } = fresh[slot]
+      let accepted = false
+      runtime.update(sessionId, previous => {
+        if (previous.version !== 2 || previous.dishes[slot].saved) return previous
+        previous.dishes[slot].occurredAt = occurredAt
+        accepted = true
+        return previous
+      })
+      if (!accepted || !current()) throw sourceError('Unavailable')
+      await logCookEvent(uid, {
+        recipeId: recipe.id, recipeName: recipe.title, occurredAt: new Date(occurredAt),
+        role: resolveRecipeRole(recipe), perServing: perServingForViewer(recipe.nutrition, divisor), servingsEaten: servings,
+      })
+      runtime.update(sessionId, previous => {
+        if (previous.version === 2 && previous.dishes[slot].occurredAt === occurredAt) previous.dishes[slot].saved = true
+        return previous
+      })
+    }
+    const pending = submit(user.uid)
+    writes.set(key, pending)
+    try { await pending } finally { writes.delete(key) }
+  }
+
+  async function saveReply(reply: string) {
+    if (!user || !current() || writing) return false
+    if (dish.id === detailId) return append(reply)
+    setWriting(true)
+    setNoteError('')
+    let written = false
+    try {
+      const meta = await getRecipeMeta(user.uid, dish.id)
+      if (!current()) return false
+      await saveRecipeMeta(user.uid, dish.id, { note: meta?.note ? meta.note + '\n\n' + reply : reply })
+      written = true
+      if (!current()) return false
+      await refetchMetas()
+      return true
+    } catch {
+      if (current()) {
+        setNeedsRefresh(written)
+        setNoteError(written ? 'Saved, but couldn’t refresh the latest recipe data.' : 'Couldn’t save the note. Retry.')
+      }
+      return false
+    } finally {
+      if (current()) setWriting(false)
+    }
+  }
+
+  return <>
+    <CookingPhoto src={dish.imageURL} />
+    <CookingMode title={dish.title} ingredients={ingredients} instructions={instructions}
+      persistedMap={dish.cookingStepIngredientMap} sourceURL={dish.sourceURL}
+      sessionId={sessionId} pair={{ recipes, onSaveDish: saveDish }}
+      onAskStep={(step, button) => setAsk({ step, button })}
+      onClose={close} onEndSession={() => { runtime.end(sessionId); close() }}
+      onMarkCooked={user ? servings => saveDish(active, servings) : undefined} />
+    <div className="detail-content contents">
+      {recipes.map((row, slot) => {
+        const own = row.id === detailId
+        const selected = slot === active
+        const parsed = parseRecipeContent(row.content)
+        return <RecipeAssistant key={row.id} recipe={{ title: row.title, category: row.category,
+          cuisine: row.cuisine, ingredients: parsed.ingredients, instructions: parsed.instructions }}
+          image={row.imageURL} yieldCount={row.servings}
+          stepIndex={selected ? ask?.step : undefined} trigger={selected ? ask?.button ?? null : null}
+          close={() => setAsk(undefined)} save={saveReply} saving={own ? saving : writing}
+          saveError={own ? error : noteError} dirty={own && dirty} blocked={!selected}
+          refresh={own ? refresh : needsRefresh ? refetchMetas : undefined} />
+      })}
+    </div>
+  </>
 }

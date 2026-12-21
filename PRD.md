@@ -86,11 +86,14 @@ Outside ideas continue through the queue. Neither path adds a meal to a plan.
 **R05, R05A and R05C accepted locally.** The combined Discover and history isolation
 checkpoint is `fa539d9fdf888b52b0e0fe96b72c7627c4626ad7`. **R06 accepted locally** at
 `281f2324a49e2e8aef98d4ac35cf75775c6e2f67`. John extended the December 20, 2026 R01C
-HTML exception to R07 and R08. **R07/R07B accepted locally** at
+HTML exception through R09A. **R07/R07B accepted locally** at
 `68022811cbc713591804351c825970984fc0c1c7`, including the planner accessible name and Grocery rebuild guards.
-**R08 local candidate for review.** Single-recipe Cooking Mode opens over detail. A verified
+**R08 accepted locally** at `3e7394c81264ab4244784f3792fc01ed8b31f82a`. Single-recipe Cooking Mode opens over detail. A verified
 same-tab Resume replaces Tonight on ordinary signed-in My recipes and is available on matching
 detail. Destination and collection URLs still suppress Tonight and Resume.
+**R09 and R09A pending combined local acceptance.** Serve together opens on detail and uses the
+existing Cooking Mode and Resume surfaces for two dishes. John continued the R01C HTML exception
+for the December 21, 2026 scheduling and save recovery refinements.
 No release is authorized.
 The December 20, 2026 R01C HTML exception
 covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
@@ -110,8 +113,8 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
-| Recipe list | `/recipes` (`app/recipes/page.tsx`) | R06 accepted locally, R08 local candidate | Signed-in Tonight or Resume above browsing controls. My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
-| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally, R08 local candidate | One-use `#cook` and verified `#resume`. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
+| Recipe list | `/recipes` (`app/recipes/page.tsx`) | R06 accepted locally, R08 accepted locally, R09/R09A pending acceptance | Signed-in Tonight or Resume above browsing controls. My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
+| Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally, R08 accepted locally, R09/R09A pending acceptance | Serve together setup and schedule, one-use `#cook` and verified `#resume`. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
 | Discover | `/discover` (`app/discover/page.tsx`) | R06 accepted locally | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | R07/R07B accepted locally | One live account list. Remaining and All, quick entry and saved items, Usually on hand, cleanup preview, Review plan and separate current-week rebuild. Used In column from 1024px and disclosure inside More on smaller screens. |
 | Plan | `/plan` (`app/plan/page.tsx`) | R06 accepted locally | Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove, servings and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
@@ -1992,7 +1995,7 @@ retained as historical data and are not modified or deleted by this app.
     empty and exhausted states. See `docs/ingredient-aware-recommendations.md` §17 and the
     [validation report](audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md).
 
-28. **R08 single-recipe Cooking Mode (local candidate).** The shell provider holds one signed-in
+28. **R08 single-recipe Cooking Mode (accepted locally).** The shell provider holds one signed-in
     session per tab. Only `sessionStorage["mea-cooking-session-v1"]` holds recovery data. Store
     version, opaque session ID, UID, recipe document ID, canonical parsed-source SHA-256, step
     and unique original ingredient indices, text size, timers and update time. Check identity,
@@ -2011,9 +2014,50 @@ retained as historical data and are not modified or deleted by this app.
     effective macros, role and local occurrence date. Retry uses the same occurrence in the live
     session. Finish without saving makes no plan or nutrition change. No automatic retry on reload.
 
+29. **R09/R09A Serve together (pending combined acceptance).** Choose two distinct accessible recipes
+    with instructions. Resolve local Serve at to a future instant, reject skipped times and keep the
+    chosen day and instant. Show the serving date, compact local times, day changes, Past markers,
+    offsets where the clock repeats or changes, and full accessible timestamps. Work backward per dish,
+    ordering ties by slot and step. Group missing estimates by dish before waiting steps and timed steps.
+    Waiting steps already have a duration and depend on a later blank in their own dish. Setup keeps fields
+    in place while editing, updates starts immediately, and retains edits by recipe and step across dish
+    changes. The active schedule shows the same groups with read-only durations.
+
+    Only a clearly timed single action produces an instruction estimate. Ranges, cadence, repetitions,
+    conditional durations, per-side durations and untimed work around a timed action remain unknown.
+    Manual inputs accept 0–180 whole minutes. Blank inputs permit a partial schedule. Check overlapping
+    tasks and equipment yourself. A ten-minute delay adds 600,000 ms to the target and leaves progress,
+    running deadlines and paused timers intact. Tap-to-start timer suggestions use their existing parser.
+
+    The same tab key accepts v1 or v2. A v2 record holds session ID, owner UID, active slot, serve
+    instant, text size, update time and exactly two dishes. Each holds document ID, parsed source
+    hash, step, checklist indices, absolute or paused timers, minutes and origins, occurrence instant
+    or null, and a saved flag. Validate both effective documents and overrides before Resume.
+    Limits per dish are 500 steps, 1,000 checklist positions and 64 timers. No automatic midnight
+    expiry. Same-tab recovery excludes recipes, notes, assistant content and reviewed serving inputs.
+    Guests and unverifiable new pairs last until close. Ask AI and explicit private note append
+    use the displayed dish. No assistant scheduling or mapping request.
+
+    Mark cooked submits selected dishes sequentially. Each uses the existing logCookEvent transaction
+    with its own role, viewer nutrition, positive finite servings and original confirmation instant.
+    Preserve local Monday plans, existing placements, recipe/day deduplication, legacy checks,
+    existing servings and server timestamps. Each dish has a separate outcome. Lock known successes and
+    offer Retry unsaved dish when the only selected unresolved dish already has an attempt or recovery
+    record. A previously omitted dish uses Mark cooked. Done is available once both saves are confirmed.
+    An occurrence without acknowledgement after reopening shows its original timestamp and requires
+    review and re-entry of servings. Ending stops timers and leaves submitted writes in flight.
+    No new route, database schema, history writer, independent log, finish note or API contract.
+
 ---
 
 ## Section 6 — Known Sharp Edges
+
+- **R09/R09A partial schedules and saves.** A denied read or source change can block the pair. Keep
+  progress for retry or explicit discard. Check equipment and hands-on overlap independently of the
+  schedule. Multi-action instructions may need a manual whole-step estimate.
+  Closing a tab or blocked storage can lose retry facts. Verify existing logs before repeating
+  an uncertain confirmation without its original occurrence. Native dialog focus, text zoom,
+  keyboard, safe areas, physical Firefox, alerts and wake lock still require device checks.
 
 - **R02A listing.** Browser preferences are shared. Store explicit grid/list choices as raw
   `mea_recipes_layout` values, defaulting to grid. Restore layout, expanded count and focused
@@ -2486,7 +2530,7 @@ retained as historical data and are not modified or deleted by this app.
 - **Cooking Mode wake lock is best-effort.** `components/CookingMode.tsx` uses the Screen Wake
   Lock API (`navigator.wakeLock.request('screen')`), re-acquiring on `visibilitychange`. Browsers
   without the API (notably iOS Safari historically) silently no-op — the screen may still sleep.
-  The full-screen modal releases the lock on hide or exit. R08 proposes same-tab recovery
+  The full-screen modal releases the lock on hide or exit. R08 provides same-tab recovery
   in place of launch-time reset for signed-in cooks. Timer starts require a tap. Ranges use
   the longer duration, fractions are supported and cadence, temperatures and counts are excluded.
   Custom timers accept 0.1–240 minutes in tenths. Running timers use absolute deadlines and paused
@@ -3134,13 +3178,14 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 
 | Feature | Priority | Status | Notes |
 |---|---|---|---|
-| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight was accepted in R06. R08 proposes same-tab Resume. |
+| R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight was accepted in R06. R08 provides same-tab Resume. |
 | R02A My recipes refinements | — | Accepted locally December 20, 2026 at `72e5a10` | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
-| R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. R08 proposes same-tab Resume and step questions. Serve Together remains deferred. |
+| R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. R08 provides same-tab Resume and step questions. R09 pairing awaits local review. |
 | R05/R05A Discover, recommendations and generation | — | R05, R05A and R05C accepted locally, unreleased | R01C HTML exception extended to R05A. Four views, early local chooser, personal facts, private queue path, explicit recipe and week actions, one-use search handoff. R05C isolates history and versions the two affected caches. Owner deferred the independent physical Firefox keyboard check. |
-| R06 Meal planning, Tonight and Finish my week | — | Accepted locally | Checkpoint `281f2324a49e2e8aef98d4ac35cf75775c6e2f67`. Agenda, Tonight and one-use Cooking Mode entry. R08 proposes single-recipe Resume. Serve Together and combined timers remain deferred. |
+| R06 Meal planning, Tonight and Finish my week | — | Accepted locally | Checkpoint `281f2324a49e2e8aef98d4ac35cf75775c6e2f67`. Agenda, Tonight and one-use Cooking Mode entry. R08 provides single-recipe Resume. R09 pairing awaits local review. |
 | R07 Grocery review and shopping | — | Accepted locally at `6802281` | R01C HTML exception. Trip counts, quick add, pantry, sources, cleanup and explicit rebuild preview. Includes the private planner title accessibility correction and R07B grocery rebuild safeguards. Browser geometry, genuine mobile keyboard and owner-deferred physical Firefox verification remain open. |
-| R08 Single-recipe Cooking Mode | — | Local candidate awaiting review | R01C HTML exception. Steps, checks, contextual assistant, independent timers, same-tab recovery and explicit coupled completion. Separate logging, finish notes, R09 Serve Together and coordinated timers are deferred. Keep R07 grocery browser checks and separate Plan rebuild review open for the pre-release audit, including owner-deferred physical Firefox. |
+| R08 Single-recipe Cooking Mode | — | Accepted locally | `3e7394c81264ab4244784f3792fc01ed8b31f82a`. Steps, checks, contextual assistant, independent timers, same-tab recovery and explicit coupled completion. |
+| R09/R09A Serve together | — | Local candidate pending John’s combined acceptance | R01C HTML exception. Two-dish schedule with missing and waiting steps, compact local times, switching, timers, Resume and explicit retry. Keep native mobile keyboard behavior, physical Firefox, wake locks, background timer alarms, R07 grocery browser checks and the separate Plan rebuild audit open before release. Independent logging and finish notes remain deferred. |
 | Grocery reconciliation decisions | — | Deferred | Decide selective per-recipe inclusion and per-change plan application separately from partial purchase tracking and purchase-preserving reconciliation. These require product rules and a persistence contract. |
 | R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |

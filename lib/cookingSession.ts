@@ -1,3 +1,5 @@
+import type { ActiveSession, Dish, PairedSession, StepTime } from './serveTogether'
+
 export type CookingTimer = {
   id: string
   label: string
@@ -49,6 +51,53 @@ export function parseCookingSession(raw: string | null, ownerUid: string): Cooki
     // A malformed surrogate cannot be used in an encoded detail link.
     encodeURIComponent(value.recipeId)
     return value
+  } catch {
+    return null
+  }
+}
+
+function validTime(time: StepTime) {
+  if (!time || Object.keys(time).length !== 2) return false
+  if (time.origin === 'unknown') return time.minutes === null
+  return time.minutes !== null && index(time.minutes) && time.minutes <= 180 &&
+    (time.origin === 'manual' || (time.origin === 'instruction' && time.minutes > 0))
+}
+
+function validDish(dish: Dish, updated: number) {
+  if (!dish || Object.keys(dish).length !== 8 || !nonempty(dish.recipeId) ||
+      dish.recipeId.length > 1500 || /[/\x00-\x1f]|^\.{1,2}$/.test(dish.recipeId) ||
+      typeof dish.sourceHash !== 'string' || !/^[a-f0-9]{64}$/.test(dish.sourceHash)) return false
+  encodeURIComponent(dish.recipeId)
+  return index(dish.stepIndex) && Array.isArray(dish.times) && dish.times.length <= 500 &&
+    dish.stepIndex < dish.times.length && dish.times.every(validTime) &&
+    Array.isArray(dish.checkedIndices) && dish.checkedIndices.length <= 1000 &&
+    dish.checkedIndices.every(i => index(i) && i < 1000) &&
+    new Set(dish.checkedIndices).size === dish.checkedIndices.length &&
+    Array.isArray(dish.timers) && dish.timers.length <= 64 &&
+    dish.timers.every(t => validTimer(t) && t.id.length <= 128 &&
+      (t.endsAt === null || (t.endsAt > 0 && t.endsAt <= updated + t.remainingMs))) &&
+    typeof dish.saved === 'boolean' && (dish.occurredAt === null ? !dish.saved :
+      timestamp(dish.occurredAt) && dish.occurredAt > 0 && dish.occurredAt <= updated)
+}
+
+export function parseActiveSession(raw: string | null, ownerUid: string): ActiveSession | null {
+  if (!raw || raw.length > 500000 || !nonempty(ownerUid)) return null
+  try {
+    const data = JSON.parse(raw)
+    if (data?.version === 1) {
+      const single = parseCookingSession(raw, ownerUid)
+      return single && single.checkedIndices.length <= 1000 && single.timers.length <= 64 ? single : null
+    }
+    const pair: PairedSession = data
+    if (pair?.version !== 2 || Object.keys(pair).length !== 8 ||
+        pair.ownerUid !== ownerUid || !nonempty(pair.sessionId) || pair.sessionId.length > 128 ||
+        !timestamp(pair.updatedAt) || !pair.updatedAt || !timestamp(pair.serveAt) || !pair.serveAt ||
+        typeof pair.largeText !== 'boolean' || (pair.active !== 0 && pair.active !== 1) ||
+        !Array.isArray(pair.dishes) || pair.dishes.length !== 2 ||
+        !pair.dishes.every(d => validDish(d, pair.updatedAt)) ||
+        pair.dishes[0].recipeId === pair.dishes[1].recipeId) return null
+    const ids = pair.dishes.flatMap(d => d.timers.map(t => t.id))
+    return new Set(ids).size === ids.length ? pair : null
   } catch {
     return null
   }

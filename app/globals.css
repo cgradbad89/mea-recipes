@@ -1319,3 +1319,53 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 @media (prefers-reduced-motion: reduce) {
   .discover-page *, .discover-chooser * { animation:none !important; transition:none !important; }
 }
+
+/* Serve together shares the full-screen cook shell and native top layer. */
+.cook-sheet.cook-pair {
+  width:min(94%,760px); inset:auto 0;
+  top:calc(var(--visible-top,0px) + var(--visible-height,100dvh) / 2);
+  transform:translateY(-50%); max-height:calc(var(--visible-height,100dvh) * .9);
+}
+.cook-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.cook-pair label, .cook-review label { display:block; min-width:0; }
+.cook-pair select {
+  display:block; width:100%; font-size:16px; padding:8px; min-height:44px; margin:6px 0 14px;
+  background:var(--pantry-surface); border:1px solid var(--dim); border-radius:10px;
+}
+.cook-switch { width:min(92%,1240px); margin:12px auto; }
+.cook-switch button { white-space:normal; overflow-wrap:anywhere; }
+.cook-pair .cook-row { justify-content:space-between; margin-top:16px; }
+.cook-pair h3 { font:500 24px/1.2 var(--serif); }
+.cook-pair button:not(.cook-primary) { background:var(--sage); }
+.cook-schedule-group { margin-block:16px; }
+.cook-schedule-group h4 { font:500 22px/1.2 var(--serif); margin:0 0 6px; }
+.cook-schedule-group h5 { font-weight:650; margin-block:12px 5px; }
+.cook-schedule-missing { padding:12px; border-radius:12px; background:var(--sage); }
+.cook-schedule-group .cook-schedule-day { color:var(--pantry-green); font-weight:650; }
+.cook-schedule-target { justify-content:space-between; }
+.cook-schedule-target p { margin-block:3px; }
+.cook-time-row {
+  display:grid; grid-template-columns:minmax(78px,24%) minmax(0,1fr) auto;
+  align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--pantry-border);
+}
+.cook-time-row b { color:var(--pantry-green); font-size:14px; }
+.cook-time-row p { margin:4px 0 0; }
+.cook-time-row time { font-variant-numeric:tabular-nums; }
+.cook-time-row label { width:66px; text-align:center; }
+.cook-time-row input { text-align:center; margin:0; padding:6px; }
+.cook-pair-schedule.cook-large .cook-time-row > div { font-size:1.125rem; }
+.cook-pair-finish .cook-row { margin-top:12px; }
+.cook-review { border-block-start:1px solid var(--pantry-border); padding-block:10px; min-width:0; }
+.cook-review label:first-child { display:flex; align-items:center; gap:10px; min-height:44px; font-weight:600; }
+.cook-review input[type=checkbox] { flex:none; width:22px; height:22px; min-height:0; margin:0; accent-color:var(--pantry-green); }
+.cook-review strong { color:var(--pantry-green); }
+.cooking-mode > header strong { flex:1; text-align:center; }
+@media(max-width:600px) {
+  .cook-fields { grid-template-columns:1fr; gap:0; }
+  .cook-time-row { grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+  .cook-time-row b { grid-column:1/-1; }
+  .cook-schedule-timed .cook-time-row { grid-template-columns:minmax(68px,20%) minmax(0,1fr) auto; }
+  .cook-schedule-timed .cook-time-row b { grid-column:auto; }
+  .cook-switch button { flex:1 1 120px; }
+  .cook-sheet.cook-pair { padding:14px; }
+}

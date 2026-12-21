@@ -212,7 +212,7 @@ it('preserves progress through blocked writes and removes the stale saved copy',
   render(tree('provider'))
   act(() => state.update(saved.sessionId, s => ({ ...s, stepIndex: 2 })))
   expect(state.storageAvailable).toBe(false)
-  expect(state.session?.stepIndex).toBe(2)
+  expect(state.session?.version === 1 && state.session.stepIndex).toBe(2)
   expect(stored()).toBeNull()
 })
 it('keeps working in memory without readable storage', async () => {

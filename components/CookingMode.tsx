@@ -4,8 +4,11 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { Check, Timer, Pause, Play, RotateCcw, X, Sparkles, ListChecks, Minimize2, Plus } from 'lucide-react'
 import { useLayoutEffect } from 'react'
 import { useCookingSession } from './CookingSessionProvider'
+import { ScheduleSections, ScheduleTime } from './ServeTogether'
 import type { CookingTimer, CookingSession } from '@/lib/cookingSession'
-import { detectIngredientHeader } from '@/lib/recipes'
+import { buildSchedule, formatScheduleDate, formatScheduleTimestamp, groupSchedule, type PairDraft, type PairedSession, type Slot } from '@/lib/serveTogether'
+import type { Recipe } from '@/types/recipe'
+import { detectIngredientHeader, parseRecipeContent } from '@/lib/recipes'
 import {
   buildDeterministicCookingStepMap,
   canonicalizeCookingMappingSource,
@@ -127,6 +130,7 @@ interface WakeLockSentinelLike {
 }
 
 interface CookingModeProps {
+  pair?: { recipes: readonly [Recipe, Recipe], onSaveDish: (slot: Slot, servings: number) => Promise<void> }
   title: string
   ingredients: string[]
   instructions: string[]
@@ -152,19 +156,34 @@ export default function CookingMode({
   persistedMap,
   sourceURL,
   onClose,
-  onMarkCooked, sessionId, onAskStep, onEndSession,
+  onMarkCooked, sessionId, onAskStep, onEndSession, pair,
 }: CookingModeProps) {
   const state = useCookingSession()
   const current = sessionId && state?.session?.sessionId === sessionId ? state.session : null
   type Progress = Pick<CookingSession, 'checkedIndices' | 'stepIndex' | 'largeText' | 'timers'>
   const [local, setLocal] = useState<Progress>({ checkedIndices: [], stepIndex: 0, largeText: false, timers: [] })
-  const { checkedIndices, stepIndex: currentStep, largeText, timers } = current ?? local
-  const change = (edit: (previous: Progress) => Progress) => {
-    if (sessionId) state?.update(sessionId, previous => ({ ...previous, ...edit(previous) }))
-    else setLocal(edit)
+  const paired = current?.version === 2 ? current : null
+  const active = paired?.active ?? 0
+  const other = active === 0 ? 1 : 0
+  const progress = current?.version === 1 ? current : paired?.dishes[active] ?? local
+  const { checkedIndices, stepIndex: currentStep } = progress
+  const largeText = current?.largeText ?? local.largeText
+  const timers = paired ? paired.dishes.flatMap(d => d.timers) : progress.timers
+  function editPair(edit: (previous: PairedSession) => PairedSession) {
+    if (paired) state?.update(paired.sessionId, s => s.version === 2 ? edit(s) : s)
   }
-  const [panel, setPanel] = useState<'finish' | 'end' | 'ingredients' | 'custom' | null>(null)
-  const [collapsed, setCollapsed] = useState<number[]>([])
+  const change = (edit: (previous: Progress) => Progress, slot: Slot = active) => {
+    if (!sessionId) return setLocal(edit)
+    state?.update(sessionId, previous => {
+      if (previous.version === 1) return { ...previous, ...edit(previous) }
+      const dish = previous.dishes[slot]
+      const { largeText, stepIndex, checkedIndices, timers } = edit({ ...dish, largeText: previous.largeText })
+      previous.dishes[slot] = { ...dish, stepIndex, checkedIndices, timers }
+      return { ...previous, largeText }
+    })
+  }
+  const [panel, setPanel] = useState<'schedule' | 'finish' | 'end' | 'ingredients' | 'custom' | null>(null)
+  const [collapsed, setCollapsed] = useState<string[]>([])
   const direction = useRef<HTMLHeadingElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const saving = useRef(false)
@@ -222,8 +241,10 @@ export default function CookingMode({
   // ─── Tap-to-start step timers (Batch 9) ───────────────────────────────────
   const [now, setNow] = useState(() => Date.now())
   const audioCtxRef = useRef<AudioContext | null>(null)
-  const setTimers = (edit: (timers: CookingTimer[]) => CookingTimer[]) =>
-    change(previous => ({ ...previous, timers: edit(previous.timers) }))
+  const setTimers = (edit: (timers: CookingTimer[]) => CookingTimer[], id?: string) => {
+    const slot = paired && id ? paired.dishes.findIndex(d => d.timers.some(t => t.id === id)) : active
+    if (slot === 0 || slot === 1) change(previous => ({ ...previous, timers: edit(previous.timers) }), slot)
+  }
 
   // Durations parsed per instruction step (memoised; pure, conservative parser).
   const stepDurations = useMemo(
@@ -286,6 +307,7 @@ export default function CookingMode({
 
   // Multiple concurrent timers: starting one never stops another.
   const startTimer = (label: string, seconds: number) => {
+    if (progress.timers.length >= 64) return
     if (!sessionId) ensureAudio()
     const start = Date.now()
     const ms = seconds * 1000
@@ -301,7 +323,7 @@ export default function CookingMode({
     if (t.id !== id || t.status !== 'running') return t
     const remainingMs = Math.min(t.totalSeconds * 1000, (t.endsAt ?? 0) - Date.now())
     return remainingMs > 0 ? { ...t, status: 'paused', endsAt: null, remainingMs } : t
-  }))
+  }), id)
 
   const runAgain = (id: string) => {
     if (!sessionId) ensureAudio()
@@ -311,10 +333,10 @@ export default function CookingMode({
       if (t.id !== id || t.status === 'running') return t
       const remainingMs = t.status === 'paused' ? t.remainingMs : t.totalSeconds * 1000
       return { ...t, status: 'running', endsAt: start + remainingMs, remainingMs }
-    }))
+    }), id)
   }
 
-  const removeTimer = (id: string) => setTimers(prev => prev.filter(t => t.id !== id))
+  const removeTimer = (id: string) => setTimers(prev => prev.filter(t => t.id !== id), id)
 
   // Single shared ticker drives the countdown re-render; recompute immediately on
   // tab re-focus so the displayed remaining time is correct on return. Runs only
@@ -415,14 +437,15 @@ export default function CookingMode({
     if (scroller.current) scroller.current.scrollTop = 0
     direction.current?.focus({ preventScroll: true })
     scroller.current?.querySelector<HTMLElement>('[aria-current="step"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [currentStep])
+  }, [currentStep, active])
 
   const count = instructions.length
   const last = currentStep + 1 >= count
   const jump = (stepIndex: number) => change(prev => ({ ...prev, stepIndex }))
   const mapped = stepIngredients[currentStep] ?? []
   const prepared = stepPreparedComponents[currentStep] ?? []
-  const expanded = !collapsed.includes(currentStep)
+  const section = active + ':' + currentStep
+  const expanded = !collapsed.includes(section)
   const ingredient = (index: number, usage?: CookingIngredientUsage) => {
     const line = ingredients[index]
     const header = detectIngredientHeader(line)
@@ -439,14 +462,32 @@ export default function CookingMode({
   }
   const checklist = <><p>Original recipe amounts</p>{ingredients.map((_, i) => ingredient(i))}</>
   const dismiss = () => { if (!saving.current) setPanel(null) }
-  if (sessionId && !current) return null
-  return <CookDialog title="Cooking mode" full close={onClose}>
+  const scheduleDishes = useMemo(() => pair?.recipes.map(({ id, title, content }) => ({
+    id, title, steps: parseRecipeContent(content).instructions,
+  })), [pair?.recipes])
+  const scheduleTimes: PairDraft['times'] | null = paired && [paired.dishes[0].times, paired.dishes[1].times]
+  const schedule = panel === 'schedule' && paired && scheduleTimes ? buildSchedule({
+    ids: [paired.dishes[0].recipeId, paired.dishes[1].recipeId], serveAt: paired.serveAt, times: scheduleTimes,
+  }) : null
+  const otherPending = paired && paired.dishes[other].stepIndex + 1 < paired.dishes[other].times.length
+  function switchTo(slot: Slot) {
+    editPair(previous => ({ ...previous, active: slot }))
+    dismiss()
+  }
+  if (sessionId && (!current || !!paired !== !!pair)) return null
+  return <CookDialog title="Cooking mode" full close={() => { if (!saving.current) onClose() }}>
     <header>
-      <button aria-label="Close cooking mode" onClick={onClose}><Minimize2 size={18} />{current ? 'Hide' : 'Close'}</button>
-      <strong>Cooking mode</strong>
+      <button aria-label="Close cooking mode" onClick={onClose}><Minimize2 size={18} />{current && !state?.temporary ? 'Hide' : 'Close'}</button>
+      <strong>{paired ? <>Serve at <ScheduleTime at={paired.serveAt} reference={paired.serveAt} /></> : 'Cooking mode'}</strong>
       <button aria-label="Finish cooking" onClick={() => setPanel('finish')}><Check size={18} /> Finish</button>
     </header>
     <div className="cook-scroll" ref={scroller}>
+      {pair && paired && <div className="cook-row cook-switch">
+        {([0, 1] as const).map(slot => <button key={slot} aria-pressed={active === slot}
+          className={active === slot ? 'cook-primary' : 'cook-outline'} onClick={() => switchTo(slot)}>
+          {pair.recipes[slot].title}</button>)}
+        <button className="cook-outline" onClick={() => { setNow(Date.now()); setPanel('schedule') }}>Schedule</button>
+      </div>}
       <div className={'cook-grid' + (!ingredients.length || !count ? ' cook-single' : '')}>
         {!!ingredients.length && !!count && <aside aria-label="Full checklist">
           <h2>All ingredients</h2>{checklist}
@@ -471,6 +512,13 @@ export default function CookingMode({
           <h1 tabIndex={-1} ref={direction}>{instructions[currentStep] || 'All ingredients'}</h1>
           {!count && checklist}
           <div className="cook-row">
+            {paired && paired.dishes[active].times[currentStep]?.origin === 'manual' &&
+              !!paired.dishes[active].times[currentStep].minutes &&
+              !stepDurations[currentStep]?.some(d => d.seconds === paired.dishes[active].times[currentStep].minutes! * 60) &&
+              <button className="cook-accent" onClick={() => {
+                const seconds = paired.dishes[active].times[currentStep].minutes! * 60
+                startTimer(formatTimerLabel(seconds), seconds)
+              }}>Start {paired.dishes[active].times[currentStep].minutes} min</button>}
             {stepDurations[currentStep]?.map((d, i) =>
               <button key={i} className="cook-accent" aria-label={`Start ${d.label} timer`}
                 onClick={() => startTimer(d.label, d.seconds)}><Timer size={18} />Start {d.label}</button>)}
@@ -481,14 +529,18 @@ export default function CookingMode({
           </div>}
           {!!mapped.length && <div className="cook-mapped">
             <button aria-expanded={expanded} onClick={() => setCollapsed(prev => expanded
-              ? [...prev, currentStep] : prev.filter(i => i !== currentStep))}>
+              ? [...prev, section] : prev.filter(i => i !== section))}>
               <ListChecks size={18} />{mapped.length} {mapped.length === 1 ? 'Ingredient' : 'Ingredients'} {expanded ? '−' : '+'}
             </button>
             {expanded && mapped.map(item => ingredient(item.index, item.usage))}
           </div>}
           {!!count && !!ingredients.length && !mapped.length && <p>See the full checklist for ingredients.</p>}
-          {timers.map(t => <div className="cook-row cook-timer" key={t.id}>
-            <div><span>{t.label}</span><b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
+          {progress.timers.length >= 64 && <p role="alert">Dismiss a timer to add another.</p>}
+          {timers.map(t => {
+            const slot = paired?.dishes[1].timers.includes(t) ? 1 : 0
+            const label = pair ? 'Dish ' + (slot + 1) + ' · ' + pair.recipes[slot].title + ' · ' + t.label : t.label
+            return <div className="cook-row cook-timer" key={t.id} role="group" aria-label={label}>
+            <div><span>{label}</span><b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
               {t.status === 'paused' && ' Paused'}</div>
             {t.status === 'finished'
               ? <button aria-label="Restart timer" onClick={() => runAgain(t.id)}><RotateCcw /></button>
@@ -496,9 +548,9 @@ export default function CookingMode({
                 ? <button aria-label="Pause timer" onClick={() => pauseTimer(t.id)}><Pause /></button>
                 : <button aria-label="Resume timer" onClick={() => runAgain(t.id)}><Play /></button>}
             <button aria-label={t.status === 'finished' ? 'Dismiss timer' : 'Cancel timer'} onClick={() => removeTimer(t.id)}><X /></button>
-          </div>)}
+          </div>})}
           {!last && <div className="cook-next"><p>Next up</p><h3>{instructions[currentStep + 1]}</h3></div>}
-          <p>Original amounts · {current ? state?.storageAvailable ? 'Resume in this tab only.' : 'Memory only. Reloading loses progress.' : 'Closing loses progress.'}</p>
+          <p>Original amounts · {current && !state?.temporary ? state?.storageAvailable ? 'Resume in this tab only.' : 'Memory only. Reloading loses progress.' : 'Closing loses progress.'}</p>
           {!!timers.length && <p>Sounds may be blocked when the tab sleeps or is muted.</p>}
           <div className="cook-row">
             {sourceURL && <a href={sourceURL} target="_blank" rel="noopener noreferrer">View source</a>}
@@ -511,9 +563,24 @@ export default function CookingMode({
       {!!count && <button className="cook-outline" disabled={!currentStep} onClick={() => jump(currentStep - 1)}>Back</button>}
       {!!ingredients.length && !!count && <button aria-label="All Ingredients" onClick={() => setPanel('ingredients')}>
         <ListChecks size={18} />Ingredients</button>}
-      <button className="cook-primary" onClick={() => last ? setPanel('finish') : jump(currentStep + 1)}>
-        {last ? 'Finish' : 'Next step'}</button>
+      <button className="cook-primary" onClick={() => !last ? jump(currentStep + 1) : otherPending ? switchTo(other) : setPanel('finish')}>
+        {!last ? 'Next step' : otherPending ? 'Other dish' : 'Finish'}</button>
     </footer>
+    {paired && schedule && scheduleDishes && scheduleTimes && <CookDialog title="Cooking schedule" close={dismiss}
+      sheetClass={largeText ? 'cook-pair-schedule cook-large' : 'cook-pair-schedule'}>
+      <div className="cook-row cook-schedule-target">
+        <div><strong>Serve at <ScheduleTime at={paired.serveAt} reference={schedule[0]?.at ?? paired.serveAt} /></strong>
+          <p>{formatScheduleDate(paired.serveAt)}</p></div>
+        <button className="cook-outline" onClick={() => editPair(p => ({ ...p, serveAt: p.serveAt + 600000 }))}>+10 min</button>
+      </div>
+      <p>Changing the target shifts the schedule. Timers keep their current timing.</p>
+      <p>Check equipment and overlapping tasks.</p>
+      <ScheduleSections rows={schedule} order={groupSchedule(schedule)} dishes={scheduleDishes}
+        serveAt={paired.serveAt} now={now} times={scheduleTimes} showMinutes control={({ slot }, dish) =>
+          <button aria-label={`View ${dish.title}`} onClick={() => switchTo(slot)}>View</button>} />
+      <p>Serve both dishes · <ScheduleTime at={paired.serveAt} reference={schedule[0]?.at ?? paired.serveAt} /></p>
+      <button onClick={dismiss}>Back to cooking</button>
+    </CookDialog>}
     {panel === 'ingredients' && <CookDialog title="All Ingredients" close={dismiss}>
       {checklist}<button className="cook-primary" onClick={dismiss}>Back to cooking</button>
     </CookDialog>}
@@ -534,10 +601,12 @@ export default function CookingMode({
       </form>
     </CookDialog>}
     {panel === 'end' && <CookDialog title="End this session?" close={dismiss}>
-      <p>This clears your cooking progress and timers without marking the recipe cooked.</p>
+      <p>This clears your cooking progress and timers. Unsaved dishes won’t be marked cooked. Submitted saves may still complete.</p>
       <button onClick={dismiss}>Cancel</button><button className="cook-primary" onClick={end}>End session</button>
     </CookDialog>}
-    {panel === 'finish' && <CookDialog title="Dinner’s ready" close={dismiss}>
+    {panel === 'finish' && paired && pair && <PairFinish session={paired} pair={pair}
+      close={dismiss} end={end} savingRef={saving} signedIn={!!onMarkCooked} />}
+    {panel === 'finish' && !paired && <CookDialog title="Dinner’s ready" close={dismiss}>
       <strong>{title}</strong>
       <p>Finishing clears progress and stops all timers.</p>
       {onMarkCooked && <>
@@ -556,11 +625,12 @@ export default function CookingMode({
   </CookDialog>
 }
 
-function CookDialog({ title, full, children, close }: {
+function CookDialog({ title, full, children, close, sheetClass = '' }: {
   title: string
   full?: boolean
   children: React.ReactNode
   close: () => void
+  sheetClass?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -586,7 +656,7 @@ function CookDialog({ title, full, children, close }: {
       if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
     }
   }, [full])
-  return <dialog ref={ref} aria-label={title} aria-modal="true" className={full ? 'cooking-mode' : 'cook-sheet bg-surface'}
+  return <dialog ref={ref} aria-label={title} aria-modal="true" className={full ? 'cooking-mode' : `cook-sheet bg-surface ${sheetClass}`.trim()}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}
     onKeyDown={event => {
       event.stopPropagation()
@@ -601,4 +671,80 @@ function CookDialog({ title, full, children, close }: {
     {!full && <h2>{title}</h2>}
     {children}
   </dialog>
+}
+
+function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
+  session: PairedSession
+  pair: NonNullable<CookingModeProps['pair']>
+  close: () => void
+  end: () => void
+  savingRef: React.RefObject<boolean>
+  signedIn: boolean
+}) {
+  const [selected, select] = useState(session.dishes.map(d => !d.saved))
+  const [amounts, setAmounts] = useState<string[]>(session.dishes.map(d => d.occurredAt && !d.saved ? '' : '1'))
+  const [errors, setErrors] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const live = useRef(false)
+  useLayoutEffect(() => {
+    live.current = true
+    return () => { live.current = false }
+  }, [])
+  const slots = [0, 1] as const
+  const review = slots.filter(i => selected[i] && !session.dishes[i].saved)
+    .map(slot => ({ slot, servings: Number(amounts[slot]) }))
+  const valid = review.length > 0 && review.every(r => Number.isFinite(r.servings) && r.servings > 0)
+  const retry = review.length === 1 && (errors[review[0].slot] || session.dishes[review[0].slot].occurredAt !== null)
+  async function submit() {
+    if (savingRef.current || !signedIn || !valid) return
+    savingRef.current = true
+    setBusy(true)
+    const failures = [...errors]
+    for (const { slot, servings } of review) {
+      if (!live.current) return
+      try {
+        await pair.onSaveDish(slot, servings)
+        failures[slot] = ''
+      } catch (error) {
+        const code = (error as { code?: string })?.code
+        failures[slot] = code === 'permission-denied' ? 'Permission denied. Check access before retrying.' :
+          code === 'cook-event-nutrition-unavailable' ? 'Nutrition is unavailable. Calculate it before retrying.' :
+          code === 'source' ? 'Couldn’t verify both recipes. Check the recipes and retry.' :
+          'Save unconfirmed. Check your connection and retry using the original servings.'
+      }
+    }
+    if (!live.current) return
+    setErrors(failures)
+    setBusy(false)
+    savingRef.current = false
+  }
+  const complete = session.dishes.every(d => d.saved)
+  return <CookDialog title="Dinner’s ready" close={close} sheetClass="cook-pair-finish">
+    {signedIn && <>
+      <p>Mark cooked updates your meal plan and logs servings for each selected dish separately. Existing servings stay unchanged.</p>
+      {!complete && session.dishes.some(d => d.saved) && <p>Saved dishes stay locked. Review the servings for the remaining dishes before submitting.</p>}
+      {slots.map(i => {
+        const dish = session.dishes[i]
+        const title = pair.recipes[i].title
+        return <fieldset className="cook-review" key={dish.recipeId} disabled={busy || dish.saved}>
+          <label><input type="checkbox" checked={selected[i] || dish.saved}
+            onChange={() => select(selected.map((v, j) => j === i ? !v : v))} />{title}</label>
+          {dish.saved ? <strong>Saved</strong> : <>
+            <label>Servings eaten · {title}<input type="number" step="any" inputMode="decimal"
+              disabled={!selected[i]} value={amounts[i]}
+              onChange={e => setAmounts(amounts.map((v, j) => j === i ? e.target.value : v))} /></label>
+            {errors[i] ? <p role="alert">{errors[i]}</p> : dish.occurredAt && !busy &&
+              <p>Save unconfirmed. Recheck servings before retrying for {formatScheduleTimestamp(dish.occurredAt)}.</p>}
+          </>}
+        </fieldset>
+      })}
+    </>}
+    <p>Ending stops all timers and clears progress. Unsaved dishes won’t be marked cooked. A submitted save may still complete.</p>
+    <div className="cook-row">
+      <button disabled={busy} onClick={close}>Keep cooking</button>
+      {!complete && <button disabled={busy} onClick={end}>End without saving remaining dishes</button>}
+      {signedIn && <button className="cook-primary" disabled={busy || (!complete && !valid)} onClick={complete ? end : submit}>
+        {busy ? 'Saving…' : complete ? 'Done' : retry ? 'Retry unsaved dish' : 'Mark cooked'}</button>}
+    </div>
+  </CookDialog>
 }

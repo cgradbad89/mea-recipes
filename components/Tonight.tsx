@@ -8,7 +8,7 @@ import { subscribeWeekPlan, type WeekPlan } from '@/lib/userdata'
 import { normalizePlanned } from '@/lib/weekPlanNormalize'
 import { localDateISO, weekIDFromDate } from '@/lib/weekDates'
 import { useCookingSession } from './CookingSessionProvider'
-import type { CookingSession } from '@/lib/cookingSession'
+import type { ActiveSession } from '@/lib/serveTogether'
 import { computeCookingMappingSourceHash } from '@/lib/cookingStepMapping'
 import { detectIngredientHeader, getCompleteRecipeTime, parseRecipeContent } from '@/lib/recipes'
 import { useAppData } from './AppDataProvider'
@@ -139,12 +139,17 @@ function countdown(ms: number) {
 }
 
 function Resume({ session, end, storageAvailable }: {
-  session: CookingSession
+  session: ActiveSession
   end: (id: string) => void
   storageAvailable: boolean
 }) {
   const { recipes, recipesLoading, recipesError, metas, metasError, metasLoading, refetchMetas, refetchRecipes } = useAppData()
-  const { recipeId, stepIndex, checkedIndices, timers } = session
+  const runtime = useCookingSession()
+  const status = runtime?.pairStatus
+  const current = session.version === 2 ? session.dishes[session.active] : session
+  const { recipeId, stepIndex, checkedIndices } = current
+  const timers = session.version === 1 ? session.timers : session.dishes.flatMap((dish, i) =>
+    dish.timers.map(timer => ({ ...timer, label: 'Dish ' + (i + 1) + ' · ' + timer.label })))
   const recipe = recipes.find(row => row.id === recipeId)
   const personal = metas[recipeId]?.overrides
   const content = recipe && (personal?.content || recipe.content)
@@ -176,9 +181,9 @@ function Resume({ session, end, storageAvailable }: {
     return () => { active = false }
   }, [parsed, attempt])
   const href = '/recipes/' + encodeURIComponent(recipeId)
-  const pending = !!(recipesLoading || metasLoading || (parsed && verified?.parsed !== parsed))
-  const unavailable = recipesError || metasError || !recipe || !parsed || !verified?.hash
-  const valid = !pending && !unavailable && verified.hash === session.sourceHash &&
+  const pending = !!(status === 'checking' || recipesLoading || metasLoading || (parsed && verified?.parsed !== parsed))
+  const unavailable = status === 'unavailable' || status === 'missing' || status === 'denied' || recipesError || metasError || !recipe || !parsed || !verified?.hash
+  const valid = !pending && !unavailable && (session.version === 1 || status === 'verified') && verified.hash === current.sourceHash &&
     !!(parsed.ingredients.length || parsed.instructions.length) &&
     stepIndex < Math.max(1, parsed.instructions.length) &&
     checkedIndices.every(i => i < parsed.ingredients.length && !detectIngredientHeader(parsed.ingredients[i]).isHeader)
@@ -196,11 +201,14 @@ function Resume({ session, end, storageAvailable }: {
         <strong><ChefHat size={18} />Cooking now</strong>
         {valid ? <>
           <Link href={href}>{personal?.title || recipe.title}</Link>
+          {session.version === 2 && <p>Serve together · {session.dishes.map(d =>
+            metas[d.recipeId]?.overrides?.title || recipes.find(r => r.id === d.recipeId)?.title).join(' + ')}</p>}
           {!!parsed.instructions.length && <p>Step {stepIndex + 1} of {parsed.instructions.length}</p>}
           {timers.map(t => <p key={t.id}>{t.label} · {t.endsAt === null
             ? t.status === 'paused' ? countdown(t.remainingMs) + ' paused' : 'Done!'
             : countdown(t.endsAt - now)}</p>)}
-        </> : <p role="status">{pending ? 'Checking recipe…' : unavailable
+        </> : <p role="status">{pending ? 'Checking recipe…' : status === 'missing' ? 'A dish is missing. Progress kept.' :
+          status === 'denied' ? 'Permission denied. Check access to both dishes.' : unavailable
           ? 'Recipe unavailable. Your cooking progress is still here.'
           : 'Recipe changed. Review it before restarting.'}</p>}
         <p>{storageAvailable ? 'This tab only' : 'Memory only. Reloading loses progress.'}</p>
@@ -210,6 +218,7 @@ function Resume({ session, end, storageAvailable }: {
           <ChefHat size={19} /> Resume cooking</Link> : !pending && <>
           <Link href={href}>Review recipe</Link>
           {unavailable && <button onClick={() => {
+            runtime?.retryPair?.()
             retry(n => n + 1)
             void Promise.allSettled([refetchRecipes(), refetchMetas()])
           }}>Retry</button>}
@@ -233,7 +242,7 @@ function Resume({ session, end, storageAvailable }: {
         }
       }}>
       <h2>End this session?</h2>
-      <p>This clears your cooking progress and timers without marking the recipe cooked.</p>
+      <p>This clears your cooking progress and timers. Unsaved dishes won’t be marked cooked. Submitted saves may still complete.</p>
       <button onClick={cancel}>Cancel</button>
       <button className="cook-primary" onClick={() => end(session.sessionId)}>End session</button>
     </dialog>
