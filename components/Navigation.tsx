@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   Apple, BookOpen, CalendarDays, ChevronDown, ClipboardList, Compass, CookingPot,
-  FileText, History, MoreHorizontal, ShoppingCart, Star, X,
+  FileText, History, MoreHorizontal, ShoppingCart, Sparkles, Star, X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import AddRecipeModal from './AddRecipeModal'
@@ -18,6 +18,7 @@ const primary = [
 ]
 const more = [
   { href: '/discover', label: 'Discover', icon: Compass },
+  { href: '/discover#choose', label: 'Help me choose', icon: Sparkles },
   { href: '/queue', label: 'Review queue', icon: ClipboardList },
   { href: '/insights', label: 'Insights', icon: Star },
   { href: '/history', label: 'Cooking history', icon: History },
@@ -79,7 +80,15 @@ export default function Navigation() {
         <div className="mea-modal-head"><h2>More</h2><button aria-label="Close" onClick={close}><X /></button></div>
         <div className="mea-more">
           {more.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} aria-current={active(href) ? 'page' : undefined} onClick={close}>
+            <Link key={href} href={href} aria-current={active(href) ? 'page' : undefined}
+              onClick={event => {
+                close()
+                // Next's same-route hash updates do not emit a native hashchange.
+                if (pathname !== '/discover' || !href.startsWith('/discover') ||
+                    event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                event.preventDefault()
+                window.location.hash = href === '/discover' ? 'for-you' : 'choose'
+              }}>
               <Icon size={21} />{label}
             </Link>
           ))}

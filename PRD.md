@@ -60,7 +60,7 @@ wrapped in a per-route `layout.tsx`.
 
 **R02 shared shell.** The ten layouts share one primary navigation and a `mea-main` landmark.
 The bar is fixed below content through 840 CSS px (including safe-area clearance) and in the
-header above that width. Account stays at upper right. More contains Discover, Review queue,
+header above that width. Account stays at upper right. More contains Discover, Help me choose, Review queue,
 Insights, Cooking history and Add recipe. Mapping Review stays in the checked admin account.
 Design reference: `MEA-Recipes-R01C-Focus.html`, approved December 20, 2026 with a Figma waiver
 for navigation and My recipes. John extended the same HTML exception on December 20, 2026
@@ -76,22 +76,38 @@ entry. The desktop columns stack at narrow widths. Cook Notes, private source co
 and nutrition remain separate. Shared role changes apply to future additions. Shared deletion
 requires verified administrator access and confirmation.
 
-**R04 local candidate.** My recipes and More open the same Add recipe dialog. Link and
+**R04 accepted locally December 20, 2026.** My recipes and More open the same Add recipe dialog. Link and
 Paste open an editable AI import. Write opens the manual editor without an AI request.
 Add to review queue saves a private draft. Review opens the full preview and editor on
 `/queue`. Generate with AI opens `/discover#generate` at the existing prompt or result,
 with sign-in for guests. Saving a generated recipe directly requires Save to My Recipes.
 Outside ideas continue through the queue. Neither path adds a meal to a plan.
 
+**R05 and R05A visuals accepted December 20, 2026.** R05C history isolation is pending local
+review. All three changes remain unreleased. The December 20, 2026 R01C HTML exception
+covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
+requires sign-in. The default For you view uses the three provider groups, returned reasons
+and separately identified favorite, rating, Want to Try and cooked-week facts when available.
+Only a unique normalized shared title resolves to a recipe ID.
+View recipe reaches detail and Start cooking. Plan opens the existing picker. More and For you
+open the same Help me choose dialog over For you, with a single in-page trigger before
+the groups. New ideas presents text cards with a small decorative motif, filters suggestions
+locally, opens the provider search in a separate tab or generates a private draft for Queue.
+Finish week keeps the active Monday, three modes, version 2 eligibility, evidence and local
+matches. Each AI or local collection match has one Add to plan action for the selected
+week, with no day assignment or second date picker. Generate and new week ideas require
+explicit generation and review. Save creates a
+shared recipe. Adding it to the selected week is a separate unscheduled action.
+
 | Page | Route | Status | Summary |
 |---|---|---|---|
 | Home (redirect) | `/` (`app/page.tsx`) | Done | Redirects to `/recipes`; no landing page |
 | Recipe list | `/recipes` (`app/recipes/page.tsx`) | Done | My recipes photo grid and compact list with remembered layout, detail return position, Fastest sort, one result pipeline, live count and persisted filters including Cooking Method; mutually exclusive All/Favorites/Want to Try scopes; per-user **Want to Try** bookmark toggle |
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | R03 accepted locally | Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
-| Discover | `/discover` (`app/discover/page.tsx`) | Done | AI recipe generator (free-text), recommendations, new-recipe suggestions, and ingredient-aware weekly plan suggestions with recipe-list evidence and local browsing through all eligible ingredient matches |
+| Discover | `/discover` (`app/discover/page.tsx`) | Visuals accepted, R05C in local review | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Done | Live grocery list, category grouping, AI cleanup, persistent Usually On Hand preferences, per-list Need This Trip overrides, and desktop-only Used In recipe-source links with inline overflow disclosure |
 | Plan | `/plan` (`app/plan/page.tsx`) | Done | Day-specific Add meal opens Recipes with a validated week/day destination; explicit add atomically inserts the recipe or offers a preconditioned move of an existing placement. Unscheduled is also supported. Weekly meal planner (Mon-start weeks), **day-based grid (7-col desktop / stacked mobile + Unscheduled bucket)** with auto-defaulted **main/side** role per recipe (**color-accented tiles, name below image; tap a tile → action sheet with all actions**), **desktop drag-and-drop day assignment + in-sheet day picker**, cooked recipes remain in their assigned day or Unscheduled with a completed indicator and accessible action sheet, AI plan suggestions, shared plans, **push week to Google Calendar (one idempotent event per planned day)** |
-| Queue | `/queue` (`app/queue/page.tsx`) | R04 local candidate | Private drafts in queue order, Review, Save draft, confirmed Discard, explicit Publish to collection, cleanup retry, Add recipe and browser bookmarklet setup |
+| Queue | `/queue` (`app/queue/page.tsx`) | R04 accepted locally | Private drafts in queue order, Review, Save draft, confirmed Discard, explicit Publish to collection, cleanup retry, Add recipe and browser bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
 | Favorites | `/favorites` | Done | Redirects to `/recipes?collection=favorites` with shared list preferences. |
@@ -902,7 +918,7 @@ retained as historical data and are not modified or deleted by this app.
 13. **AI recommendations / suggestions** — `/api/recommendations` (3 buckets from cook counts +
     ratings), `/api/new-recipe-suggestions` (6 new recipes from taste profile),
     and `/api/plan-suggestions` (complete a week plan with ingredient-aware suggestions, §5.27).
-    The first two use `localStorage` (`mea-recommendations-cache`, `mea-new-suggestions-cache`).
+    The first two use `localStorage` (`mea-recommendations-cache-v2`, `mea-new-suggestions-cache-v2`, see §6).
     Weekly plan suggestions keep up to ten exact contexts in memory for the current owner. All three run on explicit button
     presses to control AI usage.
 14. **Week navigation memory** — Plan page remembers the last-viewed week in `sessionStorage`
@@ -1963,6 +1979,33 @@ retained as historical data and are not modified or deleted by this app.
   private note and rating save, including the current draft. Retry a failed readback without another
   append. Advice never initiates recipe, nutrition, planning or grocery changes.
 
+- **R05 Discover.** My recipes offers Generate from this search only for a settled nonblank
+  zero-result query. A client navigation carries trimmed text once in memory for the same
+  signed-in UID. Cancellation, another destination, blocked consumption, sign-out, reload or
+  identity change drops the handoff. The URL has only a fragment. Existing listing filter
+  persistence is unchanged. A typed prompt or preview takes precedence. Opening a view,
+  returning from Add, filtering ideas and using Help me choose never request AI.
+  The chooser checks effective ingredient profiles and complete personal times. Under 30
+  and Under 45 are strict. Any time includes unknown durations. Favorite adds two points,
+  Want to Try adds one, and catalog order breaks ties for the top three. This has no effect
+  on Finish week ranking. Unparsed lines can miss matches. Weekly counts supply no exact
+  cooking dates.
+  An AI reason is model text and may be inaccurate. Blocked browser storage
+  can prevent cache updates across reloads. A failed follow-up does not undo a created recipe.
+
+- **R05C cooking history and Discover caches.** R05B reproduced a late week-plan read
+  replacing another user's history in the retained provider with synthetic accounts.
+  Both Discover requests could then use the wrong profile and cache the results under
+  the current UID. No live disclosure was established. AppDataProvider now masks rows
+  and errors during owner changes and accepts only the latest read in the active session,
+  including on sign-out and return to the same UID. Refresh resolves on failure and
+  exposes the error for retry. Discover withholds weekly facts and blocks both initial
+  requests and refreshes during loading or error. A successful empty read is valid.
+  Current weeks become available without leaving Discover. The two versioned bases in
+  §5.13 retain UID and AI identity scoping. Older entries remain untouched and are never
+  read or migrated. Users with only old entries must explicitly request new suggestions.
+  Finish week uses its separate, unchanged in-memory cache.
+
 - **R04 entry and review.** Unsubmitted tabs live only in the open dialog. Leaving via
   Generate or Review queue checks all tabs. Start over clears just the selected tab.
   The demo’s Save for later and Resume are unsupported. A failed link can be retried,
@@ -3003,7 +3046,8 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | R02 shared navigation and My recipes | — | Accepted locally | Responsive shell and grid/list. Tonight and Resume deferred until a safe meal selection and session handoff exist. |
 | R02A My recipes refinements | — | Accepted locally December 20, 2026 at `72e5a10` | Remember layout and return position, clarify sort, add Fastest and improve mobile spacing and touch targets. |
 | R03 Recipe detail and contextual AI | — | Accepted locally December 20, 2026 at `8db5e52` | HTML exception extended December 20, 2026. Includes complete-duration filtering. Persistent Resume, Tonight, Serve Together and the in-cooking assistant remain deferred. |
-| R04 Add recipe, import and review queue | — | Local candidate awaiting visual acceptance, unstaged and unreleased | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
+| R05/R05A Discover, recommendations and generation | — | Visuals accepted December 20, 2026. R05C correction pending local review, unstaged and unreleased | R01C HTML exception extended to R05A. Four views, early local chooser, personal facts, private queue path, explicit recipe and week actions, one-use search handoff. R05C isolates history and versions the two affected caches. Owner deferred the independent physical Firefox keyboard check. R06 remains on hold. |
+| R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |
 | Canonical recipe category code contract | High | Done | One 12-value tuple drives types, UI, filters, icons, AI schemas/prompts, shared-write validation, defensive read compatibility, and meal-plan role derivation. |
 | Existing recipe category data migration | High | Done | Applied the approved exact 2026-08-25 manifest in one transaction: 66 shared categories normalized; post-apply readback verified 236/236 shared documents canonical with the approved 12-category distribution. See `docs/audits/recipe-category-migration-apply-2026-08-25.md`. |

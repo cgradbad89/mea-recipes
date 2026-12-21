@@ -62,6 +62,7 @@ interface RecipeCardProps {
   warm?: boolean
   destination?: PlanDestination | null
   invalidDestination?: boolean
+  hidePlanPicker?: boolean
 }
 
 function formatWeekLabel(weekID: string, offset: number): string {
@@ -82,7 +83,7 @@ function getWeekOptions(): { weekID: string; label: string; offset: number }[] {
   })
 }
 
-export default function RecipeCard({ recipe, meta, compact = false, warm = false, destination: preset = null, invalidDestination = false }: RecipeCardProps) {
+export default function RecipeCard({ recipe, meta, compact = false, warm = false, destination: preset = null, invalidDestination = false, hidePlanPicker = false }: RecipeCardProps) {
   const { user } = useAuth()
   const { favorites, toggleFavorite, favoritesLoading, favoritesError, isWantToTry, toggleWantToTry, wantToTryLoading, wantToTryError } = useAppData()
   const favorite = warm && favorites?.has(recipe.id)
@@ -245,7 +246,7 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
     else void toggleWantToTry(recipe.id)
   }
 
-  const picker = showPlanPicker && (
+  const picker = !hidePlanPicker && showPlanPicker && (
     <div
       ref={popoverRef}
       role="dialog" aria-modal={warm || undefined} aria-label={`Add ${recipe.title} to plan`}
@@ -354,13 +355,13 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
         className={`recipe-bookmark hidden sm:flex absolute z-10 rounded-full flex items-center justify-center ${warm ? 'warm-bookmark' : 'bottom-3 right-3 w-10 h-10 sm:w-8 sm:h-8 bg-ink/60 text-muted hover:bg-amber hover:text-ink'} ${wanted ? (warm ? 'is-wanted' : 'bg-amber text-ink') : ''}`}>
         {wanted && !warm ? <BookmarkCheck size={18} /> : <Bookmark size={18} fill={wanted ? 'currentColor' : 'none'} />}
       </button>
-      <button ref={buttonRef} onClick={handleOpenPicker} title={user ? 'Add to plan' : 'Sign in to add to plan'}
+      {!hidePlanPicker && <button ref={buttonRef} onClick={handleOpenPicker} title={user ? 'Add to plan' : 'Sign in to add to plan'}
         aria-label={user ? `Add ${recipe.title} to plan` : `Sign in to add ${recipe.title} to plan`}
         aria-expanded={showPlanPicker} disabled={!user || invalidDestination || (warm && adding)} aria-haspopup="dialog"
         className={warm ? 'warm-plan-button' : `absolute top-3 right-3 z-10 w-8 h-8 rounded-full flex items-center justify-center bg-ink/60 text-muted ${!user ? 'opacity-50 cursor-not-allowed' : ''}`}>
         {added ? <Check size={20} /> : <CalendarPlus size={warm ? 21 : 16} />}{warm && preset && <span>Add</span>}
-      </button>
-      {typeof window !== 'undefined' && showPlanPicker && (warm || popoverPos) && createPortal(
+      </button>}
+      {!hidePlanPicker && typeof window !== 'undefined' && showPlanPicker && (warm || popoverPos) && createPortal(
         warm ? <dialog role="presentation" className="mea-modal listing-plan"
           ref={el => { if (el && !el.open) { if (el.showModal) el.showModal(); else el.open = true } }}
           onCancel={dismiss}>{picker}</dialog> : picker,

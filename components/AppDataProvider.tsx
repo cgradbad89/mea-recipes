@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useRef, ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
-import { collection, getDocs } from 'firebase/firestore'
+import { collection, getDocs, orderBy, query } from 'firebase/firestore'
 import { db } from '@/lib/firebase'
 import { useAuth } from '@/lib/AuthContext'
 import type { Recipe } from '@/types/recipe'
@@ -24,6 +24,15 @@ export interface WeekPlanData {
   plannedRecipeIDs: PlannedElement[]
   cookedRecipeIDs: string[]
 }
+
+type CookingHistoryState = {
+  ownerUid: string | null
+  data: WeekPlanData[]
+  loading: boolean
+  error: string | null
+}
+
+const EMPTY_HISTORY: WeekPlanData[] = []
 
 interface AppDataContextType {
   requestCatalog: () => void
@@ -349,32 +358,56 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const isWantToTry = useCallback((id: string) => wantToTry.has(id), [wantToTry])
 
   // --- Cooking History (User-scoped) ---
-  const [cookingHistory, setCookingHistory] = useState<WeekPlanData[]>([])
-  const [cookingHistoryLoading, setCookingHistoryLoading] = useState(true)
-  const [cookingHistoryError, setCookingHistoryError] = useState<string | null>(null)
+  const historyOwnerUid = authLoading ? null : user?.uid ?? null
+  // Object identity distinguishes a returning UID from its previous session.
+  const historySession = React.useMemo(() => ({ ownerUid: historyOwnerUid }), [historyOwnerUid])
+  const activeHistorySession = useRef<typeof historySession | null>(null)
+  const historyRequest = useRef(0)
+  const [historyState, setHistoryState] = useState<CookingHistoryState | null>(null)
+
+  useLayoutEffect(() => {
+    activeHistorySession.current = historySession
+    setHistoryState(null)
+    const generation = historyRequest
+    return () => {
+      activeHistorySession.current = null
+      ++generation.current
+    }
+  }, [historySession])
+
+  // Mask rows and errors on the first render, before the auth effect starts a read.
+  const history = historyOwnerUid && historyState?.ownerUid === historyOwnerUid ? historyState : null
+  const cookingHistory = history?.data ?? EMPTY_HISTORY
+  const cookingHistoryLoading = authLoading || (!!historyOwnerUid && (!history || history.loading))
+  const cookingHistoryError = history?.error ?? null
 
   const refetchCookingHistory = useCallback(async () => {
-    if (!user) {
-      setCookingHistory([])
-      setCookingHistoryLoading(false)
-      return
+    const { ownerUid } = historySession
+    if (!ownerUid || activeHistorySession.current !== historySession) return
+    const request = ++historyRequest.current
+    const isCurrent = () => activeHistorySession.current === historySession && request === historyRequest.current
+    function publish(loading: boolean, error: string | null, data?: WeekPlanData[]) {
+      if (!isCurrent()) return
+      setHistoryState(previous => {
+        if (!isCurrent()) return previous
+        return {
+          ownerUid, loading, error,
+          data: data ?? (previous?.ownerUid === ownerUid ? previous.data : EMPTY_HISTORY),
+        }
+      })
     }
+
+    publish(true, null)
     try {
-      setCookingHistoryLoading(true)
-      const ref = collection(db, 'users', user.uid, 'pantry', 'root', 'weekPlans')
-      // Note: we can't easily import `orderBy` and `query` without adding them above, 
-      // let's do it dynamically or add them to imports.
-      const { orderBy, query } = await import('firebase/firestore')
+      const ref = collection(db, 'users', ownerUid, 'pantry', 'root', 'weekPlans')
       const snap = await getDocs(query(ref, orderBy('weekStartISO', 'desc')))
-      const data = snap.docs.map(d => d.data() as WeekPlanData)
-      setCookingHistory(data)
-      setCookingHistoryError(null)
-    } catch (e: any) {
-      setCookingHistoryError(e.message)
-    } finally {
-      setCookingHistoryLoading(false)
+      if (!isCurrent()) return
+      publish(false, null, snap.docs.map(d => d.data() as WeekPlanData))
+    } catch (error) {
+      // History refreshes resolve even on failure. Publish the error and loading atomically.
+      publish(false, error instanceof Error && error.message ? error.message : 'Failed to load cooking history')
     }
-  }, [user])
+  }, [historySession])
 
   // Fetch user-scoped data when auth finishes loading and user changes
   useEffect(() => {

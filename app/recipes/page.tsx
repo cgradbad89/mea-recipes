@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { clearDiscoverSearch, stageDiscoverSearch } from '@/lib/discoverHandoff'
 import Fuse from 'fuse.js'
 import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
@@ -101,6 +102,20 @@ function RecipesContent() {
     refetchRecipes,
     refetchMetas,
   } = useAppData()
+  // Only an uninterrupted client transition from this listing can carry text.
+  useLayoutEffect(() => {
+    clearDiscoverSearch()
+    const cancel = () => clearDiscoverSearch()
+    window.addEventListener('pagehide', cancel)
+    window.addEventListener('popstate', cancel)
+    document.addEventListener('click', cancel, true)
+    return () => {
+      if (location.pathname !== '/discover' || location.hash !== '#generate') cancel()
+      window.removeEventListener('pagehide', cancel)
+      window.removeEventListener('popstate', cancel)
+      document.removeEventListener('click', cancel, true)
+    }
+  }, [user?.uid])
   const [search, setSearch] = useState(() => readLS('mea_recipes_search', ''))
   const [debouncedSearch, setDebouncedSearch] = useState(search)
   const [cuisine, setCuisine] = useState<string[]>(() => {
@@ -294,6 +309,7 @@ function RecipesContent() {
   const pending = !error && Boolean(loading || metasLoading || (recent && (loadingCooked || !cookedRecentlyIDs))
     || (filter === 'wantToTry' && wantToTryLoading) || (filter === 'favorites' && favoritesLoading))
 
+  const emptySearch = !!search.trim() && search.trim() === debouncedSearch.trim() && !filtered.length && !pending && !error
   const viewKey = JSON.stringify([user?.uid, filter, search, cuisine, category, minRating, source, sort, history, timeFilter, cookingMethods, params?.toString()])
   const [page, setPage] = useState(() => readReturn(viewKey))
   const [layout, setLayout] = useState<ListingLayout>(() =>
@@ -427,9 +443,9 @@ function RecipesContent() {
           </div>
         )}
       >
-        {filtered.length === 0 && filter === 'favorites' && favorites.size === 0 ? (
+        {filtered.length === 0 && !emptySearch && filter === 'favorites' && favorites.size === 0 ? (
           <div className="listing-empty"><p className="font-display text-3xl mb-2">No favorites yet</p><p>Tap the heart on a recipe to save it here.</p></div>
-        ) : filtered.length === 0 && filter === 'wantToTry' && wantToTry.size === 0 ? (
+        ) : filtered.length === 0 && !emptySearch && filter === 'wantToTry' && wantToTry.size === 0 ? (
           <div className="listing-empty">
             <Bookmark size={40} className="mx-auto mb-4" />
             <p className="font-display text-3xl mb-2">No recipes to try yet</p>
@@ -441,7 +457,11 @@ function RecipesContent() {
             <p className="font-display text-3xl mb-2">No recipes found</p>
             <p className="text-sm font-body">Try adjusting your filters</p>
             <button type="button" className="listing-filter-toggle" onClick={showAll}>Show all recipes</button>
-            <Link className="listing-filter-toggle" href="/discover">Find new ideas</Link>
+            {emptySearch && <Link className="listing-filter-toggle listing-generate" href="/discover#generate"
+              onNavigate={() => stageDiscoverSearch(user?.uid ?? '', debouncedSearch)}>
+              Generate from this search
+            </Link>}
+            <Link className="listing-filter-toggle" href="/discover#new-ideas">Find new ideas</Link>
             {cookingMethods.length > 0 && <button type="button" className="listing-reset" onClick={() => setCookingMethods([])}>Clear cooking method filter</button>}
           </div>
         ) : (

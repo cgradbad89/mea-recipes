@@ -4,18 +4,24 @@ import { StrictMode, useLayoutEffect } from 'react'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RecipeMeta } from '@/lib/userdata'
+import type { WeekPlanData } from '@/components/AppDataProvider'
 
 const mocks = vi.hoisted(() => ({
   auth: { user: { uid: 'owner-a' } as { uid: string } | null, loading: false },
   read: vi.fn(),
+  history: vi.fn(),
   recipesRead: vi.fn(),
 }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => mocks.auth }))
 vi.mock('@/lib/firebase', () => ({ db: {} }))
 vi.mock('firebase/firestore', () => ({
   collection: (_db: unknown, ...path: string[]) => path.join('/'),
-  getDocs: (path: string) => path.endsWith('/meta') ? mocks.read(path) : Promise.resolve({ docs: [] }),
-  orderBy: vi.fn(), query: (path: string) => path,
+  getDocs: (path: string) => path.endsWith('/meta') ? mocks.read(path) : mocks.history(path),
+  orderBy: (field: string, direction: string) => [field, direction],
+  query: (path: string, order: string[]) => {
+    expect(order).toEqual(['weekStartISO', 'desc'])
+    return path
+  },
 }))
 vi.mock('@/lib/recipes', () => ({ getAllRecipes: mocks.recipesRead }))
 vi.mock('@/lib/userdata', () => ({
@@ -24,9 +30,10 @@ vi.mock('@/lib/userdata', () => ({
 }))
 import { AppDataProvider, useAppData } from '@/components/AppDataProvider'
 let current: ReturnType<typeof useAppData>
+const commits: typeof current[] = []
 function Probe() {
   const data = useAppData()
-  useLayoutEffect(() => { current = data }, [data])
+  useLayoutEffect(() => { current = data; commits.push(data) }, [data])
   return <output data-testid="meta">{JSON.stringify({
     data: data.metas, loading: data.metasLoading, error: data.metasError,
   })}</output>
@@ -48,6 +55,8 @@ function visible() { return JSON.parse(screen.getByTestId('meta').textContent!) 
   data: Record<string, RecipeMeta>; loading: boolean; error: string | null
 } }
 beforeEach(() => {
+  commits.length = 0
+  mocks.history.mockReset().mockResolvedValue({ docs: [] })
   mocks.auth.user = { uid: 'owner-a' }
   mocks.auth.loading = false
   mocks.read.mockReset().mockResolvedValue(snapshot('initial'))
@@ -226,5 +235,164 @@ describe('retired metadata failures and owner generations', () => {
       await Promise.all([aOld.promise, b.promise, aCurrent.promise])
     })
     expect(visible().data.recipe.note).toBe('initial')
+  })
+})
+
+describe('Cooking history ownership and request order', () => {
+  const week = (id: string): WeekPlanData => ({
+    weekID: '2026-12-14', weekStartISO: '2026-12-14', plannedRecipeIDs: [], cookedRecipeIDs: [id],
+  })
+  const rows = (id: string) => ({ docs: [{ data: () => week(id) }] })
+  const pending = () => {
+    const read = Promise.withResolvers<ReturnType<typeof rows>>()
+    mocks.history.mockReturnValueOnce(read.promise)
+    return read
+  }
+  const state = (data: typeof current = current) => ({
+    weeks: data.cookingHistory, loading: data.cookingHistoryLoading, error: data.cookingHistoryError,
+  })
+  const loading = { weeks: [], loading: true, error: null }
+  const empty = { ...loading, loading: false }
+
+  async function loaded() {
+    mocks.history.mockResolvedValueOnce(rows('a'))
+    const view = render(provider())
+    await waitFor(() => expect(state()).toEqual({ ...empty, weeks: [week('a')] }))
+    return view
+  }
+
+  it('masks rows and errors on the very first B commit, before the effect starts its read', async () => {
+    const view = await loaded()
+    mocks.history.mockRejectedValueOnce(Error('A offline'))
+    await act(async () => { await current.refetchCookingHistory() })
+    expect(state()).toEqual({ weeks: [week('a')], error: 'A offline', loading: false })
+    const b = pending()
+    mocks.auth.user = { uid: 'owner-b' }
+    commits.length = 0
+    view.rerender(provider())
+    expect(state(commits[0])).toEqual(loading)
+    await act(async () => b.resolve(rows('b')))
+    expect(state()).toEqual({ ...empty, weeks: [week('b')] })
+    expect(mocks.history.mock.calls.map(([path]) => path)).toEqual([
+      'users/owner-a/pantry/root/weekPlans', 'users/owner-a/pantry/root/weekPlans',
+      'users/owner-b/pantry/root/weekPlans',
+    ])
+  })
+
+  it('retires a session while auth is pending, even if the same UID returns', async () => {
+    const view = await loaded()
+    const stale = current.refetchCookingHistory
+    mocks.auth.loading = true
+    view.rerender(provider())
+    expect(state()).toEqual(loading)
+    await act(async () => { await stale() })
+    expect(mocks.history).toHaveBeenCalledOnce()
+    const fresh = pending()
+    mocks.auth.loading = false
+    commits.length = 0
+    view.rerender(provider())
+    expect(state(commits[0])).toEqual(loading)
+    await act(async () => fresh.resolve(rows('fresh')))
+    expect(state()).toEqual({ ...empty, weeks: [week('fresh')] })
+  })
+
+  it('clears a failed read on the first guest commit and does not fetch as guest', async () => {
+    mocks.history.mockRejectedValueOnce(Error('denied'))
+    const view = render(provider())
+    await waitFor(() => expect(state().error).toBe('denied'))
+    mocks.auth.user = null
+    commits.length = 0
+    view.rerender(provider())
+    expect(state(commits[0])).toEqual(empty)
+    await act(async () => { await current.refetchCookingHistory() })
+    expect(state()).toEqual(empty)
+    expect(mocks.history).toHaveBeenCalledOnce()
+  })
+
+  it('does not revive old callbacks or reads on A → B → A', async () => {
+    const first = pending(), b = pending(), last = pending()
+    const view = render(provider())
+    await waitFor(() => expect(mocks.history).toHaveBeenCalledOnce())
+    const stale = current.refetchCookingHistory
+    for (const uid of ['owner-b', 'owner-a']) {
+      mocks.auth.user = { uid }
+      await act(async () => view.rerender(provider()))
+      await act(async () => { void stale() })
+    }
+    expect(mocks.history).toHaveBeenCalledTimes(3)
+    await act(async () => last.resolve(rows('returning')))
+    await act(async () => { first.resolve(rows('old')); b.reject(Error('retired')) })
+    expect(state()).toEqual({ ...empty, weeks: [week('returning')] })
+  })
+
+  it.each(['success', 'failure'])('keeps a newer refresh pending through a retired %s', async outcome => {
+    await loaded()
+    const older = pending(), latest = pending()
+    let first!: Promise<void>, second!: Promise<void>
+    await act(async () => {
+      first = current.refetchCookingHistory()
+      second = current.refetchCookingHistory()
+    })
+    await act(async () => {
+      if (outcome === 'success') older.resolve(rows('old'))
+      else older.reject(Error('retired'))
+      await first
+    })
+    expect(state()).toEqual({ ...loading, weeks: [week('a')] })
+    await act(async () => { latest.resolve(rows('fresh')); await second })
+    expect(state()).toEqual({ ...empty, weeks: [week('fresh')] })
+  })
+
+  it.each(['success', 'failure'])('ignores an older %s after the latest denial and retries to empty', async outcome => {
+    await loaded()
+    const older = pending(), latest = pending()
+    let first!: Promise<void>, second!: Promise<void>
+    await act(async () => {
+      first = current.refetchCookingHistory()
+      second = current.refetchCookingHistory()
+    })
+    await act(async () => { latest.reject(Error('current failure')); await second })
+    const denied = { weeks: [week('a')], error: 'current failure', loading: false }
+    expect(state()).toEqual(denied)
+    await act(async () => {
+      if (outcome === 'success') older.resolve(rows('old'))
+      else older.reject(Error('retired'))
+      await first
+    })
+    expect(state()).toEqual(denied)
+    await act(async () => { await current.refetchCookingHistory() })
+    expect(state()).toEqual(empty)
+  })
+
+  it('keeps the latest same-owner result on reverse completion', async () => {
+    const first = pending(), latest = pending()
+    render(provider())
+    await waitFor(() => expect(mocks.history).toHaveBeenCalledOnce())
+    await act(async () => { void current.refetchCookingHistory() })
+    await act(async () => latest.resolve(rows('new')))
+    await act(async () => first.resolve(rows('old')))
+    expect(state()).toEqual({ ...empty, weeks: [week('new')] })
+  })
+
+  it('retires the first Strict Mode load across cleanup and replay', async () => {
+    const first = pending(), replay = pending()
+    render(provider(true))
+    await waitFor(() => expect(mocks.history).toHaveBeenCalledTimes(2))
+    await act(async () => replay.resolve(rows('new')))
+    await act(async () => first.reject(Error('retired')))
+    expect(state()).toEqual({ ...empty, weeks: [week('new')] })
+  })
+
+  it('resolves retired work harmlessly and refuses refreshes on an unmounted provider', async () => {
+    const view = await loaded()
+    const stale = current.refetchCookingHistory
+    const read = pending()
+    let request!: Promise<void>
+    await act(async () => { request = stale() })
+    view.unmount()
+    await loaded()
+    await act(async () => { read.reject(Error('retired')); await request; await stale() })
+    expect(mocks.history).toHaveBeenCalledTimes(3)
+    expect(state()).toEqual({ ...empty, weeks: [week('a')] })
   })
 })

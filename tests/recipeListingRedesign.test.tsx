@@ -16,6 +16,7 @@ vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant, toggleFavorite: mocks.favorite }) }))
 vi.mock('@/lib/userdata', () => ({ getAllWeekPlans: mocks.getPlans, addRecipeToWeekPlan: vi.fn(), weekIDFromDate: (d: Date) => { const week = Math.round((d.getTime() - Date.now()) / 604800000); return new Date(Date.UTC(2026, 10, 9 + week * 7)).toISOString().slice(0, 10) }, resolveRecipeRole: () => 'main', addRecipeToDestination: mocks.place }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
+import RecipeCard from '@/components/RecipeCard'
 import RecipesPage from '@/app/recipes/page'
 
 const defaultRecipes = mocks.recipes
@@ -371,7 +372,7 @@ describe('My recipes', () => {
   it('offers discovery and a full reset after an empty search', () => {
     localStorage.setItem('mea_recipes_search', 'zzznomatch')
     render(<RecipesPage />)
-    expect(screen.getByRole('link', { name: 'Find new ideas' }).getAttribute('href')).toBe('/discover')
+    expect(screen.getByRole('link', { name: 'Find new ideas' }).getAttribute('href')).toBe('/discover#new-ideas')
     fireEvent.click(button('Show all recipes'))
     expect(screen.getAllByRole('article')).toHaveLength(2)
   })
@@ -661,5 +662,86 @@ describe('Listing return, preferences and ordering', () => {
     changeSort('fastest')
     expect(ids()).toEqual(['complete', 'soup', 'noodles'])
     expect(screen.getAllByText('Time unavailable')).toHaveLength(2)
+  })
+})
+
+describe('Discover search recovery', () => {
+  const link = () => screen.queryByRole('link', { name: 'Generate from this search' })
+
+  it('offers a fragment-only link after a nonblank empty search settles', async () => {
+    mocks.user = { uid: 'owner' }
+    render(<RecipesPage />)
+    const input = screen.getByRole('textbox', { name: 'Search recipes and ingredients' })
+    fireEvent.change(input, { target: { value: '  zzzzquinoa  ' } })
+    expect(link()).toBeNull()
+    await waitFor(() => expect(link()?.getAttribute('href')).toBe('/discover#generate'))
+    fireEvent.change(input, { target: { value: 'soup' } })
+    expect(link()).toBeNull()
+    await screen.findByRole('link', { name: /Black Bean Soup/ })
+    expect(link()).toBeNull()
+  })
+
+  it('keeps filter-only recovery separate from generation', () => {
+    localStorage.setItem('mea_recipes_cookingMethods', '["grill"]')
+    localStorage.setItem('mea_recipes_search', '   ')
+    render(<RecipesPage />)
+    expect(screen.getByText('Clear cooking method filter')).toBeTruthy()
+    expect(link()).toBeNull()
+  })
+
+  it('exposes the guest sign-in destination without a query parameter', () => {
+    localStorage.setItem('mea_recipes_search', 'zzznomatch')
+    render(<RecipesPage />)
+    expect(link()?.getAttribute('href')).toBe('/discover#generate')
+    expect(screen.getByText('Show all recipes')).toBeTruthy()
+  })
+
+  it('does not carry a pending search across identities or retain mismatches', async () => {
+    const { stageDiscoverSearch, takeDiscoverSearch } = await import('@/lib/discoverHandoff')
+    stageDiscoverSearch('owner', 'soup')
+    expect(takeDiscoverSearch('other')).toBeNull()
+    expect(takeDiscoverSearch('owner')).toBeNull()
+    stageDiscoverSearch('', 'soup')
+    expect(takeDiscoverSearch('')).toBeNull()
+    stageDiscoverSearch('owner', '  ')
+    expect(takeDiscoverSearch('owner')).toBeNull()
+  })
+})
+
+describe('RecipeCard plan control', () => {
+  beforeEach(() => { mocks.user = { uid: 'member' } })
+
+  it('keeps the ordinary week and day picker with an unscheduled option', () => {
+    render(<RecipeCard recipe={defaultRecipes[0]} warm />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Black Bean Soup to plan' }))
+    const picker = within(screen.getByRole('dialog'))
+    const week = picker.getByLabelText<HTMLSelectElement>('Plan week')
+    fireEvent.change(week, { target: { value: week.options[1].value } })
+    expect(week.value).toBe(week.options[1].value)
+    expect(picker.getAllByRole('button', { name: /day,/ })).toHaveLength(7)
+    expect(picker.getByRole('button', { name: 'Unscheduled' })).toBeTruthy()
+    expect(mocks.place).not.toHaveBeenCalled()
+  })
+
+  it('omits the picker and portal while retaining detail, favorite and bookmark actions', async () => {
+    const { container } = render(<RecipeCard recipe={defaultRecipes[0]} warm hidePlanPicker />)
+    expect(container.querySelector('[aria-haspopup="dialog"]')).toBeNull()
+    expect(document.querySelector('.listing-plan')).toBeNull()
+    expect(screen.getByRole('link').getAttribute('href')).toBe('/recipes/soup')
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add Black Bean Soup to Favorites' })))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Remove Black Bean Soup from Want to Try' })))
+    expect(mocks.favorite).toHaveBeenCalledWith('soup')
+    expect(mocks.toggleWant).toHaveBeenCalledWith('soup')
+    expect(mocks.place).not.toHaveBeenCalled()
+  })
+
+  it('recovers the placeholder after a failed photo and displays a replacement source', () => {
+    const recipe = { ...defaultRecipes[0], imageURL: '/broken.jpg' }
+    const { container, rerender } = render(<RecipeCard warm hidePlanPicker recipe={recipe} />)
+    fireEvent.error(container.querySelector('img')!)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('.recipe-card-link div[aria-hidden="true"]')).toBeTruthy()
+    rerender(<RecipeCard warm hidePlanPicker recipe={{ ...recipe, imageURL: '/replacement.jpg' }} />)
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/replacement.jpg')
   })
 })

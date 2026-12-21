@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import {
   createRecipe,
-  getTotalTime,
+  getCompleteRecipeTime,
   computeAndStoreNutrition,
   prepareCookingStepIngredientMap,
   triggerCookingModeMappingGeneration,
@@ -18,13 +18,15 @@ import { subscribeWeekPlan, weekIDFromDate, addRecipeToWeekPlan, resolveRecipeRo
 import RecipeCard from '@/components/RecipeCard'
 import PlanSuggestionIngredientEvidence from '@/components/PlanSuggestionIngredientEvidence'
 import RecipeImage from '@/components/RecipeImage'
-import { Sparkles, RefreshCw, Loader2, Star, ChefHat, Compass, Clock, Wand2, Search, Plus, Save, Check, CalendarPlus, ListChecks } from 'lucide-react'
+import { Sparkles, Soup, RefreshCw, Loader2, Heart, CalendarDays, Compass, ClipboardList, BookOpen, ArrowUpRight, X, Wand2, Search, Plus, Save, Check, CalendarPlus } from 'lucide-react'
 import type { Recipe } from '@/types/recipe'
 import type { AIIngestRecipeDraft } from '@/lib/aiIngestContract'
 import { suggestCookingMethods } from '@/lib/cookingMethods'
 import { CookingMethodPicker } from '@/components/CookingMethodPicker'
 import { AI_CACHE_ID, aiCacheKey } from '@/lib/aiConfig'
-import { isRecipeCategory, normalizeRecipeCategory } from '@/lib/recipeCategories'
+import { clearDiscoverSearch, takeDiscoverSearch } from '@/lib/discoverHandoff'
+import { normalizeNoun } from '@/lib/ingredientParser'
+import { RECIPE_CATEGORIES, isRecipeCategory, normalizeRecipeCategory } from '@/lib/recipeCategories'
 import {
   buildRecipeIngredientProfile,
   rankRecipesByIngredientOverlap,
@@ -54,8 +56,9 @@ import {
   type PlanSuggestionsRequest,
 } from '@/lib/planSuggestionsSchema'
 
-const CACHE_BASE = 'mea-recommendations-cache'
-const NEW_CACHE_BASE = 'mea-new-suggestions-cache'
+// Older UID-scoped results could have been generated from another session's history.
+const CACHE_BASE = 'mea-recommendations-cache-v2'
+const NEW_CACHE_BASE = 'mea-new-suggestions-cache-v2'
 
 interface ExistingPlanSuggestionResult {
   recipe: Recipe
@@ -109,87 +112,173 @@ interface NewSuggestion {
   searchQuery: string
 }
 
-function RecipeRecommendationCard({
-  rec, recipe, meta,
-}: {
-  rec: Recommendation
-  recipe?: Recipe
-  meta?: { rating?: number; overrides?: { category?: string } }
-}) {
-  if (!recipe) return null
-  return (
-    <Link href={`/recipes/${recipe.id}`} className="group flex gap-4 items-start p-4 bg-card rounded-2xl border border-border hover:border-amber/30 transition-all duration-200">
-      <div className="w-16 h-16 rounded-xl overflow-hidden bg-surface shrink-0">
-        <RecipeImage
-          src={recipe.imageURL}
-          alt={recipe.title}
-          category={meta?.overrides?.category ?? recipe.category}
-          recipeID={recipe.id}
-          className="w-full h-full group-hover:scale-105 transition-transform duration-300"
-          emojiClassName="text-2xl"
-        />
-      </div>
-      <div className="flex-1 min-w-0">
-        <h3 className="font-body font-medium text-cream text-sm leading-snug mb-1 group-hover:text-amber transition-colors line-clamp-1">{recipe.title}</h3>
-        <p className="text-faint text-xs font-body leading-relaxed line-clamp-2">{rec.reason}</p>
-        <div className="flex items-center gap-2 mt-1.5">
-          {recipe.cuisine && <span className="text-faint text-xs font-body capitalize">{recipe.cuisine}</span>}
-          {meta?.rating && (
-            <span className="flex items-center gap-0.5 text-amber text-xs">
-              <Star size={10} fill="currentColor" />{meta.rating}
-            </span>
-          )}
-        </div>
-      </div>
-    </Link>
-  )
+type DiscoverView = 'for-you' | 'new-ideas' | 'finish-week' | 'generate'
+const views = [
+  ['for-you', 'For you', Heart],
+  ['new-ideas', 'New ideas', Compass],
+  ['finish-week', 'Finish week', CalendarDays],
+  ['generate', 'Generate', Wand2],
+] as const
+const groups = [
+  ['cookAgain', 'Cook again soon'],
+  ['tryNew', 'Try something new'],
+  ['longTime', 'Haven’t made in a while'],
+] as const
+
+function currentView(): DiscoverView {
+  return views.find(([key]) => '#' + key === location.hash)?.[0] ?? 'for-you'
 }
 
-function Section({ title, icon: Icon, color, items, recipes, metas }: {
-  title: string
-  icon: any
-  color: string
-  items: Recommendation[]
-  recipes: Recipe[]
-  metas: Record<string, any>
+function isRecommendationSet(data: RecommendationSet) {
+  return groups.every(([key]) => Array.isArray(data?.[key]) &&
+    data[key].every(item => typeof item?.title === 'string' && typeof item.reason === 'string'))
+}
+
+function isIdeaList(data: NewSuggestion[]) {
+  return Array.isArray(data) && data.every(item => typeof item?.title === 'string' && item.title.trim() &&
+    (['category', 'cuisine', 'description', 'searchQuery'] as const).every(key => item[key] == null || typeof item[key] === 'string'))
+}
+
+function readCache<T>(key: string, valid: (data: T) => boolean) {
+  try {
+    const entry: CacheEntry<T> = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (entry?.identity === AI_CACHE_ID && Number.isFinite(entry.timestamp) && valid(entry.data)) return entry
+  } catch { /* A malformed or inaccessible cache is a miss. */ }
+}
+
+function cacheResults<T>(key: string, data: T | null, timestamp = Date.now()) {
+  try {
+    if (data !== null) {
+      localStorage.setItem(key, JSON.stringify({ identity: AI_CACHE_ID, timestamp, data }))
+      return
+    }
+  } catch { /* Remove older results if a smaller replacement still exceeds quota. */ }
+  try { localStorage.removeItem(key) } catch { /* Results remain available in memory. */ }
+}
+
+function Chooser({ close, catalog }: {
+  close: () => void
+  catalog: Map<string, { recipe: Recipe; context: PlanSuggestionRecipeContext; profile: ReturnType<typeof buildRecipeIngredientProfile> }> | undefined
 }) {
-  const recipeMap = useMemo(() => {
-    const map: Record<string, Recipe> = {}
-    recipes.forEach(r => { map[r.title.toLowerCase()] = r })
-    return map
-  }, [recipes])
+  const { metas, favorites, wantToTry, recipesError, metasError } = useAppData()
+  const [ingredient, setIngredient] = useState('')
+  const [limit, setLimit] = useState<0 | 30 | 45>(30)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    if (el.showModal) el.showModal()
+    else el.open = true
+    el.querySelector('input')?.focus()
+    return () => el.close?.()
+  }, [])
 
-  const matched = items
-    .map(rec => ({
-      rec,
-      recipe: recipeMap[rec.title.toLowerCase()] ||
-        recipes.find(r => r.title.toLowerCase().includes(rec.title.toLowerCase().slice(0, 15)))
-    }))
-    .filter(({ recipe }) => recipe)
+  const terms = normalizeNoun(ingredient.trim()).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const choices = Array.from(catalog?.values() ?? []).flatMap(({ recipe, context, profile }) => {
+    const personal = metas[recipe.id]?.overrides
+    const time = getCompleteRecipeTime(personal?.prepTime || recipe.prepTime, personal?.cookTime || recipe.cookTime)
+    if (limit && (!time || time.minutes >= limit)) return []
+    const match = ingredient.trim() && terms.length ? profile.ingredients.find(item => {
+      const words = normalizeNoun(item.name).split(/[^\p{L}\p{N}]+/u)
+      return terms.every(term => words.includes(term))
+    }) : null
+    if (ingredient.trim() && !match) return []
+    const score = (favorites.has(recipe.id) ? 2 : 0) + (wantToTry.has(recipe.id) ? 1 : 0)
+    const why = match?.name ?? (score >= 2 ? 'A favorite' : score ? 'Want to try' : context.category)
+    return [{ recipe, context, score, why, time, image: personal?.imageURL || recipe.imageURL }]
+  }).sort((a, b) => b.score - a.score).slice(0, 3)
 
-  if (!matched.length) return null
-
-  return (
-    <div>
-      <div className="flex items-center gap-2.5 mb-4">
-        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${color}`}>
-          <Icon size={15} className="text-ink" />
-        </div>
-        <h2 className="font-display text-2xl text-cream font-light">{title}</h2>
+  return <dialog className="mea-modal discover-chooser" ref={dialog} aria-labelledby="chooser-heading"
+    onCancel={event => { event.preventDefault(); close() }}
+    onClick={event => { if (event.target === event.currentTarget) close() }}
+    onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); close() }
+      if (event.key !== 'Tab') return
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button,input,a[href]')
+      const first = controls[0], last = controls[controls.length - 1]
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
+    }}>
+    <div className="mea-modal-head"><h2 id="chooser-heading">Help me choose</h2>
+      <button aria-label="Close chooser" onClick={close}><X /></button>
+    </div>
+    <div className="discover-options">
+      <p>Pick a time limit or name an ingredient to find a saved recipe.</p>
+      <label className="discover-search"><Search size={20} /><input type="search" aria-label="Ingredient"
+        value={ingredient} placeholder="Try basil or chicken" onChange={event => setIngredient(event.target.value)} /></label>
+      <div className="discover-actions">
+        {([0, 30, 45] as const).map(value => <button key={value} className="discover-outline"
+          aria-pressed={limit === value} onClick={() => setLimit(value)}>{value ? `Under ${value} min` : 'Any time'}</button>)}
       </div>
-      <div className="space-y-3">
-        {matched.map(({ rec, recipe }) => (
-          <RecipeRecommendationCard key={rec.title} rec={rec} recipe={recipe} meta={recipe ? metas[recipe.id] : undefined} />
-        ))}
+      <div aria-live="polite">
+        {!catalog ? <p>{recipesError || metasError ? 'Could not load your recipe collection.' : 'Loading recipes…'}</p>
+          : choices.length ? choices.map(({ recipe, context, why, image, time }) =>
+            <Link prefetch={false} key={recipe.id} className="discover-choice" href={`/recipes/${recipe.id}`}>
+              <RecipeImage alt="" src={image} category={context.category ?? undefined} className="discover-thumb" />
+              <span><strong>{context.title}</strong><small>{[why, time?.display ?? 'Time unavailable'].filter(Boolean).join(' · ')}</small></span>
+              <span>View recipe</span>
+            </Link>)
+          : <div><p>No matches. Try a different ingredient or time.</p>
+            <button className="discover-text" onClick={() => { setIngredient(''); setLimit(0) }}>Clear filters</button></div>}
       </div>
     </div>
-  )
+  </dialog>
 }
 
+function DraftReview({ draft, disabled, onChange }: {
+  draft: AIIngestRecipeDraft
+  disabled: boolean
+  onChange?: (draft: AIIngestRecipeDraft) => void
+}) {
+  const total = getCompleteRecipeTime(draft.prepTime, draft.cookTime)
+  return <div className="discover-draft">
+    <h3>{draft.title}</h3>
+    <p>{[draft.cuisine, draft.category, draft.servings && `Serves ${draft.servings}`,
+      draft.prepTime && `Prep ${draft.prepTime}`, draft.cookTime && `Cook ${draft.cookTime}`,
+      total && `Total ${total.display}`].filter(Boolean).join(' · ')}</p>
+    {draft.description && <p>{draft.description}</p>}
+    <div className="discover-directions">
+      <div><h4>Ingredients</h4><ul>{draft.ingredients?.map((line, i) => <li key={i}>{line}</li>)}</ul></div>
+      <div><h4>Instructions</h4><ol>{draft.instructions?.map((line, i) => <li key={i}>{line}</li>)}</ol></div>
+    </div>
+    {onChange && <>
+      <p>Unsaved draft. Saving adds a shared recipe to My Recipes. It leaves your queue and plan unchanged.</p>
+      <label>Category
+        <select className="input-field" value={isRecipeCategory(draft.category) ? draft.category : ''} disabled={disabled}
+          onChange={event => {
+            const category = event.target.value
+            if (isRecipeCategory(category)) onChange({ ...draft, category })
+          }}>
+          <option value="" disabled>Choose a category</option>
+          {RECIPE_CATEGORIES.map(category => <option key={category}>{category}</option>)}
+        </select>
+      </label>
+      <CookingMethodPicker {...draftCookingMethods(draft)} disabled={disabled}
+        onChange={cookingMethods => onChange({ ...draft, cookingMethods })} />
+    </>}
+  </div>
+}
+
+function ideaTone(cuisine?: string) {
+  const name = cuisine?.trim().toLowerCase()
+  if (!name) return 'neutral'
+  let tone = 0
+  for (const letter of name) tone = (tone * 31 + letter.charCodeAt(0)) % 4
+  return ['sage', 'clay', 'gold', 'plum'][tone]
+}
+
+// A different identity gets a fresh session, including all draft and request state.
 export default function DiscoverPage() {
+  const { user, loading } = useAuth()
+  return <DiscoverSession key={loading ? 'loading' : user ? 'user:' + user.uid : 'guest'} />
+}
+
+function DiscoverSession() {
   const { user, loading: authLoading } = useAuth()
   const {
-    recipes, recipesLoading, recipesError, metas, metasLoading, metasError, favorites,
+    recipes, recipesLoading, recipesError, metas, metasLoading, metasError, favorites, favoritesLoading, favoritesError, cookingHistoryLoading, cookingHistoryError,
+    wantToTry, wantToTryLoading, wantToTryError,
     cookingHistory: weeks, refetchRecipes, refetchCookingHistory,
   } = useAppData()
   const [recs, setRecs] = useState<RecommendationSet | null>(null)
@@ -206,7 +295,6 @@ export default function DiscoverPage() {
   const [generateError, setGenerateError] = useState('')
   const [savingGenerated, setSavingGenerated] = useState(false)
   const [genNutritionPhase, setGenNutritionPhase] = useState(false)
-  const [savedGenerated, setSavedGenerated] = useState(false)
   const generateTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Plan-completion suggestions state
@@ -226,24 +314,104 @@ export default function DiscoverPage() {
   const additionalHeadingRef = useRef<HTMLHeadingElement>(null)
   const signInMessageRef = useRef<HTMLParagraphElement>(null)
   const generateSectionRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (authLoading) return
-    function focusGenerate() {
-      if (window.location.hash !== '#generate') return
-      const prompt = generateTextareaRef.current
-      const target = !user ? signInMessageRef.current
-        : prompt && !prompt.disabled ? prompt : generateSectionRef.current
-      target?.focus({ preventScroll: true })
-      ;(user ? generateSectionRef.current : target)?.scrollIntoView?.({ block: 'start' })
+  const [view, setView] = useState<DiscoverView>('for-you')
+  const [choosing, setChoosing] = useState(false)
+  const chooserTrigger = useRef<HTMLButtonElement>(null)
+  const scrollPositions = useRef<Partial<Record<DiscoverView, number>>>({})
+  const restoringChooser = useRef(false)
+  const [arrival, setArrival] = useState(0)
+  const [ideaQuery, setIdeaQuery] = useState('')
+  const [ideaTimestamp, setIdeaTimestamp] = useState<number | null>(null)
+  const [queued, setQueued] = useState('')
+  const [savedId, setSavedId] = useState('')
+  const [savedWeekRecipes, setSavedWeekRecipes] = useState<Array<{
+    week: string; id: string; title: string; category: string; idea: string
+  }>>([])
+  const [planNotice, setPlanNotice] = useState('')
+  const [planActionError, setPlanActionError] = useState('')
+
+  // Session cleanup also retires requests on App Router activity deactivation.
+  const requests = useRef(new Map<string, symbol>())
+  useLayoutEffect(() => {
+    const pending = requests.current
+    setGenerating(false)
+    setAddingToQueue(null)
+    setSavingGenerated(false)
+    setGenNutritionPhase(false)
+    return () => pending.clear()
+  }, [])
+  function begin(action: string) {
+    if (requests.current.has(action)) return null
+    const id = Symbol()
+    requests.current.set(action, id)
+    const current = () => requests.current.get(action) === id
+    return { current, finish: () => { if (current()) requests.current.delete(action) } }
+  }
+
+  const arrive = useCallback(() => {
+    const next = currentView()
+    if (choosing && location.hash !== '#choose' && next === 'for-you') restoringChooser.current = true
+    if (next !== view) scrollPositions.current[view] = window.scrollY
+    setChoosing(location.hash === '#choose')
+    setView(next)
+    setArrival(n => n + 1)
+    if (location.pathname !== '/discover' || location.hash !== '#generate' || !user || authLoading) {
+      clearDiscoverSearch()
+      return
     }
-    focusGenerate()
-    window.addEventListener('hashchange', focusGenerate)
-    window.addEventListener('mea:generate', focusGenerate)
+    const text = takeDiscoverSearch(user.uid)
+    if (text && !generatedRecipe && !generating) setGenerateQuery(previous => previous || text)
+  }, [view, user, authLoading, generatedRecipe, generating, choosing])
+
+  const arriveRef = useRef(arrive)
+  useLayoutEffect(() => { arriveRef.current = arrive }, [arrive])
+  useLayoutEffect(() => {
+    if (authLoading) {
+      clearDiscoverSearch()
+      setView(currentView())
+      return
+    }
+    const navigate = () => arriveRef.current()
+    navigate()
+    window.addEventListener('hashchange', navigate)
+    window.addEventListener('popstate', navigate)
+    window.addEventListener('mea:generate', navigate)
     return () => {
-      window.removeEventListener('hashchange', focusGenerate)
-      window.removeEventListener('mea:generate', focusGenerate)
+      window.removeEventListener('hashchange', navigate)
+      window.removeEventListener('popstate', navigate)
+      window.removeEventListener('mea:generate', navigate)
     }
-  }, [authLoading, user])
+  }, [authLoading])
+
+  useLayoutEffect(() => {
+    if (!arrival || (choosing && user)) return
+    if (!user) {
+      signInMessageRef.current?.focus()
+      return
+    }
+    if (restoringChooser.current) {
+      restoringChooser.current = false
+      chooserTrigger.current?.focus({ preventScroll: true })
+      return
+    }
+    if (view === 'generate') {
+      const prompt = generateTextareaRef.current
+      const target = prompt && !prompt.disabled ? prompt : generateSectionRef.current
+      target?.focus({ preventScroll: true })
+    }
+    const top = scrollPositions.current[view] ?? 0
+    if (window.scrollY !== top) window.scrollTo({ top, behavior: 'instant' })
+  }, [arrival, view, choosing, user])
+
+  function visit(target: DiscoverView | 'choose') {
+    if (location.hash !== '#' + target) window.history.pushState(null, '', '#' + target)
+    arrive()
+  }
+  function closeChooser() {
+    window.history.replaceState(null, '', '#for-you')
+    restoringChooser.current = true
+    setChoosing(false)
+  }
 
   const restoreBrowseFocus = useRef(false)
   const moreMatchesButtonRef = useCallback((button: HTMLButtonElement | null) => {
@@ -256,13 +424,9 @@ export default function DiscoverPage() {
     entries: new Map<string, PlanSuggestionResults>(),
   }))
   const [planAddingRecipeId, setPlanAddingRecipeId] = useState<string | null>(null)
-  const [planAddedRecipeIds, setPlanAddedRecipeIds] = useState<Set<string>>(new Set())
   const [planGeneratingFor, setPlanGeneratingFor] = useState<string | null>(null)
   const [planGeneratedRecipes, setPlanGeneratedRecipes] = useState<Record<string, AIIngestRecipeDraft>>({})
   const [planSavingFor, setPlanSavingFor] = useState<string | null>(null)
-  const [planNutritionFor, setPlanNutritionFor] = useState<string | null>(null)
-  const [planSavedFor, setPlanSavedFor] = useState<Set<string>>(new Set())
-
   const recommendationsCacheKey = aiCacheKey(CACHE_BASE, user?.uid || 'signed-out')
   const newSuggestionsCacheKey = aiCacheKey(NEW_CACHE_BASE, user?.uid || 'signed-out')
   // Use the existing selected-week document as the sole plan source. Live
@@ -519,7 +683,7 @@ export default function DiscoverPage() {
   })()
 
   const handlePlanSuggest = async () => {
-    if (!user || !catalog || !planContext || activePlanRequest.current || activeAttemptScope.current !== attemptScope) return
+    if (!user || !catalog || !planContext || requests.current.has('weekDraft') || activePlanRequest.current || activeAttemptScope.current !== attemptScope) return
     const { cacheKey, request, shortlist } = planContext
     const storeResults = (results: PlanSuggestionResults) => {
       setPlanSuggestionsCache(previous => previous.scope === ownerScope
@@ -586,185 +750,192 @@ export default function DiscoverPage() {
   }
 
   const planAddKey = (recipeId: string) => JSON.stringify([planOwner, planWeek, recipeId])
-  const planDraftKey = (title: string) => JSON.stringify([planOwner, title])
+  const planDraftKey = (title: string) => JSON.stringify([planWeek, planMode, title])
+
+  useLayoutEffect(() => {
+    const pending = requests.current
+    setPlanGeneratedRecipes({})
+    setPlanGeneratingFor(null)
+    setPlanSavingFor(null)
+    setPlanActionError('')
+    return () => { pending.delete('weekDraft') }
+  }, [attemptScope, cachedPlanSuggestions])
+  useLayoutEffect(() => {
+    const pending = requests.current
+    setPlanAddingRecipeId(null)
+    setPlanNotice('')
+    return () => { pending.delete('planAdd') }
+  }, [weekScope])
 
   const handlePlanAddToWeek = async (recipeID: string) => {
-    if (!user) return
-    const key = planAddKey(recipeID)
-    setPlanAddingRecipeId(key)
+    if (!user || !currentWeekPlan || currentWeekPlan.ids.includes(recipeID)) return
+    const r = catalog?.byId.get(recipeID)?.recipe ?? savedWeekRecipes.find(item => item.week === planWeek && item.id === recipeID)
+    if (!r || !catalog) return
+    const task = begin('planAdd')
+    if (!task) return
+    setPlanAddingRecipeId(planAddKey(recipeID))
+    setPlanActionError('')
+    setPlanNotice('')
     try {
-      const r = recipes.find(r => r.id === recipeID)
-      await addRecipeToWeekPlan(user.uid, planWeek, recipeID, resolveRecipeRole(r && {
-        ...r,
-        category: normalizeRecipeCategory(
-          metas[r.id]?.overrides?.category ?? r.category,
-          r.id,
-        ) ?? (metas[r.id]?.overrides?.category ?? r.category),
+      const category = metas[r.id]?.overrides?.category ?? r.category
+      await addRecipeToWeekPlan(user.uid, planWeek, recipeID, resolveRecipeRole({
+        ...r, category: normalizeRecipeCategory(category, r.id) ?? category,
       }))
+      if (!task.current()) return
       setWeekPlan(previous => {
         if (previous?.scope.weekScope !== weekScope || previous.status !== 'ready' || previous.ids.includes(recipeID)) return previous
         return { ...previous, ids: [...previous.ids, recipeID] }
       })
-      await refetchCookingHistory()
-      setPlanAddedRecipeIds(prev => new Set(prev).add(key))
-      setTimeout(() => {
-        setPlanAddedRecipeIds(prev => {
-          const next = new Set(prev)
-          next.delete(key)
-          return next
-        })
-      }, 2000)
-    } catch (e) {
-      console.error('Add to plan failed:', e)
+      setPlanNotice(`${r.title} is on the plan for the week of ${planWeek}.`)
+      try { await refetchCookingHistory() }
+      catch { if (task.current()) setPlanNotice('Recipe added. Cooking history could not refresh.') }
+    } catch {
+      if (task.current()) setPlanActionError('Could not add the recipe to this week. Try again.')
     } finally {
-      setPlanAddingRecipeId(previous => previous === key ? null : previous)
+      if (task.current()) setPlanAddingRecipeId(null)
+      task.finish()
     }
   }
 
   const renderPlanMatch = ({ recipe, overlap, reason }: Omit<ExistingPlanSuggestionResult, 'reason'> & { reason?: string }) => {
     const key = planAddKey(recipe.id)
     const adding = planAddingRecipeId === key
-    const added = planAddedRecipeIds.has(key)
+    const added = currentWeekPlan?.ids.includes(recipe.id)
     return (
-      <div key={recipe.id} className="min-w-0 space-y-2">
-        <RecipeCard recipe={recipe} meta={metas[recipe.id]} />
+      <div key={recipe.id} className="discover-match">
+        <RecipeCard warm hidePlanPicker recipe={recipe} meta={metas[recipe.id]} />
         <PlanSuggestionIngredientEvidence overlap={overlap} planHasMeaningfulIngredients={planHasMeaningfulIngredients} />
         {reason && (
-          <div className="rounded-lg bg-card px-3 py-2 font-body text-sm leading-snug text-muted [overflow-wrap:anywhere]">
-            <p className="mb-1 text-xs font-semibold text-cream">AI suggestion</p>
+          <div className="discover-reason">
+            <p>AI suggestion</p>
             <p>{reason}</p>
           </div>
         )}
+        <p className="discover-placement">Adds to the selected week without assigning a day.</p>
         <button
           onClick={() => handlePlanAddToWeek(recipe.id)}
-          disabled={adding || added}
-          className={`w-full flex items-center justify-center gap-2 text-xs font-body font-semibold px-3 py-2 rounded-lg transition-all ${
-            added
-              ? 'bg-green-500/10 text-green-400 border border-green-400/30'
-              : 'bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20'
-          }`}
+          disabled={!!planAddingRecipeId || added}
+          aria-busy={adding}
+          className="discover-action btn-primary"
         >
-          {adding ? <Loader2 size={12} className="animate-spin" /> : added ? <Check size={12} /> : <CalendarPlus size={12} />}
-          {added ? 'Added!' : 'Add to plan'}
+          {adding ? <Loader2 size={17} className="animate-spin" /> : added ? <Check size={17} /> : <CalendarPlus size={17} />}
+          {added ? 'Added!' : adding ? 'Adding…' : 'Add to plan'}
         </button>
       </div>
     )
   }
 
-  const handlePlanGenerateNew = async (suggestion: { title: string; cuisine: string; category: string }) => {
-    if (!user) return
+  async function generate(prompt: string, task: { current: () => boolean }): Promise<AIIngestRecipeDraft | undefined> {
+    if (!user || authLoading) return
+    const token = await user.getIdToken()
+    if (!task.current()) return
+    const res = await fetch('/api/ai-ingest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ generate: prompt }),
+    })
+    const data = await res.json()
+    if (!task.current()) return
+    if (!res.ok) throw new Error(data.error || 'Failed to generate recipe')
+    return data
+  }
+
+  const handlePlanGenerateNew = async (suggestion: NewPlanSuggestion) => {
+    if (!user || !attemptScope || planSuggesting || activePlanRequest.current) return
+    const task = begin('weekDraft')
+    if (!task) return
     const key = planDraftKey(suggestion.title)
     setPlanGeneratingFor(key)
+    setPlanActionError('')
     try {
-      const token = await user.getIdToken()
-      const res = await fetch('/api/ai-ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ generate: `${suggestion.title} (${suggestion.cuisine})` }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to generate')
-      setPlanGeneratedRecipes(prev => ({ ...prev, [key]: data }))
-    } catch (e) {
-      console.error('Generate failed:', e)
+      const draft = await generate(`${suggestion.title} (${suggestion.cuisine})`, task)
+      if (draft && task.current()) setPlanGeneratedRecipes(prev => ({ ...prev, [key]: draft }))
+    } catch (error) {
+      if (task.current()) setPlanActionError(error instanceof Error ? error.message : 'Failed to generate recipe')
     } finally {
-      setPlanGeneratingFor(previous => previous === key ? null : previous)
+      if (task.current()) setPlanGeneratingFor(null)
+      task.finish()
     }
   }
 
-  const handlePlanSaveNew = async (suggestion: { title: string; cuisine: string; category: string }) => {
-    if (!user) return
-    const key = planDraftKey(suggestion.title)
-    const gen = planGeneratedRecipes[key]
-    if (!gen) return
-    setPlanSavingFor(key)
+  // Both save surfaces use the same create-only transaction. A committed ID is
+  // authoritative even if catalog refresh or optional enrichment later fails.
+  async function saveDraft(draft: AIIngestRecipeDraft, suggestion?: NewPlanSuggestion) {
+    if (!user || authLoading || (suggestion && (!attemptScope || planSuggesting || activePlanRequest.current)) || (!suggestion && savedId)) return
+    const key = suggestion && planDraftKey(suggestion.title)
+    const task = begin(key ? 'weekDraft' : 'direct')
+    if (!task) return
+    const report = key ? setPlanActionError : setGenerateError
+    report('')
+    if (key) setPlanSavingFor(key)
+    else setSavingGenerated(true)
     try {
-      const category = gen.category || suggestion.category || ''
-      if (!isRecipeCategory(category)) {
-        throw new Error('Choose a valid recipe category before saving.')
-      }
+      const title = (draft.title || suggestion?.title || '').trim()
+      const category = draft.category || suggestion?.category
+      const cuisine = draft.cuisine || suggestion?.cuisine || ''
+      if (!isRecipeCategory(category)) throw new Error('Choose a valid recipe category before saving.')
+      if (!title) throw new Error('Generate a recipe with a title before saving.')
       const content = buildRecipeContent({
-        title: gen.title || suggestion.title,
-        cuisine: gen.cuisine || suggestion.cuisine || '',
-        category,
-        imageURL: gen.imageURL || '',
-        description: gen.description || '',
-        servings: gen.servings || '',
-        prepTime: gen.prepTime || '',
-        cookTime: gen.cookTime || '',
-        ingredients: gen.ingredients || [],
-        instructions: gen.instructions || [],
-        sourceURL: '',
-        status: 'pending',
+        title, cuisine, category, imageURL: draft.imageURL || '', description: draft.description || '',
+        servings: draft.servings || '', prepTime: draft.prepTime || '', cookTime: draft.cookTime || '',
+        ingredients: draft.ingredients || [], instructions: draft.instructions || [], sourceURL: '', status: 'pending',
       })
       const token = await user.getIdToken()
+      if (!task.current()) return
       const cookingStepIngredientMap = await prepareCookingStepIngredientMap(content, token)
-      const recipeId = await createRecipe({
-        recipeID: '',
-        title: (gen.title || suggestion.title).trim(),
-        content,
-        category,
-        cuisine: (gen.cuisine || suggestion.cuisine || '').toLowerCase(),
-        imageURL: gen.imageURL || '',
-        sourceURL: '',
-        sourceFile: '',
-        labels: 'Recipes',
-        cookingMethods: draftCookingMethods(gen).value,
-        hasImage: gen.imageURL ? 'true' : 'false',
-        created: new Date().toString(),
-        modified: new Date().toString(),
-        prepTime: gen.prepTime || '',
-        cookTime: gen.cookTime || '',
-        cookingStepIngredientMap,
+      if (!task.current()) return
+      const id = await createRecipe({
+        recipeID: '', title, content, category, cuisine: cuisine.toLowerCase(), imageURL: draft.imageURL || '',
+        sourceURL: '', sourceFile: '', labels: 'Recipes', cookingMethods: draftCookingMethods(draft).value,
+        hasImage: draft.imageURL ? 'true' : 'false', created: new Date().toString(), modified: new Date().toString(),
+        prepTime: draft.prepTime || '', cookTime: draft.cookTime || '', cookingStepIngredientMap,
       }, user.uid)
-      // Auto-nutrition + Cooking Mode mapping generation — both timeout-guarded,
-      // never-throwing, and run concurrently so neither blocks the save nor
-      // waits on the other (Implementation 6, Phase 6/7).
-      setPlanNutritionFor(key)
-      await Promise.allSettled([
-        refetchRecipes(),
-        computeAndStoreNutrition(recipeId, token),
-        triggerCookingModeMappingGeneration(recipeId, token),
-      ])
-      setPlanSavedFor(prev => new Set(prev).add(key))
-    } catch (e) {
-      console.error('Save failed:', e)
-      setPlanError(e instanceof Error ? e.message : 'Failed to save recipe')
+      if (!task.current()) return
+      if (key && suggestion) {
+        setSavedWeekRecipes(previous => [...previous, { week: planWeek, id, title, category, idea: suggestion.title }])
+        setPlanGeneratedRecipes(previous => {
+          const next = { ...previous }
+          delete next[key]
+          return next
+        })
+      } else {
+        setSavedId(id)
+        setGenNutritionPhase(true)
+      }
+      const results = await Promise.allSettled([
+        async () => refetchRecipes(),
+        async () => computeAndStoreNutrition(id, token),
+        async () => triggerCookingModeMappingGeneration(id, token),
+      ].map(run => run()))
+      if (task.current() && results.some(result => result.status === 'rejected' || result.value === null)) {
+        report('Recipe saved. Some details could not be refreshed.')
+      }
+    } catch (error) {
+      if (task.current()) report(error instanceof Error ? error.message : 'Failed to save recipe')
     } finally {
-      setPlanSavingFor(previous => previous === key ? null : previous)
-      setPlanNutritionFor(previous => previous === key ? null : previous)
+      if (task.current()) {
+        if (key) setPlanSavingFor(null)
+        else { setGenNutritionPhase(false); setSavingGenerated(false) }
+      }
+      task.finish()
     }
   }
 
   useEffect(() => {
-    setRecs(null)
-    setLastUpdated(null)
-    if (!user) return
-    try {
-      const cached = localStorage.getItem(recommendationsCacheKey)
-      if (cached) {
-        const entry: CacheEntry<RecommendationSet> = JSON.parse(cached)
-        if (entry.identity === AI_CACHE_ID) {
-          setRecs(entry.data)
-          setLastUpdated(new Date(entry.timestamp))
-        }
-      }
-    } catch {}
-  }, [user, recommendationsCacheKey])
+    if (!planOwner) return
+    const collection = readCache(recommendationsCacheKey, isRecommendationSet)
+    if (collection) {
+      setRecs(collection.data)
+      setLastUpdated(new Date(collection.timestamp))
+    }
+    const ideas = readCache(newSuggestionsCacheKey, isIdeaList)
+    if (ideas) {
+      setNewSuggestions(ideas.data)
+      setIdeaTimestamp(ideas.timestamp)
+    }
+  }, [planOwner, recommendationsCacheKey, newSuggestionsCacheKey])
 
-  // Load new suggestions cache
-  useEffect(() => {
-    setNewSuggestions([])
-    if (!user) return
-    try {
-      const cached = localStorage.getItem(newSuggestionsCacheKey)
-      if (cached) {
-        const entry: CacheEntry<NewSuggestion[]> = JSON.parse(cached)
-        if (entry.identity === AI_CACHE_ID) setNewSuggestions(entry.data)
-      }
-    } catch {}
-  }, [user, newSuggestionsCacheKey])
-
+  const historyReady = !authLoading && !!user && !cookingHistoryLoading && !cookingHistoryError
   const cookCounts = useMemo(() => {
     const counts: Record<string, number> = {}
     weeks.forEach(w => {
@@ -781,12 +952,27 @@ export default function DiscoverPage() {
     return r
   }, [metas])
 
-  const handleGetSuggestions = useCallback(async () => {
-    if (!user || !recipes.length) return
+  // Results for a changed taste profile cannot replace a newer request.
+  const preferenceKey = useMemo(() => JSON.stringify([
+    recipes.map(r => [r.id, r.title, r.cuisine, metas[r.id]?.overrides?.category ?? r.category]),
+    cookCounts, ratings, Array.from(favorites), catalogLoading, catalogError, cookingHistoryLoading, cookingHistoryError,
+  ]), [recipes, metas, cookCounts, ratings, favorites, catalogLoading, catalogError, cookingHistoryLoading, cookingHistoryError])
+  useLayoutEffect(() => {
+    const pending = requests.current
+    setLoading(false)
+    setLoadingNew(false)
+    return () => { pending.delete('recommendations'); pending.delete('refreshIdeas') }
+  }, [preferenceKey])
+
+  const handleGetSuggestions = async () => {
+    if (!user || !recipes.length || !historyReady) return
+    const task = begin('recommendations')
+    if (!task) return
     setLoading(true)
     setError('')
     try {
       const token = await user.getIdToken()
+      if (!task.current()) return
       const res = await fetch('/api/recommendations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -806,25 +992,28 @@ export default function DiscoverPage() {
         }),
       })
       const data = await res.json()
+      if (!task.current()) return
       if (!res.ok) throw new Error(data.error || 'Failed to get recommendations')
+      if (!isRecommendationSet(data)) throw new Error('Could not read recommendations. Try again.')
       setRecs(data)
       const now = new Date()
       setLastUpdated(now)
-      localStorage.setItem(recommendationsCacheKey, JSON.stringify({
-        data,
-        timestamp: now.getTime(),
-        identity: AI_CACHE_ID,
-      } satisfies CacheEntry<RecommendationSet>))
-    } catch (e: any) {
-      setError(e.message || 'Something went wrong')
+      cacheResults(recommendationsCacheKey, data, now.getTime())
+    } catch (error) {
+      if (task.current()) setError(error instanceof Error ? error.message : 'Could not get recommendations.')
     } finally {
-      setLoading(false)
+      if (task.current()) setLoading(false)
+      task.finish()
     }
-  }, [user, recipes, metas, cookCounts, ratings, favorites, recommendationsCacheKey])
+  }
 
   const handleGetNewSuggestions = async () => {
-    if (!user || !recipes.length) return
+    if (!user || !recipes.length || !historyReady) return
+    if (requests.current.has('ideas')) return
+    const task = begin('refreshIdeas')
+    if (!task) return
     setLoadingNew(true)
+    setQueued('')
     setErrorNew('')
     try {
       const cuisineCounts: Record<string, number> = {}
@@ -847,40 +1036,38 @@ export default function DiscoverPage() {
         .map(([id]) => recipes.find(r => r.id === id)?.title).filter(Boolean)
 
       const token = await user.getIdToken()
+      if (!task.current()) return
       const res = await fetch('/api/new-recipe-suggestions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ topCuisines, topCategories, recentTitles }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed')
-      const newData = Array.isArray(data) ? data : []
-      setNewSuggestions(newData)
-      localStorage.setItem(newSuggestionsCacheKey, JSON.stringify({
-        data: newData,
-        timestamp: Date.now(),
-        identity: AI_CACHE_ID,
-      } satisfies CacheEntry<NewSuggestion[]>))
-    } catch (e: any) {
-      setErrorNew(e.message || 'Something went wrong')
+      if (!task.current()) return
+      if (!res.ok) throw new Error(data.error || 'Could not get ideas.')
+      if (!isIdeaList(data)) throw new Error('Could not read new ideas. Try again.')
+      const now = Date.now()
+      setNewSuggestions(data)
+      setIdeaTimestamp(now)
+      cacheResults(newSuggestionsCacheKey, data, now)
+    } catch (error) {
+      if (task.current()) setErrorNew(error instanceof Error ? error.message : 'Could not get ideas.')
     } finally {
-      setLoadingNew(false)
+      if (task.current()) setLoadingNew(false)
+      task.finish()
     }
   }
 
   const handleAddNewToQueue = async (suggestion: NewSuggestion) => {
-    if (!user) return
+    if (!user || authLoading || loadingNew || requests.current.has('refreshIdeas')) return
+    const task = begin('ideas')
+    if (!task) return
     setAddingToQueue(suggestion.title)
+    setQueued('')
+    setErrorNew('')
     try {
-      // Generate full recipe + try to find an image via search
-      const token = await user.getIdToken()
-      const res = await fetch('/api/ai-ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ generate: suggestion.title + ' ' + suggestion.cuisine + ' recipe' }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed')
+      const data = await generate(suggestion.title + ' ' + suggestion.cuisine + ' recipe', task)
+      if (!data || !task.current()) return
       await addToQueue(user.uid, {
         title: data.title || suggestion.title,
         cuisine: data.cuisine || suggestion.cuisine,
@@ -895,592 +1082,439 @@ export default function DiscoverPage() {
         sourceURL: '',
         suggestedCookingMethods: draftCookingMethods(data).suggestions,
       })
-      setNewSuggestions(prev => prev.filter(s => s.title !== suggestion.title))
-    } catch (e: any) {
-      setErrorNew(e.message)
+      if (!task.current()) return
+      const remaining = newSuggestions.filter(s => s.title !== suggestion.title)
+      cacheResults(newSuggestionsCacheKey, remaining, ideaTimestamp ?? Date.now())
+      setNewSuggestions(remaining)
+      setQueued(data.title || suggestion.title)
+    } catch (error) {
+      if (task.current()) setErrorNew(error instanceof Error ? error.message : 'Could not add this draft. Try again.')
     } finally {
-      setAddingToQueue(null)
+      if (task.current()) setAddingToQueue(null)
+      task.finish()
     }
   }
 
   const handleGenerateRecipe = async () => {
-    if (!user) return
+    if (!user || authLoading) return
     const q = generateQuery.trim()
     if (!q) { setGenerateError('Please describe the recipe you want'); return }
+    const task = begin('direct')
+    if (!task) return
     setGenerating(true)
     setGenerateError('')
-    setGeneratedRecipe(null)
-    setSavedGenerated(false)
     try {
-      const token = await user.getIdToken()
-      const res = await fetch('/api/ai-ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ generate: q }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to generate recipe')
-      setGeneratedRecipe(data)
-    } catch (e: any) {
-      setGenerateError(e?.message || 'Failed to generate recipe')
-    } finally {
-      setGenerating(false)
-    }
-  }
-
-  const handleSaveGenerated = async () => {
-    if (!user || !generatedRecipe) return
-    setSavingGenerated(true)
-    setGenerateError('')
-    try {
-      const category = generatedRecipe.category || ''
-      if (!isRecipeCategory(category)) {
-        throw new Error('Choose a valid recipe category before saving.')
+      const draft = await generate(q, task)
+      if (draft && task.current()) {
+        setGeneratedRecipe(draft)
+        generateSectionRef.current?.focus({ preventScroll: true })
       }
-      const content = buildRecipeContent({
-        title: generatedRecipe.title || '',
-        cuisine: generatedRecipe.cuisine || '',
-        category,
-        imageURL: generatedRecipe.imageURL || '',
-        description: generatedRecipe.description || '',
-        servings: generatedRecipe.servings || '',
-        prepTime: generatedRecipe.prepTime || '',
-        cookTime: generatedRecipe.cookTime || '',
-        ingredients: generatedRecipe.ingredients || [],
-        instructions: generatedRecipe.instructions || [],
-        sourceURL: '',
-        status: 'pending',
-      })
-      const token = await user.getIdToken()
-      const cookingStepIngredientMap = await prepareCookingStepIngredientMap(content, token)
-      const recipeId = await createRecipe({
-        recipeID: '',
-        title: (generatedRecipe.title || 'Untitled Recipe').trim(),
-        content,
-        category,
-        cuisine: (generatedRecipe.cuisine || '').toLowerCase(),
-        imageURL: generatedRecipe.imageURL || '',
-        sourceURL: '',
-        sourceFile: '',
-        labels: 'Recipes',
-        cookingMethods: draftCookingMethods(generatedRecipe).value,
-        hasImage: generatedRecipe.imageURL ? 'true' : 'false',
-        created: new Date().toString(),
-        modified: new Date().toString(),
-        prepTime: generatedRecipe.prepTime || '',
-        cookTime: generatedRecipe.cookTime || '',
-        cookingStepIngredientMap,
-      }, user.uid)
-      // Auto-nutrition + Cooking Mode mapping generation — both timeout-guarded,
-      // never-throwing, and run concurrently so neither blocks the save nor
-      // waits on the other (Implementation 6, Phase 6/7).
-      setGenNutritionPhase(true)
-      try {
-        await Promise.allSettled([
-          refetchRecipes(),
-          computeAndStoreNutrition(recipeId, token),
-          triggerCookingModeMappingGeneration(recipeId, token),
-        ])
-      } finally {
-        setGenNutritionPhase(false)
-      }
-      setSavedGenerated(true)
-    } catch (e: any) {
-      setGenerateError(e?.message || 'Failed to save recipe')
+    } catch (error) {
+      if (task.current()) setGenerateError(error instanceof Error ? error.message : 'Failed to generate recipe')
     } finally {
-      setSavingGenerated(false)
+      if (task.current()) setGenerating(false)
+      task.finish()
     }
   }
 
   const handleGenerateAnother = () => {
+    scrollPositions.current.generate = 0
     setGeneratedRecipe(null)
     setGenerateError('')
-    setSavedGenerated(false)
-    setTimeout(() => generateTextareaRef.current?.focus(), 50)
+    setSavedId('')
+    setArrival(n => n + 1)
   }
+
+  const titleIndex = useMemo(() => {
+    const index = new Map<string, Recipe | null>()
+    for (const recipe of recipes) {
+      const title = normalizePlanSuggestionTitle(recipe.title)
+      if (title && recipe.id) index.set(title, index.has(title) ? null : recipe)
+    }
+    return index
+  }, [recipes])
 
   if (!user) {
     return <SignInPrompt title="Discover" message="Sign in to get recommendations" messageRef={signInMessageRef} />
   }
 
+  const filteredIdeas = newSuggestions.map((idea, index) => ({ idea, index })).filter(({ idea }) =>
+    [idea.title, idea.description, idea.category, idea.cuisine].join(' ').toLowerCase().includes(ideaQuery.trim().toLowerCase()))
+  const unavailable = catalogError || (catalogLoading ? 'Loading your collection…'
+    : !recipes.length ? 'Add a recipe to your collection to get suggestions.'
+    : cookingHistoryLoading ? 'Loading cooking history…'
+    : cookingHistoryError ? 'Cooking history is unavailable. Refresh Discover to try again.' : '')
+  const preferenceStatus = unavailable || (favoritesLoading ? 'Loading favorites…'
+    : favoritesError ? 'Favorites are unavailable. Refresh Discover to try again.' : '')
+
   return (
-    <div className="p-6 max-w-2xl mx-auto">
-      <div className="mb-8">
-        <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">Discover</h1>
-        <p className="text-faint text-sm font-body">AI suggestions based on your cooking history and taste</p>
+    <div className="discover-page">
+      <div className="listing-heading">
+        <h1>Discover</h1>
+        <Link className="discover-outline" href="/queue"><ClipboardList size={19} />Queue</Link>
       </div>
-
-      {/* ── From your collection ── */}
-      {!recs ? (
-        <div className="flex flex-col items-center py-16 gap-6 border border-border rounded-2xl bg-surface">
-          <div className="w-16 h-16 rounded-2xl bg-amber/10 flex items-center justify-center">
-            <Sparkles size={28} className="text-amber" />
-          </div>
-          <div className="text-center">
-            <p className="font-display text-2xl text-cream font-light mb-2">What should I cook?</p>
-            <p className="text-faint text-sm font-body max-w-xs">
-              AI will look at your history, ratings, and favorites to suggest recipes from your collection.
-            </p>
-          </div>
-          {error && <p className="text-red-400 text-sm font-body">{error}</p>}
-          <button
-            onClick={handleGetSuggestions}
-            disabled={loading || !recipes.length}
-            className="btn-primary flex items-center gap-2 px-6"
-          >
-            {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-            {loading ? 'Thinking...' : 'Get Suggestions'}
-          </button>
+      <nav className="discover-nav" aria-label="Discover views">
+        {views.map(([key, label, Icon]) => <button key={key} aria-pressed={view === key}
+          onClick={() => visit(key)}><Icon size={20} />{label}</button>)}
+      </nav>
+      {view === 'for-you' && <section>
+        <div className="discover-intro">
+          <h2>From your collection</h2>
+          {recs && <button className="discover-outline" disabled={loading || !!preferenceStatus}
+            onClick={handleGetSuggestions}><RefreshCw size={17} />Refresh</button>}
+          <p>AI picks based on your ratings, favorites and cooking history.</p>
         </div>
-      ) : (
-        <>
-          <div className="flex items-center justify-between mb-6 text-faint text-xs font-body">
-            {lastUpdated && (
-              <span>Updated {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-            )}
-            <button
-              onClick={() => { localStorage.removeItem(recommendationsCacheKey); setRecs(null); setLastUpdated(null) }}
-              className="flex items-center gap-1.5 hover:text-cream transition-colors ml-auto"
-            >
-              <RefreshCw size={11} /> Refresh suggestions
-            </button>
-          </div>
-
-          {error && <p className="text-red-400 text-sm font-body mb-4">{error}</p>}
-
-          <div className="space-y-10">
-            <Section title="Cook Again Soon" icon={ChefHat} color="bg-amber" items={recs.cookAgain} recipes={recipes} metas={metas} />
-            <Section title="Try Something New" icon={Compass} color="bg-emerald-500" items={recs.tryNew} recipes={recipes} metas={metas} />
-            <Section title="Haven't Made In A While" icon={Clock} color="bg-violet-500" items={recs.longTime} recipes={recipes} metas={metas} />
-          </div>
-
-          <div className="mt-12 flex justify-center">
-            <button onClick={handleGetSuggestions} disabled={loading} className="btn-ghost flex items-center gap-2">
-              {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              {loading ? 'Getting new suggestions...' : 'Get new suggestions'}
-            </button>
-          </div>
-        </>
-      )}
-
-      {/* ── Discover brand new recipes ── */}
-      <div className="mt-16 pt-10 border-t border-border">
-        <div className="mb-4">
-          <h2 className="font-display text-2xl text-cream font-light flex items-center gap-2">
-            <Wand2 size={20} className="text-amber" />
-            Discover New Recipes
-          </h2>
-          <p className="text-faint text-xs font-body mt-1">
-            Recipes outside your collection — add any to your queue to import
-          </p>
+        <div className="discover-notice discover-help">
+          <strong>Short on time or using up an ingredient?</strong>
+          <button ref={chooserTrigger} className="discover-text" aria-haspopup="dialog"
+            onClick={() => visit('choose')}><Search size={18} />Help me choose</button>
         </div>
+        {preferenceStatus && <p role="status">{preferenceStatus}</p>}
+        {error && <p role="alert">{error}</p>}
+        {!recs ? <button className="btn-primary" disabled={loading || !!preferenceStatus}
+          onClick={handleGetSuggestions}><Sparkles size={18} />{loading ? 'Thinking…' : 'Get Suggestions'}</button>
+          : <>
+            <div className="discover-actions">
+              <small role="status">{loading ? 'Refreshing suggestions…' : lastUpdated && `Updated ${lastUpdated.toLocaleString()}`}</small>
+              <button className="discover-text" disabled={loading} onClick={() => {
+                cacheResults(recommendationsCacheKey, null)
+                setRecs(null)
+                setLastUpdated(null)
+                setError('')
+              }}>Clear suggestions</button>
+            </div>
+            {catalog && <div className="discover-grid">
+              {groups.map(([key, title]) => <section key={key} className="discover-group">
+                <h3>{title}</h3>
+                {!recs[key].length && <p>No dishes in this group yet.</p>}
+                {recs[key].map((rec, i) => {
+                  const recipe = titleIndex.get(normalizePlanSuggestionTitle(rec.title))
+                  if (!recipe) return <p key={i}>{rec.title} · No unique match in your collection. Refresh suggestions.</p>
+                  const meta = metas[recipe.id]
+                  const rating = meta?.rating
+                  const count = historyReady
+                    ? new Set(weeks.filter(week => week.cookedRecipeIDs?.includes(recipe.id))
+                      .map(week => week.weekID || week.weekStartISO || week)).size : 0
+                  const facts = [
+                    !favoritesLoading && !favoritesError && favorites.has(recipe.id) && 'One of your favorites',
+                    rating && rating > 0 && rating <= 5 && `You rated this ${rating} ${rating === 1 ? 'star' : 'stars'}`,
+                    !wantToTryLoading && !wantToTryError && wantToTry.has(recipe.id) && 'On your Want to Try list',
+                    count === 1 ? 'Cooked during one week' : count > 1 && `Cooked during ${count} different weeks`,
+                  ].filter(Boolean)
+                  return <div key={recipe.id + ':' + i} className="discover-pick">
+                    <RecipeCard warm compact recipe={{ ...recipe, title: meta?.overrides?.title || recipe.title }} meta={meta} />
+                    <div>
+                      {!!facts.length && <ul className="discover-facts" aria-label="Your activity">
+                        {facts.map(fact => <li key={String(fact)}>{fact}</li>)}
+                      </ul>}
+                      <p><strong>AI suggestion</strong> · {rec.reason}</p>
+                      <Link href={`/recipes/${recipe.id}`} className="discover-text"><BookOpen size={17} />View recipe</Link>
+                    </div>
+                  </div>
+                })}
+              </section>)}
+            </div>}
+          </>}
+        {choosing && <Chooser catalog={catalog?.byId} close={closeChooser} />}
+      </section>}
 
-        {newSuggestions.length === 0 ? (
-          <div>
-            {errorNew && <p className="text-red-400 text-sm font-body mb-3">{errorNew}</p>}
-            <button
-              onClick={handleGetNewSuggestions}
-              disabled={loadingNew}
-              className="btn-ghost flex items-center gap-2 border border-border hover:border-amber/30"
-            >
-              {loadingNew ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-              {loadingNew ? 'Finding recipes...' : 'Suggest new recipes to try'}
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {errorNew && <p className="text-red-400 text-sm font-body">{errorNew}</p>}
-            {newSuggestions.map(suggestion => (
-              <div key={suggestion.title} className="flex gap-4 items-start p-4 bg-card rounded-2xl border border-border">
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <h3 className="font-body font-medium text-cream text-sm">{suggestion.title}</h3>
-                    <span className="text-faint text-xs font-body capitalize shrink-0">{suggestion.cuisine}</span>
-                  </div>
-                  <p className="text-faint text-xs font-body leading-relaxed mb-3">{suggestion.description}</p>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      onClick={() => handleAddNewToQueue(suggestion)}
-                      disabled={addingToQueue === suggestion.title}
-                      className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20 transition-colors"
-                    >
-                      {addingToQueue === suggestion.title ? <Loader2 size={11} className="animate-spin" /> : <Plus size={11} />}
-                      Add to queue
-                    </button>
-                    <a
-                      href={`https://www.google.com/search?q=${encodeURIComponent(suggestion.searchQuery || suggestion.title + ' recipe')}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg border border-border text-faint hover:text-cream transition-colors"
-                    >
-                      <Search size={11} />
-                      Find recipe
-                    </a>
-                  </div>
+      {view === 'new-ideas' && <section>
+        <div className="discover-intro">
+          <h2>Find a new recipe</h2>
+          {ideaTimestamp !== null && <button className="discover-outline" disabled={!!unavailable || loadingNew || !!addingToQueue}
+            onClick={handleGetNewSuggestions}><RefreshCw size={17} />Refresh</button>}
+          <p>Find recipe opens Google in a new tab. Add to queue generates a private draft for review.</p>
+        </div>
+        {unavailable && <p role="status">{unavailable}</p>}
+        {ideaTimestamp === null && <button className="btn-primary" disabled={!!unavailable || loadingNew}
+          onClick={handleGetNewSuggestions}><Wand2 size={18} />Suggest new recipes to try</button>}
+        {loadingNew && <p role="status">Finding recipes…</p>}
+        {errorNew && <p role="alert">{errorNew}</p>}
+        {queued && <div className="discover-notice" role="status">
+          <strong>{queued} is in your private queue.</strong><Link className="discover-text" href="/queue">Review queue</Link>
+        </div>}
+        {ideaTimestamp !== null && <>
+          <label className="discover-search"><Search size={20} />
+            <input type="search" aria-label="Search new ideas" placeholder="Try tofu, pasta or Thai" value={ideaQuery}
+              onChange={e => setIdeaQuery(e.target.value)} /></label>
+          {!filteredIdeas.length && <div className="discover-actions" role="status">
+            {newSuggestions.length ? <>No matching ideas.<button className="discover-text" onClick={() => setIdeaQuery('')}>Clear search</button></>
+              : 'No suggestions left. Refresh to find more ideas.'}
+          </div>}
+          <div className="discover-grid">
+            {filteredIdeas.map(({ idea, index }) => <article key={index + ':' + idea.title} className="discover-idea">
+              <div>
+                <small>
+                  <span className="discover-motif" data-tone={ideaTone(idea.cuisine)} aria-hidden="true"><Soup size={22} /></span>
+                  {[idea.cuisine, idea.category].filter(Boolean).join(' · ')}
+                </small>
+                <h3>{idea.title}</h3>
+                <p>{idea.description}</p>
+                <div className="discover-actions">
+                  <button className="discover-soft" disabled={!!addingToQueue || loadingNew} onClick={() => handleAddNewToQueue(idea)}>
+                    <Plus size={17} />{addingToQueue === idea.title ? 'Generating draft…' : 'Add to queue'}
+                  </button>
+                  <a className="discover-text" href={`https://www.google.com/search?q=${encodeURIComponent(idea.searchQuery || idea.title + ' recipe')}`}
+                    target="_blank" rel="noopener noreferrer">Find recipe <ArrowUpRight size={17} /></a>
                 </div>
               </div>
-            ))}
-            <button
-              onClick={() => { setNewSuggestions([]); localStorage.removeItem(newSuggestionsCacheKey); handleGetNewSuggestions() }}
-              disabled={loadingNew}
-              className="btn-ghost flex items-center gap-2 text-xs mt-2"
-            >
-              {loadingNew ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-              Suggest different recipes
-            </button>
+            </article>)}
           </div>
-        )}
-      </div>
+        </>}
+        <div className="discover-notice">Have a dish in mind?
+          <button className="discover-text" onClick={() => visit('generate')}><Wand2 size={18} />Generate a recipe</button>
+        </div>
+      </section>}
 
-      {/* ── Complete your week plan ── */}
-      <div className="mt-12 pt-10 border-t border-border">
-        <div className="mb-4">
-          <h2 className="font-display text-2xl text-cream font-light flex items-center gap-2">
-            <ListChecks size={20} className="text-amber" />
-            Complete your week plan
-          </h2>
-          <p className="mt-1 font-body text-sm leading-relaxed text-muted">
-            Find recipes that share ingredients with your planned meals, with AI suggestions for variety and complementary flavors.
-          </p>
+      {view === 'finish-week' && <section>
+        <div className="discover-intro">
+          <h2>Complete your week</h2>
+          <Link className="discover-text" href={`/plan?week=${planWeek}`}><CalendarDays size={18} />View plan</Link>
+          <p>Reuse ingredients across meals. Add to plan puts a new dish in the selected week without assigning a day.</p>
         </div>
         <p role="status" aria-atomic="true" className="sr-only">{planAnnouncement}</p>
 
-        {!user ? (
-          <p className="text-faint text-sm font-body">Sign in to use AI plan suggestions.</p>
-        ) : (
-          <>
-            {/* Controls */}
-            <div className="space-y-3 mb-4">
-              <div className="flex flex-col md:flex-row gap-3 md:items-center">
-                <select
-                  aria-label="Week for plan suggestions"
-                  ref={weekSelectRef}
-                  value={planWeek}
-                  onChange={e => setPlanWeek(e.target.value)}
-                  className="input-field md:w-56"
-                >
-                  {planWeekOptions.map(w => (
-                    <option key={w.weekID} value={w.weekID}>{w.label}</option>
-                  ))}
-                </select>
-                <div className="flex flex-wrap gap-2">
-                  {([
-                    { v: 'existing', label: 'From my recipes' },
-                    { v: 'new', label: 'New recipes' },
-                    { v: 'both', label: 'Both' },
-                  ] as const).map(opt => (
-                    <button
-                      key={opt.v}
-                      onClick={() => setPlanMode(opt.v)}
-                      aria-pressed={planMode === opt.v}
-                      className={`text-xs px-3 py-1.5 rounded-lg font-body font-medium transition-all border ${
-                        planMode === opt.v
-                          ? 'bg-amber text-ink border-amber'
-                          : 'bg-card text-faint border-border hover:border-amber/20 hover:text-muted'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Currently planned banner */}
-              <div className="text-xs font-body text-faint">
-                {planCurrentRecipes.length > 0 ? (
-                  <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.context.title).join(', ')}</span></>
-                ) : !planError && (weekPlanLoading || catalogLoading) ? (
-                  'Loading recipes for this week…'
-                ) : !planError ? (
-                  'No recipes planned for this week'
-                ) : null}
-              </div>
-
-              {planError && <p className="text-red-400 text-sm font-body">{planError}</p>}
-              {weekSubscriptionFailed && (
+        {/* Controls */}
+        <div className="space-y-3 mb-4">
+          <div className="discover-panel discover-tools">
+            <label>Week of<select
+              aria-label="Week for plan suggestions"
+              ref={weekSelectRef}
+              value={planWeek}
+              onChange={e => setPlanWeek(e.target.value)}
+              className="input-field md:w-56"
+            >
+              {planWeekOptions.map(w => (
+                <option key={w.weekID} value={w.weekID}>{w.label}</option>
+              ))}
+            </select></label>
+            <div><strong>Suggest from</strong><div className="discover-actions">
+              {([
+                { v: 'existing', label: 'From my recipes' },
+                { v: 'new', label: 'New recipes' },
+                { v: 'both', label: 'Both' },
+              ] as const).map(opt => (
                 <button
-                  type="button"
-                  onClick={event => {
-                    if (document.activeElement === event.currentTarget) weekSelectRef.current?.focus({ preventScroll: true })
-                    setWeekRetry(previous => previous.generation === retryGeneration
-                      ? { scope: weekScope, generation: retryGeneration + 1 }
-                      : previous)
-                  }}
-                  className="btn-ghost text-xs"
+                  key={opt.v}
+                  onClick={() => setPlanMode(opt.v)}
+                  aria-pressed={planMode === opt.v}
+                  className="discover-outline"
                 >
-                  Retry
+                  {opt.label}
                 </button>
-              )}
+              ))}
+            </div></div>
+          </div>
 
-              <button
-                onClick={handlePlanSuggest}
-                disabled={!planContext}
-                aria-disabled={planSuggesting || undefined}
-                className={`btn-primary flex items-center gap-2${planSuggesting ? ' opacity-[.65]' : ''}`}
-              >
-                {planSuggesting ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-                {planSuggesting ? 'Suggesting...' : 'Suggest recipes'}
-              </button>
+          {/* Currently planned banner */}
+          <div className="discover-notice">
+            {planCurrentRecipes.length > 0 ? (
+              <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.context.title).join(', ')}</span></>
+            ) : !planError && (weekPlanLoading || catalogLoading) ? (
+              'Loading recipes for this week…'
+            ) : !planError ? (
+              'No recipes planned for this week'
+            ) : null}
+          </div>
+
+          {currentWeekPlan && !currentWeekPlan.ids.length && catalog &&
+            <Link href={`/recipes?week=${planWeek}&day=unscheduled`} className="discover-text">
+              <Plus size={18} />Choose first recipe
+            </Link>}
+          {planNotice && <p aria-live="polite">{planNotice}</p>}
+          {planActionError && <p role="alert">{planActionError}</p>}
+          {savedWeekRecipes.filter(item => item.week === planWeek).map(item => (
+            <div className="discover-notice" key={item.id}>
+              <strong>Saved!</strong>
+              <Link className="discover-text" href={`/recipes/${item.id}`}>{item.title}</Link>
+              {currentWeekPlan?.ids.includes(item.id) ? <span>On this plan</span> :
+                <button className="discover-soft" disabled={!currentWeekPlan || !catalog || !!planAddingRecipeId || missingPlannedRecipe}
+                  onClick={() => handlePlanAddToWeek(item.id)}>Add to plan</button>}
             </div>
+          ))}
+          {planError && <p className="text-red-400 text-sm font-body">{planError}</p>}
+          {weekSubscriptionFailed && (
+            <button
+              type="button"
+              onClick={event => {
+                if (document.activeElement === event.currentTarget) weekSelectRef.current?.focus({ preventScroll: true })
+                setWeekRetry(previous => previous.generation === retryGeneration
+                  ? { scope: weekScope, generation: retryGeneration + 1 }
+                  : previous)
+              }}
+              className="btn-ghost text-xs"
+            >
+              Retry
+            </button>
+          )}
 
-            {/* Existing matches */}
-            {(planMode === 'existing' || planMode === 'both') && planSuggestions.existing.length > 0 && (
-              <div className="mt-8">
-                <h3 className="font-display text-xl text-cream font-light mb-3">From your collection</h3>
-                <div className="mb-3 space-y-1 font-body text-sm leading-relaxed text-muted">
-                  <p>Recommendations prioritize reusing fresh and substantial ingredients, such as meat, vegetables, fresh herbs and dairy, based on ingredient type, not your actual pantry stock. Seasonings and pantry products are shown as other shared ingredients.</p>
-                  <p>Ingredient matches compare recipe lists. Common staples are excluded. Preparation and packaging differences can affect matches.</p>
-                  {planHasPartialIngredientEvidence && (
-                    <p>Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.</p>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {planSuggestions.existing.map(renderPlanMatch)}
-                </div>
-              </div>
-            )}
-
-            {canShowMoreMatches && (
-              <button type="button" ref={moreMatchesButtonRef} onClick={showMoreMatches} className="btn-ghost mt-4 border border-border">
-                Show more matches
-              </button>
-            )}
-            {visibleAdditionalMatches.length > 0 && (
-              <section aria-labelledby="more-ingredient-matches" className="mt-8">
-                <h3 ref={additionalHeadingRef} id="more-ingredient-matches" tabIndex={-1} className="font-display text-xl text-cream font-light mb-3">
-                  More ingredient matches
-                </h3>
-                <p className="mb-3 font-body text-sm leading-relaxed text-muted">
-                  Ranked by ingredient reuse. These matches are not AI recommendations.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {visibleAdditionalMatches.map(({ recipeId, overlap }) => {
-                    const entry = catalog?.byId.get(recipeId)
-                    if (!entry) return null
-                    const { title, cuisine } = entry.context
-                    return renderPlanMatch({ recipe: { ...entry.recipe, title, cuisine }, overlap })
-                  })}
-                </div>
-                {additionalMatchesExhausted && <p className="mt-4 font-body text-sm text-muted">{ALL_INGREDIENT_MATCHES_SHOWN}</p>}
-              </section>
-            )}
-            {additionalScope && additionalMatches.length === 0 && (
-              <p className="mt-4 font-body text-sm text-muted">No additional ingredient matches found.</p>
-            )}
-
-            {/* New ideas */}
-            {(planMode === 'new' || planMode === 'both') && planSuggestions.new.length > 0 && (
-              <div className="mt-8">
-                <h3 className="font-display text-xl text-cream font-light mb-3">New recipe ideas</h3>
-                <div className="space-y-3">
-                  {planSuggestions.new.map(s => {
-                    const key = planDraftKey(s.title)
-                    const gen = planGeneratedRecipes[key]
-                    const ingredientCount = gen?.ingredients?.length ?? 0
-                    const stepCount = gen?.instructions?.length ?? 0
-                    const generating = planGeneratingFor === key
-                    const saving = planSavingFor === key
-                    const saved = planSavedFor.has(key)
-                    return (
-                      <div key={s.title} className="bg-card border border-border rounded-2xl p-4">
-                        <div className="flex items-start justify-between gap-3 mb-2">
-                          <h4 className="font-body font-medium text-cream text-sm">{s.title}</h4>
-                          <div className="flex gap-1 shrink-0">
-                            {s.cuisine && <span className="tag-amber capitalize text-[10px]">{s.cuisine}</span>}
-                          </div>
-                        </div>
-                        {s.category && <p className="text-faint text-xs font-body mb-1">{s.category}</p>}
-                        {s.reason && <p className="text-muted text-xs font-body italic mb-3">&ldquo;{s.reason}&rdquo;</p>}
-                        <p className="mb-2 font-body text-sm leading-snug text-muted">
-                          {gen
-                            ? 'Generated recipe draft — ingredient overlap not verified.'
-                            : 'AI idea — ingredient overlap not yet verified.'}
-                        </p>
-                        {gen && (ingredientCount > 0 || stepCount > 0) && (
-                          <div className="mb-3 text-xs font-body text-faint">
-                            {ingredientCount} {ingredientCount === 1 ? 'ingredient' : 'ingredients'} · {stepCount} {stepCount === 1 ? 'step' : 'steps'}
-                          </div>
-                        )}
-                        {gen && !saved && <CookingMethodPicker {...draftCookingMethods(gen)} disabled={saving}
-                          onChange={cookingMethods => setPlanGeneratedRecipes(current => ({
-                            ...current, [key]: { ...current[key], cookingMethods },
-                          }))} />}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {!gen && (
-                            <button
-                              onClick={() => handlePlanGenerateNew(s)}
-                              disabled={generating}
-                              className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg bg-amber/10 text-amber border border-amber/20 hover:bg-amber/20 transition-colors"
-                            >
-                              {generating ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
-                              {generating ? 'Generating...' : 'Generate full recipe'}
-                            </button>
-                          )}
-                          {gen && !saved && (
-                            <button
-                              onClick={() => handlePlanSaveNew(s)}
-                              disabled={saving}
-                              className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg bg-amber text-ink font-semibold hover:bg-amber-glow transition-colors"
-                            >
-                              {saving ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />}
-                              {planNutritionFor === key ? 'Nutrition…' : saving ? 'Saving...' : 'Save to my recipes'}
-                            </button>
-                          )}
-                          {saved && (
-                            <span className="flex items-center gap-1.5 text-xs font-body px-3 py-1.5 rounded-lg bg-green-500/10 text-green-400 border border-green-400/30">
-                              <Check size={11} /> Saved!
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Empty state after suggesting */}
-            {!planSuggesting && !planError && planContext && planSuggestions.existing.length === 0 && planSuggestions.new.length === 0 && (
-              <p className="text-faint text-xs font-body mt-4">
-                {cachedPlanSuggestions
-                  ? planMode === 'existing' && planContext.shortlist.length === 0
-                    ? 'No other recipes in your collection are available for this week.'
-                    : 'No recipe suggestions found for this week.'
-                  : <>Click &ldquo;Suggest recipes&rdquo; to get ideas.</>}
-              </p>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* ── Generate a Recipe ── */}
-      <div id="generate" ref={generateSectionRef} tabIndex={-1} aria-label="Generate a Recipe" className="mt-12 pt-10 border-t border-border">
-        <div className="mb-4">
-          <h2 className="font-display text-2xl text-cream font-light flex items-center gap-2">
-            <Wand2 size={20} className="text-amber" />
-            Generate a Recipe
-          </h2>
-          <p className="text-faint text-xs font-body mt-1">
-            Describe exactly what you want and AI will create a recipe for you.
-          </p>
+          <button
+            onClick={handlePlanSuggest}
+            disabled={!planContext || !!planSavingFor || !!planGeneratingFor}
+            aria-disabled={planSuggesting || undefined}
+            className={`btn-primary flex items-center gap-2${planSuggesting ? ' opacity-[.65]' : ''}`}
+          >
+            {planSuggesting ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
+            {planSuggesting ? 'Suggesting...' : 'Suggest recipes'}
+          </button>
         </div>
 
-        {!generatedRecipe ? (
-          <div className="space-y-3">
-            <textarea
-              aria-label="Describe the recipe to generate"
-              ref={generateTextareaRef}
-              value={generateQuery}
-              onChange={e => setGenerateQuery(e.target.value)}
-              placeholder="e.g. a classic vegetable stir fry, a spicy Mexican vegetarian soup, a quick weeknight chicken pasta..."
-              rows={3}
-              className="input-field resize-none"
-              disabled={generating}
-            />
-            {generateError && <p className="text-red-400 text-sm font-body">{generateError}</p>}
-            <button
-              onClick={handleGenerateRecipe}
-              disabled={generating}
-              className="btn-primary flex items-center gap-2"
-            >
-              {generating ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-              {generating ? 'Generating...' : 'Generate Recipe'}
-            </button>
-          </div>
-        ) : (
-          <div className="bg-surface border border-border rounded-2xl p-5 space-y-4 animate-fade-in">
-            <div>
-              <h3 className="font-display text-3xl text-cream font-light leading-tight mb-2">{generatedRecipe.title}</h3>
-              <div className="flex flex-wrap gap-2">
-                {generatedRecipe.cuisine && <span className="tag-amber capitalize">{generatedRecipe.cuisine}</span>}
-                {generatedRecipe.category && <span className="tag">{generatedRecipe.category}</span>}
-                {generatedRecipe.prepTime && (
-                  <span className="tag flex items-center gap-1"><Clock size={10} /> Prep {generatedRecipe.prepTime}</span>
-                )}
-                {generatedRecipe.cookTime && (
-                  <span className="tag flex items-center gap-1"><Clock size={10} /> Cook {generatedRecipe.cookTime}</span>
-                )}
-                {(() => {
-                  const total = getTotalTime(generatedRecipe.prepTime, generatedRecipe.cookTime)
-                  return total.minutes > 0 ? (
-                    <span className="tag-amber flex items-center gap-1"><Clock size={10} /> Total {total.display}</span>
-                  ) : null
-                })()}
-              </div>
+        {/* Existing matches */}
+        {(planMode === 'existing' || planMode === 'both') && planSuggestions.existing.length > 0 && (
+          <div className="mt-8">
+            <h3 className="font-display text-xl text-cream font-light mb-3">From your collection</h3>
+            <div className="mb-3 space-y-1 font-body text-sm leading-relaxed text-muted">
+              <p>Recommendations prioritize reusing fresh and substantial ingredients, such as meat, vegetables, fresh herbs and dairy, based on ingredient type, not your actual pantry stock. Seasonings and pantry products are shown as other shared ingredients.</p>
+              <p>Ingredient matches compare recipe lists. Common staples are excluded. Preparation and packaging differences can affect matches.</p>
+              {planHasPartialIngredientEvidence && (
+                <p>Some planned recipes have no matchable non-staple ingredients. Matches use the available ingredient evidence.</p>
+              )}
             </div>
-
-            {generatedRecipe.description && (
-              <p className="text-muted font-body text-sm leading-relaxed border-l-2 border-amber/30 pl-4 italic">
-                {generatedRecipe.description}
-              </p>
-            )}
-
-            {generatedRecipe.ingredients?.length > 0 && (
-              <div>
-                <p className="text-faint text-xs font-body uppercase tracking-widest mb-2">
-                  Ingredients ({generatedRecipe.ingredients.length})
-                </p>
-                <ul className="space-y-1.5 max-h-48 overflow-y-auto pr-2">
-                  {generatedRecipe.ingredients.map((ing: string, i: number) => (
-                    <li key={i} className="text-muted text-sm font-body flex items-start gap-2">
-                      <span className="w-1 h-1 rounded-full bg-amber mt-2 shrink-0" />
-                      {ing}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {generatedRecipe.instructions?.length > 0 && (
-              <div>
-                <p className="text-faint text-xs font-body uppercase tracking-widest mb-2">
-                  Instructions ({generatedRecipe.instructions.length} steps)
-                </p>
-                <ol className="space-y-3 max-h-48 overflow-y-auto pr-2">
-                  {generatedRecipe.instructions.map((step: string, i: number) => (
-                    <li key={i} className="flex gap-3">
-                      <span className="font-display text-xl text-amber/60 font-light leading-none mt-0.5 w-5 shrink-0">{i + 1}</span>
-                      <p className="text-sm font-body text-muted leading-relaxed">{step}</p>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-
-            {generateError && <p className="text-red-400 text-sm font-body">{generateError}</p>}
-
-            {!savedGenerated && <CookingMethodPicker {...draftCookingMethods(generatedRecipe)} disabled={savingGenerated}
-              onChange={cookingMethods => setGeneratedRecipe(current => current && { ...current, cookingMethods })} />}
-            {savedGenerated ? (
-              <div className="flex items-center gap-3 pt-2 border-t border-border">
-                <Check size={16} className="text-green-400" />
-                <span className="text-green-400 text-sm font-body">Saved!</span>
-                <Link href="/recipes" className="text-amber text-sm font-body hover:underline">
-                  View in Recipes →
-                </Link>
-                <div className="flex-1" />
-                <button onClick={handleGenerateAnother} className="btn-ghost text-xs">
-                  Generate Another
-                </button>
-              </div>
-            ) : (
-              <div className="flex gap-2 pt-2 border-t border-border">
-                <button
-                  onClick={handleSaveGenerated}
-                  disabled={savingGenerated}
-                  className="btn-primary flex items-center gap-2"
-                >
-                  {savingGenerated ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  {genNutritionPhase ? 'Calculating nutrition…' : savingGenerated ? 'Saving…' : 'Save to My Recipes'}
-                </button>
-                <button onClick={handleGenerateAnother} className="btn-ghost">
-                  Generate Another
-                </button>
-              </div>
-            )}
+            <div className="discover-matches" data-layout="grid">
+              {planSuggestions.existing.map(renderPlanMatch)}
+            </div>
           </div>
         )}
-      </div>
+
+        {canShowMoreMatches && (
+          <button type="button" ref={moreMatchesButtonRef} onClick={showMoreMatches} className="btn-ghost mt-4 border border-border">
+            Show more matches
+          </button>
+        )}
+        {visibleAdditionalMatches.length > 0 && (
+          <section aria-labelledby="more-ingredient-matches" className="mt-8">
+            <h3 ref={additionalHeadingRef} id="more-ingredient-matches" tabIndex={-1} className="font-display text-xl text-cream font-light mb-3">
+              More ingredient matches
+            </h3>
+            <p className="mb-3 font-body text-sm leading-relaxed text-muted">
+              Ranked by ingredient reuse. These matches are not AI recommendations.
+            </p>
+            <div className="discover-matches" data-layout="grid">
+              {visibleAdditionalMatches.map(({ recipeId, overlap }) => {
+                const entry = catalog?.byId.get(recipeId)
+                if (!entry) return null
+                const { title, cuisine } = entry.context
+                return renderPlanMatch({ recipe: { ...entry.recipe, title, cuisine }, overlap })
+              })}
+            </div>
+            {additionalMatchesExhausted && <p className="mt-4 font-body text-sm text-muted">{ALL_INGREDIENT_MATCHES_SHOWN}</p>}
+          </section>
+        )}
+        {additionalScope && additionalMatches.length === 0 && (
+          <p className="mt-4 font-body text-sm text-muted">No additional ingredient matches found.</p>
+        )}
+
+        {/* New ideas */}
+        {(planMode === 'new' || planMode === 'both') && planSuggestions.new.length > 0 && (
+          <div className="mt-8">
+            <h3 className="font-display text-xl text-cream font-light mb-3">New recipe ideas</h3>
+            <div className="space-y-3">
+              {planSuggestions.new.map(s => {
+                const key = planDraftKey(s.title)
+                const gen = planGeneratedRecipes[key]
+                const ingredientCount = gen?.ingredients?.length ?? 0
+                const stepCount = gen?.instructions?.length ?? 0
+                const generating = planGeneratingFor === key
+                const saving = planSavingFor === key
+                if (savedWeekRecipes.some(item => item.week === planWeek && item.idea === s.title)) return null
+                return (
+                  <div key={s.title} className="bg-card border border-border rounded-2xl p-4">
+                    <div className="flex items-start justify-between gap-3 mb-2">
+                      <h4 className="font-body font-medium text-cream text-sm">{s.title}</h4>
+                      <div className="flex gap-1 min-w-0">
+                        {s.cuisine && <span className="tag-amber capitalize text-[10px]">{s.cuisine}</span>}
+                      </div>
+                    </div>
+                    {s.category && <p className="text-faint text-xs font-body mb-1">{s.category}</p>}
+                    {s.reason && <p className="text-muted text-xs font-body italic mb-3">&ldquo;{s.reason}&rdquo;</p>}
+                    <p className="mb-2 font-body text-sm leading-snug text-muted">
+                      {gen
+                        ? 'Generated recipe draft — ingredient overlap not verified.'
+                        : 'AI idea — ingredient overlap not yet verified.'}
+                    </p>
+                    {gen && (ingredientCount > 0 || stepCount > 0) && (
+                      <div className="mb-3 text-xs font-body text-faint">
+                        {ingredientCount} {ingredientCount === 1 ? 'ingredient' : 'ingredients'} · {stepCount} {stepCount === 1 ? 'step' : 'steps'}
+                      </div>
+                    )}
+                    {gen && <DraftReview draft={gen} disabled={saving} onChange={updated =>
+                      setPlanGeneratedRecipes(current => ({ ...current, [key]: updated }))} />}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {!gen && (
+                        <button
+                          onClick={() => handlePlanGenerateNew(s)}
+                          disabled={!!planGeneratingFor || !!planSavingFor || planSuggesting}
+                          className="discover-soft"
+                        >
+                          {generating ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />}
+                          {generating ? 'Generating...' : 'Generate full recipe'}
+                        </button>
+                      )}
+                      {gen && <button onClick={() => saveDraft(gen, s)} className="btn-primary"
+                        disabled={!!planGeneratingFor || !!planSavingFor || planSuggesting}>
+                        {saving ? 'Saving...' : 'Save to my recipes'}
+                      </button>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Empty state after suggesting */}
+        {!planSuggesting && !planError && planContext && planSuggestions.existing.length === 0 && planSuggestions.new.length === 0 && (
+          <p className="text-faint text-xs font-body mt-4">
+            {cachedPlanSuggestions
+              ? planMode === 'existing' && planContext.shortlist.length === 0
+                ? 'No other recipes in your collection are available for this week.'
+                : 'No recipe suggestions found for this week.'
+              : <>Click &ldquo;Suggest recipes&rdquo; to get ideas.</>}
+          </p>
+        )}
+      </section>}
+
+      {view === 'generate' && <div id="generate" ref={generateSectionRef} tabIndex={-1} aria-label="Generate a Recipe">
+        <div className="discover-intro">
+          <h2>Generate a recipe</h2>
+          <p>Describe a dish, ingredients or a time limit. Review the AI draft before saving it.</p>
+        </div>
+        <div className="discover-panel">
+          {!generatedRecipe ? <>
+            <label>What would you like to make?
+              <textarea aria-label="Describe the recipe to generate" ref={generateTextareaRef} value={generateQuery}
+                onChange={e => setGenerateQuery(e.target.value)} placeholder="Try a classic vegetable stir fry or a quick weeknight chicken pasta"
+                rows={3} className="input-field" disabled={authLoading || generating} />
+            </label>
+            <div className="discover-actions discover-examples">
+              {['Tofu in 20 minutes', 'Lemon chicken', 'Vegetarian soup', 'Pasta with mushrooms'].map(text =>
+                <button key={text} className="discover-outline" disabled={authLoading || generating} onClick={() => {
+                  setGenerateQuery(text)
+                  generateTextareaRef.current?.focus()
+                }}>{text}</button>)}
+            </div>
+            {generateError && <p role="alert">{generateError}</p>}
+            <button onClick={handleGenerateRecipe} disabled={authLoading || generating} className="btn-primary">
+              <Wand2 size={18} />{generating ? 'Generating…' : 'Generate Recipe'}
+            </button>
+            <span role="status" className="sr-only">{generating && 'Generating recipe…'}</span>
+          </> : <>
+            <DraftReview draft={generatedRecipe} disabled={savingGenerated} onChange={savedId ? undefined : setGeneratedRecipe} />
+            {generateError && <p role="alert">{generateError}</p>}
+            <div className="discover-actions">
+              {savedId ? <>
+                <strong role="status">Saved!</strong>
+                {genNutritionPhase && <span>Calculating nutrition…</span>}
+                <Link className="discover-soft" href={`/recipes/${savedId}`}>View recipe</Link>
+                <Link className="discover-text" href="/recipes">View in Recipes →</Link>
+              </> : <button onClick={() => saveDraft(generatedRecipe)} disabled={savingGenerated} className="btn-primary">
+                <Save size={18} />{savingGenerated ? 'Saving…' : 'Save to My Recipes'}
+              </button>}
+              <button disabled={savingGenerated} onClick={handleGenerateAnother} className="discover-outline">Generate Another</button>
+            </div>
+          </>}
+        </div>
+      </div>}
     </div>
   )
 }

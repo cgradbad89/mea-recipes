@@ -22,7 +22,7 @@ describe('Warm Pantry navigation', () => {
     expect(within(nav).getByRole('link', { name: 'Recipes' }).getAttribute('aria-current')).toBe('page')
     openMore()
     const more = within(screen.getByRole('dialog', { name: 'More navigation' }))
-    expect(more.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/discover', '/queue', '/insights', '/history'])
+    expect(more.getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/discover', '/discover#choose', '/queue', '/insights', '/history'])
     expect(more.getByRole('button', { name: 'Add recipe' })).toBeTruthy()
   })
   it('marks history inside More and at its trigger', () => {
@@ -110,4 +110,17 @@ describe('rating accessibility', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Set rating to 3 stars' }), { key: 'ArrowRight' })
     expect(onChange).toHaveBeenCalledWith(3.5)
   })
+})
+
+it('opens the same local chooser from More on Discover and dismisses the navigation modal', () => {
+  state.pathname = '/discover'
+  window.history.replaceState({}, '', '/discover#new-ideas')
+  render(<Navigation />)
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  const choose = screen.getByRole('link', { name: 'Help me choose' })
+  expect(choose.getAttribute('href')).toBe('/discover#choose')
+  fireEvent.click(choose)
+  expect(location.hash).toBe('#choose')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  window.history.replaceState({}, '', '/')
 })
