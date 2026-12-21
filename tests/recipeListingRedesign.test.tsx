@@ -746,8 +746,8 @@ describe('RecipeCard plan control', () => {
   })
 })
 
-it.each(['day=bad', 'week=2026-11-09&day=unscheduled', 'week=2026-11-09&day=2026-11-10&day=unscheduled'])(
-  'retires Tonight on entering a destination (%s) without blocking search', query => {
+it.each(['collection=favorites', 'day=bad', 'week=2026-11-09&day=unscheduled', 'week=2026-11-09&day=2026-11-10&day=unscheduled'])(
+  'retires the Tonight and Resume space on a scoped link (%s) without blocking search', query => {
     mocks.user = { uid: 'planner' }
     const page = (params: string) => <SearchParamsContext.Provider value={new URLSearchParams(params)}><RecipesPage /></SearchParamsContext.Provider>
     const root = render(page(''))

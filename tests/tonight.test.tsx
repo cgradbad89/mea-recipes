@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { WeekPlan, PlannedElement } from '@/lib/userdata'
+import { CookingSessionProvider } from '@/components/CookingSessionProvider'
 import Tonight from '@/components/Tonight'
 
 const mock = vi.hoisted(() => ({
@@ -198,4 +199,17 @@ it.each(['timer', 'focus', 'visibilitychange', 'pageshow'])('retires Sunday on M
   expect(screen.queryByRole('link')).toBeNull()
   emit([{ ...meal, day: '2026-12-21' }])
   expect(start()).toBeTruthy()
+})
+
+it('keeps unavailable progress private without fabricating Tonight or Resume', () => {
+  mock.empty = true
+  sessionStorage.setItem('mea-cooking-session-v1', JSON.stringify({
+    version: 1, ownerUid: 'A', recipeId: 'missing', sessionId: 'test', sourceHash: 'a'.repeat(64),
+    stepIndex: 12, checkedIndices: [], timers: [], updatedAt: Date.now(), largeText: false,
+  }))
+  render(<CookingSessionProvider><Tonight /></CookingSessionProvider>)
+  expect(screen.queryByText(/Step 13|Resume cooking/)).toBeNull()
+  expect(screen.getByRole('link', { name: 'Review recipe' }).getAttribute('href')).toBe('/recipes/missing')
+  expect(screen.getByRole('button', { name: 'End session' })).toBeTruthy()
+  expect(mock.subscribe).not.toHaveBeenCalled()
 })

@@ -78,6 +78,10 @@ function renderMode(ingredients: string[], instructions: string[], persistedMap?
   )
 }
 
+function workspace() {
+  return within(document.querySelector<HTMLElement>('.cook-current')!)
+}
+
 function allIngredientsModal(): HTMLElement {
   const modal = screen.getByRole('heading', { name: 'All Ingredients' }).closest('.bg-surface')
   if (!modal) throw new Error('All Ingredients modal not found')
@@ -103,8 +107,8 @@ describe('Cooking Mode mapping cutover', () => {
 
     expect(screen.queryByRole('button', { name: /1 Ingredient/ })).toBeNull()
     const toggle = await screen.findByRole('button', { name: /1 Ingredient/ })
-    fireEvent.click(toggle)
-    expect(screen.getByRole('button', { name: '1 tbsp olive oil' })).not.toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(workspace().getByRole('button', { name: '1 tbsp olive oil' })).not.toBeNull()
   })
 
   it('does not let a stale async resolution overwrite newer effective content', async () => {
@@ -131,11 +135,11 @@ describe('Cooking Mode mapping cutover', () => {
     )
 
     const toggle = await screen.findByRole('button', { name: /1 Ingredient/ })
-    fireEvent.click(toggle)
-    expect(screen.getByRole('button', { name: '1 tsp sesame oil' })).not.toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(workspace().getByRole('button', { name: '1 tsp sesame oil' })).not.toBeNull()
     await act(async () => { releaseFirst() })
-    await waitFor(() => expect(screen.queryByRole('button', { name: '1 tbsp olive oil' })).toBeNull())
-    expect(screen.getByRole('button', { name: '1 tsp sesame oil' })).not.toBeNull()
+    await waitFor(() => expect(workspace().queryByRole('button', { name: '1 tbsp olive oil' })).toBeNull())
+    expect(workspace().getByRole('button', { name: '1 tsp sesame oil' })).not.toBeNull()
   })
 
   it('uses deterministic mapping for garlic and optional Parmesan without a stored map', async () => {
@@ -143,19 +147,20 @@ describe('Cooking Mode mapping cutover', () => {
       ['2 garlic cloves, minced', '¼ cup Parmesan cheese (optional)'],
       ['Add the garlic.', 'Sprinkle with Parmesan.'],
     )
-    const toggles = screen.getAllByRole('button', { name: /1 Ingredient/ })
-    fireEvent.click(toggles[0])
-    fireEvent.click(toggles[1])
-    expect(screen.getByRole('button', { name: '2 garlic cloves, minced' })).not.toBeNull()
-    expect(screen.getByRole('button', { name: '¼ cup Parmesan cheese (optional)' })).not.toBeNull()
+    const toggle = screen.getByRole('button', { name: /1 Ingredient/ })
+    expect(workspace().getByRole('button', { name: '2 garlic cloves, minced' })).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(workspace().queryByRole('button', { name: '2 garlic cloves, minced' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Step 2' }))
+    expect(workspace().getByRole('button', { name: '¼ cup Parmesan cheese (optional)' })).toBeTruthy()
     await waitFor(() => expect(fetch).not.toHaveBeenCalled())
   })
 
   it('does not recreate the legacy terminal leaves collision', async () => {
     renderMode(['2 bay leaves', '1 cup mint leaves'], ['Add the bay leaves.'])
-    fireEvent.click(screen.getByRole('button', { name: /1 Ingredient/ }))
-    expect(screen.getByRole('button', { name: '2 bay leaves' })).not.toBeNull()
-    expect(screen.queryByRole('button', { name: '1 cup mint leaves' })).toBeNull()
+    expect(screen.getByRole('button', { name: /1 Ingredient/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(workspace().getByRole('button', { name: '2 bay leaves' })).not.toBeNull()
+    expect(workspace().queryByRole('button', { name: '1 cup mint leaves' })).toBeNull()
   })
 
   it('does not broadly match a raw sauce from a prepared sauce reference', () => {
@@ -187,7 +192,7 @@ describe('Cooking Mode mapping cutover', () => {
 
   it('renders a remaining usage qualifier without changing raw ingredient text', () => {
     renderMode(['4 tbsp olive oil'], ['Add the remaining olive oil.'])
-    fireEvent.click(screen.getByRole('button', { name: /1 Ingredient/ }))
+    expect(screen.getByRole('button', { name: /1 Ingredient/ }).getAttribute('aria-expanded')).toBe('true')
     const ingredient = screen.getByRole('button', { name: '4 tbsp olive oil · remaining' })
     expect(ingredient.textContent).toContain('4 tbsp olive oil')
     expect(ingredient.textContent).toContain('remaining')
@@ -195,7 +200,7 @@ describe('Cooking Mode mapping cutover', () => {
 
   it('renders a partial quantity qualifier without doing quantity arithmetic', () => {
     renderMode(['1 cup Parmesan cheese'], ['Reserve ¼ cup of the cheese.'])
-    fireEvent.click(screen.getByRole('button', { name: /1 Ingredient/ }))
+    expect(screen.getByRole('button', { name: /1 Ingredient/ }).getAttribute('aria-expanded')).toBe('true')
     const ingredient = screen.getByRole('button', { name: '1 cup Parmesan cheese · use ¼ cup' })
     expect(ingredient.textContent).toBe('1 cup Parmesan cheese · use ¼ cup')
   })
@@ -205,8 +210,8 @@ describe('Cooking Mode mapping cutover', () => {
       ['For the marinade:', '1 tbsp olive oil', 'For the sauce:', '1 tbsp olive oil'],
       ['For the marinade, add the olive oil.'],
     )
-    fireEvent.click(screen.getByRole('button', { name: /1 Ingredient/ }))
-    fireEvent.click(screen.getByRole('button', { name: '1 tbsp olive oil' }))
+    expect(screen.getByRole('button', { name: /1 Ingredient/ }).getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(workspace().getByRole('button', { name: '1 tbsp olive oil' }))
     fireEvent.click(screen.getByRole('button', { name: 'All Ingredients' }))
 
     const duplicateRows = within(allIngredientsModal()).getAllByRole('button', { name: '1 tbsp olive oil' })
@@ -220,8 +225,8 @@ describe('Cooking Mode mapping cutover', () => {
 
   it('shares checked state between a step and All Ingredients', () => {
     renderMode(['1 tsp salt'], ['Add salt.'])
-    fireEvent.click(screen.getByRole('button', { name: /1 Ingredient/ }))
-    fireEvent.click(screen.getByRole('button', { name: '1 tsp salt' }))
+    expect(screen.getByRole('button', { name: /1 Ingredient/ }).getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(workspace().getByRole('button', { name: '1 tsp salt' }))
     fireEvent.click(screen.getByRole('button', { name: 'All Ingredients' }))
     expect(within(allIngredientsModal()).getByRole('button', { name: '1 tsp salt' }).getAttribute('aria-pressed')).toBe('true')
   })
@@ -274,5 +279,67 @@ describe('Cooking Mode mapping cutover', () => {
     expect(onMarkCooked).toHaveBeenCalledTimes(1)
     await act(async () => resolveCook())
     await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledOnce())
+  })
+})
+
+describe('step workspace', () => {
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+  it('offers only explicit durations, preserving fractions and the longer range bound', () => {
+    renderMode([], ['Bake at 350°F for 1½–2 hours. Stir every 5 minutes. Add 2 cloves and wait 1/2 minute.'])
+    expect(screen.getAllByRole('button', { name: /^Start .* timer$/ }).map(el => el.getAttribute('aria-label')))
+      .toEqual(['Start 2h timer', 'Start 30s timer'])
+    expect(screen.queryByRole('timer')).toBeNull()
+  })
+  it('validates custom increments and bounds before starting a timer', () => {
+    renderMode(['1 apple'], [])
+    expect(screen.queryByText(/Step 1 of 0/)).toBeNull()
+    fireEvent.click(screen.getByText('Custom timer'))
+    const field = screen.getByLabelText<HTMLInputElement>('Minutes')
+    for (const value of ['0', '0.15', '241', '', '-1']) {
+      fireEvent.change(field, { target: { value } })
+      expect(field.checkValidity()).toBe(false)
+      fireEvent.submit(field.form!)
+      expect(screen.queryByRole('timer')).toBeNull()
+    }
+    fireEvent.change(field, { target: { value: '240' } })
+    fireEvent.click(screen.getByText('Start timer'))
+    expect(screen.getByRole('timer').textContent).toBe('4:00:00')
+  })
+  it('freezes a paused timer, resumes, completes once, restarts and cancels', () => {
+    vi.useFakeTimers()
+    renderMode([], ['Wait 10 seconds.'])
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    press('Start 10s timer')
+    act(() => vi.advanceTimersByTime(3500))
+    press('Pause timer')
+    act(() => vi.advanceTimersByTime(9000))
+    expect(screen.getByRole('timer').textContent).toBe('0:07')
+    press('Resume timer')
+    act(() => vi.advanceTimersByTime(6500))
+    expect(screen.getByRole('timer').textContent).toBe('Done!')
+    press('Restart timer')
+    press('Cancel timer')
+    expect(screen.queryByRole('timer')).toBeNull()
+  })
+  it('returns keyboard focus to the checklist trigger and moves it to a direct step', () => {
+    renderMode(['1 apple'], ['Cut.', 'Serve.'])
+    const opener = screen.getByRole('button', { name: 'All Ingredients' })
+    opener.focus()
+    fireEvent.click(opener)
+    fireEvent.keyDown(screen.getByText('Back to cooking'), { key: 'Escape' })
+    expect(document.activeElement).toBe(opener)
+    fireEvent.click(screen.getByRole('button', { name: 'Step 2' }))
+    expect(document.activeElement?.textContent).toBe('Serve.')
+  })
+  it('releases a wake lock that resolves after close', async () => {
+    let done!: (value: { release: () => Promise<void> }) => void
+    const release = vi.fn(async () => {})
+    const request = vi.fn(() => new Promise(resolve => { done = resolve }))
+    Object.defineProperty(navigator, 'wakeLock', { value: { request }, configurable: true })
+    try {
+      renderMode([], ['Wait.']).unmount()
+      await act(async () => done({ release }))
+      expect(release).toHaveBeenCalledOnce()
+    } finally { Reflect.deleteProperty(navigator, 'wakeLock') }
   })
 })

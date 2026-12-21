@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import localFont from 'next/font/local'
 import './globals.css'
 import { AuthProvider } from '@/lib/AuthContext'
+import { CookingSessionProvider } from '@/components/CookingSessionProvider'
 import { AppDataProvider } from '@/components/AppDataProvider'
 import HubBanner from '@/components/HubBanner'
 import { Analytics } from '@vercel/analytics/next'
@@ -36,8 +37,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="bg-ink text-cream font-body antialiased min-h-screen">
         <AuthProvider>
           <AppDataProvider>
-            <HubBanner />
-            {children}
+            <CookingSessionProvider>
+              <HubBanner />
+              {children}
+            </CookingSessionProvider>
           </AppDataProvider>
         </AuthProvider>
         <Analytics />

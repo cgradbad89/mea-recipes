@@ -31,6 +31,7 @@ type ListingReturn = {
   count: number
   offset: number
   layout?: ListingLayout
+  resume?: boolean
   recipeId?: string
   top?: number
 }
@@ -43,6 +44,7 @@ function readReturn(key: string): ListingReturn | undefined {
     key, count: entry.count, offset: entry.offset,
     layout: entry.layout === 'list' || entry.layout === 'grid' ? entry.layout : undefined,
     recipeId: typeof entry.recipeId === 'string' && entry.recipeId.trim() ? entry.recipeId : undefined,
+    resume: entry.resume === true,
     top: Number.isFinite(entry.top) ? entry.top : undefined,
   }
 }
@@ -341,9 +343,11 @@ function RecipesContent() {
     }
     let cancelled = false
     let frame: number | undefined
+    let observer: MutationObserver | undefined
     const inputs = ['pointerdown', 'keydown', 'wheel', 'touchstart']
     const cancel = () => {
       cancelled = true
+      observer?.disconnect()
       restore.current = undefined
       for (const type of inputs) window.removeEventListener(type, cancel, true)
     }
@@ -352,7 +356,21 @@ function RecipesContent() {
     if (!pending && !error && search.trim() === debouncedSearch.trim() && grid.current) {
       const position = () => {
         if (cancelled || !grid.current) return
+        const checking = document.querySelector('[data-checking-cook]')
+        if (checking) {
+          // Hash verification can settle after the grid. Its result changes
+          // both the target of Resume and the vertical position of every card.
+          observer ??= new MutationObserver(position)
+          observer.observe(checking.parentElement!, { childList: true, attributes: true, subtree: true })
+          return
+        }
         cancel()
+        const resume = document.querySelector<HTMLAnchorElement>('a[data-resume]')
+        if (saved.resume && resume && resume.dataset.resume === saved.recipeId) {
+          resume.focus({ preventScroll: true })
+          if (Math.abs(window.scrollY - saved.offset) > 0.5) window.scrollTo({ top: saved.offset, behavior: 'instant' })
+          return
+        }
         const card = Array.from(grid.current.querySelectorAll<HTMLElement>('[data-recipe-id]'))
           .find(el => el.dataset.recipeId === saved.recipeId)
         const desired = card && saved.top !== undefined
@@ -371,6 +389,7 @@ function RecipesContent() {
     }
     return () => {
       cancelled = true
+      observer?.disconnect()
       if (frame !== undefined) cancelAnimationFrame(frame)
       for (const type of inputs) window.removeEventListener(type, cancel, true)
     }
@@ -398,7 +417,13 @@ function RecipesContent() {
   }
 
   return (
-    <div className="recipes-listing">
+    <div className="recipes-listing" onClickCapture={event => {
+      const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-resume]')
+      if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const recipeListing: ListingReturn = { key: viewKey, count: visibleCount, layout,
+        offset: Math.max(0, window.scrollY), recipeId: link.dataset.resume, resume: true }
+      window.history.replaceState({ ...window.history.state, recipeListing }, '')
+    }}>
       <div className="recipes-listing-inner">
         <header className="listing-heading">
           <h1>{destination ? 'Choose a recipe' : 'My recipes'}</h1>

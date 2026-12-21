@@ -1,18 +1,22 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ChefHat, Clock, Sparkles, Sunset } from 'lucide-react'
 import { useAuth } from '@/lib/AuthContext'
 import { subscribeWeekPlan, type WeekPlan } from '@/lib/userdata'
 import { normalizePlanned } from '@/lib/weekPlanNormalize'
 import { localDateISO, weekIDFromDate } from '@/lib/weekDates'
-import { getCompleteRecipeTime, parseRecipeContent } from '@/lib/recipes'
+import { useCookingSession } from './CookingSessionProvider'
+import type { CookingSession } from '@/lib/cookingSession'
+import { computeCookingMappingSourceHash } from '@/lib/cookingStepMapping'
+import { detectIngredientHeader, getCompleteRecipeTime, parseRecipeContent } from '@/lib/recipes'
 import { useAppData } from './AppDataProvider'
 import LoadingErrorRetry from './LoadingErrorRetry'
 import RecipeImage from './RecipeImage'
 
 export default function Tonight() {
+  const cooking = useCookingSession()
   const { user, loading } = useAuth()
   const { recipes, recipesLoading, recipesError } = useAppData()
   const [today, setToday] = useState(() => localDateISO(new Date()))
@@ -38,6 +42,11 @@ export default function Tonight() {
     }
   }, [])
   if (loading || !user) return null
+  if (cooking && !cooking.ready) return <p role="status" data-checking-cook>Checking cooking progress…</p>
+  if (cooking?.session?.ownerUid === user.uid) {
+    return <Resume key={cooking.session.sessionId} session={cooking.session} end={cooking.end}
+      storageAvailable={cooking.storageAvailable} />
+  }
   const week = weekIDFromDate(new Date(today + 'T12:00:00'))
   if (!recipes.length && !recipesLoading) {
     return <section className="tonight" aria-label="Tonight">
@@ -122,4 +131,111 @@ function TodayPlan({ uid, week, today, retry }: {
     </div>
     <Link className="tonight-start" href={`/recipes/${id}#cook`}><ChefHat size={19} /> Start cooking</Link>
   </div>
+}
+
+function countdown(ms: number) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000))
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+}
+
+function Resume({ session, end, storageAvailable }: {
+  session: CookingSession
+  end: (id: string) => void
+  storageAvailable: boolean
+}) {
+  const { recipes, recipesLoading, recipesError, metas, metasError, metasLoading, refetchMetas, refetchRecipes } = useAppData()
+  const { recipeId, stepIndex, checkedIndices, timers } = session
+  const recipe = recipes.find(row => row.id === recipeId)
+  const personal = metas[recipeId]?.overrides
+  const content = recipe && (personal?.content || recipe.content)
+  const parsed = useMemo(() => content ? parseRecipeContent(content) : null, [content])
+  const [verified, setVerified] = useState<{ parsed: typeof parsed, hash: string | null }>()
+  const [attempt, retry] = useState(0)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const opener = useRef<HTMLButtonElement>(null)
+  const [now, setNow] = useState(() => Date.now())
+  const running = timers.some(t => t.status === 'running')
+  useEffect(() => {
+    if (!running) return
+    const tick = () => setNow(Date.now())
+    const interval = setInterval(tick, 500)
+    window.addEventListener('focus', tick)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', tick)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [running])
+  useEffect(() => {
+    if (!parsed) return
+    let active = true
+    computeCookingMappingSourceHash(parsed.ingredients, parsed.instructions).catch(() => null).then(hash => {
+      if (active) setVerified({ parsed, hash })
+    })
+    return () => { active = false }
+  }, [parsed, attempt])
+  const href = '/recipes/' + encodeURIComponent(recipeId)
+  const pending = !!(recipesLoading || metasLoading || (parsed && verified?.parsed !== parsed))
+  const unavailable = recipesError || metasError || !recipe || !parsed || !verified?.hash
+  const valid = !pending && !unavailable && verified.hash === session.sourceHash &&
+    !!(parsed.ingredients.length || parsed.instructions.length) &&
+    stepIndex < Math.max(1, parsed.instructions.length) &&
+    checkedIndices.every(i => i < parsed.ingredients.length && !detectIngredientHeader(parsed.ingredients[i]).isHeader)
+  function cancel() {
+    dialog.current?.close?.()
+    dialog.current?.removeAttribute('open')
+    opener.current?.focus()
+  }
+
+  return <section className="tonight" aria-label="Cooking now" data-checking-cook={pending || undefined}>
+    <div className={valid ? 'tonight-feature' : 'tonight-summary'}>
+      {valid && <RecipeImage src={personal?.imageURL || recipe.imageURL} alt="" recipeID={recipeId}
+        category={personal?.category ?? recipe.category} className="tonight-image" />}
+      <div className="tonight-copy">
+        <strong><ChefHat size={18} />Cooking now</strong>
+        {valid ? <>
+          <Link href={href}>{personal?.title || recipe.title}</Link>
+          {!!parsed.instructions.length && <p>Step {stepIndex + 1} of {parsed.instructions.length}</p>}
+          {timers.map(t => <p key={t.id}>{t.label} · {t.endsAt === null
+            ? t.status === 'paused' ? countdown(t.remainingMs) + ' paused' : 'Done!'
+            : countdown(t.endsAt - now)}</p>)}
+        </> : <p role="status">{pending ? 'Checking recipe…' : unavailable
+          ? 'Recipe unavailable. Your cooking progress is still here.'
+          : 'Recipe changed. Review it before restarting.'}</p>}
+        <p>{storageAvailable ? 'This tab only' : 'Memory only. Reloading loses progress.'}</p>
+      </div>
+      <div className="cook-resume">
+        {valid ? <Link href={href + '#resume'} className="tonight-start" data-resume={recipeId}>
+          <ChefHat size={19} /> Resume cooking</Link> : !pending && <>
+          <Link href={href}>Review recipe</Link>
+          {unavailable && <button onClick={() => {
+            retry(n => n + 1)
+            void Promise.allSettled([refetchRecipes(), refetchMetas()])
+          }}>Retry</button>}
+        </>}
+        <button ref={opener} onClick={() => {
+          const node = dialog.current!
+          if (node.showModal) node.showModal()
+          else node.setAttribute('open', '')
+          node.querySelector('button')?.focus()
+        }}>End session</button>
+      </div>
+    </div>
+    <dialog className="cook-sheet" ref={dialog} aria-label="End this session?"
+      onCancel={e => { e.preventDefault(); cancel() }} onKeyDown={e => {
+        if (e.key === 'Escape') { e.preventDefault(); cancel() }
+        if (e.key === 'Tab') {
+          e.preventDefault()
+          const [first, last] = e.currentTarget.querySelectorAll('button')
+          if (document.activeElement === first) last.focus()
+          else first.focus()
+        }
+      }}>
+      <h2>End this session?</h2>
+      <p>This clears your cooking progress and timers without marking the recipe cooked.</p>
+      <button onClick={cancel}>Cancel</button>
+      <button className="cook-primary" onClick={() => end(session.sessionId)}>End session</button>
+    </dialog>
+  </section>
 }

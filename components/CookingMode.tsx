@@ -1,7 +1,10 @@
 'use client'
 
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { X, ChefHat, BookOpen, ChevronLeft, ChevronRight, ExternalLink, Check, Timer, Play, Pause, Bell, RotateCcw, ChevronDown, ChevronUp, List } from 'lucide-react'
+import { Check, Timer, Pause, Play, RotateCcw, X, Sparkles, ListChecks, Minimize2, Plus } from 'lucide-react'
+import { useLayoutEffect } from 'react'
+import { useCookingSession } from './CookingSessionProvider'
+import type { CookingTimer, CookingSession } from '@/lib/cookingSession'
 import { detectIngredientHeader } from '@/lib/recipes'
 import {
   buildDeterministicCookingStepMap,
@@ -104,19 +107,10 @@ function parseStepDurations(step: string): StepDuration[] {
     const value = hi != null ? Math.max(lo ?? 0, hi) : lo
     if (value == null || !Number.isFinite(value) || value <= 0) continue
     const seconds = Math.round(value * unitToSeconds(m[3]))
-    if (seconds <= 0) continue
+    if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds * 1000 > 8e15) continue
     out.push({ seconds, label: formatTimerLabel(seconds) })
   }
   return out
-}
-
-interface RunningTimer {
-  id: string
-  label: string
-  totalSeconds: number
-  status: 'running' | 'paused' | 'finished'
-  endsAt: number | null   // epoch ms while running (background-safe target); null otherwise
-  remainingMs: number     // authoritative while paused/finished; mirror while running
 }
 
 function usageQualifier(usage?: CookingIngredientUsage): string | null {
@@ -138,6 +132,9 @@ interface CookingModeProps {
   instructions: string[]
   persistedMap?: CookingStepIngredientMap
   sourceURL?: string
+  sessionId?: string
+  onAskStep?: (stepIndex: number, trigger: HTMLButtonElement) => void
+  onEndSession?: () => void
   onClose: () => void
   /**
    * Cooked-capture hook (Surface 2): when provided, finishing the cook flow
@@ -155,13 +152,24 @@ export default function CookingMode({
   persistedMap,
   sourceURL,
   onClose,
-  onMarkCooked,
+  onMarkCooked, sessionId, onAskStep, onEndSession,
 }: CookingModeProps) {
-  const [checked, setChecked] = useState<Set<number>>(new Set())
-  const [currentStep, setCurrentStep] = useState(0)
-  const [showFinish, setShowFinish] = useState(false)
-  const [showAllIngredients, setShowAllIngredients] = useState(false)
-  const [expandedSteps, setExpandedSteps] = useState<Set<number>>(new Set())
+  const state = useCookingSession()
+  const current = sessionId && state?.session?.sessionId === sessionId ? state.session : null
+  type Progress = Pick<CookingSession, 'checkedIndices' | 'stepIndex' | 'largeText' | 'timers'>
+  const [local, setLocal] = useState<Progress>({ checkedIndices: [], stepIndex: 0, largeText: false, timers: [] })
+  const { checkedIndices, stepIndex: currentStep, largeText, timers } = current ?? local
+  const change = (edit: (previous: Progress) => Progress) => {
+    if (sessionId) state?.update(sessionId, previous => ({ ...previous, ...edit(previous) }))
+    else setLocal(edit)
+  }
+  const [panel, setPanel] = useState<'finish' | 'end' | 'ingredients' | 'custom' | null>(null)
+  const [collapsed, setCollapsed] = useState<number[]>([])
+  const direction = useRef<HTMLHeadingElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const saving = useRef(false)
+  const live = useRef(false)
+  const end = onEndSession ?? onClose
   const [servingsInput, setServingsInput] = useState('1')
   const [savingCooked, setSavingCooked] = useState(false)
   const [cookedError, setCookedError] = useState('')
@@ -212,10 +220,10 @@ export default function CookingMode({
     activeMapping.steps[instructionIndex]?.preparedComponents || []), [activeMapping, instructions])
 
   // ─── Tap-to-start step timers (Batch 9) ───────────────────────────────────
-  const [timers, setTimers] = useState<RunningTimer[]>([])
   const [now, setNow] = useState(() => Date.now())
   const audioCtxRef = useRef<AudioContext | null>(null)
-  const timerSeqRef = useRef(0)
+  const setTimers = (edit: (timers: CookingTimer[]) => CookingTimer[]) =>
+    change(previous => ({ ...previous, timers: edit(previous.timers) }))
 
   // Durations parsed per instruction step (memoised; pure, conservative parser).
   const stepDurations = useMemo(
@@ -225,7 +233,7 @@ export default function CookingMode({
 
   // Remaining ms — derived from the stored target timestamp while running, so it
   // stays correct across tab backgrounding (no naive setInterval decrement).
-  const remainingMsOf = (t: RunningTimer) =>
+  const remainingMsOf = (t: CookingTimer) =>
     t.status === 'running' && t.endsAt != null ? Math.max(0, t.endsAt - now) : t.remainingMs
 
   // Lazily create + unlock an AudioContext inside the start gesture so the finish
@@ -278,32 +286,33 @@ export default function CookingMode({
 
   // Multiple concurrent timers: starting one never stops another.
   const startTimer = (label: string, seconds: number) => {
-    ensureAudio()
+    if (!sessionId) ensureAudio()
+    const start = Date.now()
     const ms = seconds * 1000
-    const id = `t${++timerSeqRef.current}`
+    const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + '-' + Math.random().toString(36).slice(2)
     setTimers(prev => [...prev, {
       id, label, totalSeconds: seconds,
-      status: 'running', endsAt: Date.now() + ms, remainingMs: ms,
+      status: 'running', endsAt: start + ms, remainingMs: ms,
     }])
-    setNow(Date.now())
+    setNow(start)
   }
 
   const pauseTimer = (id: string) => setTimers(prev => prev.map(t => {
     if (t.id !== id || t.status !== 'running') return t
-    return { ...t, status: 'paused', endsAt: null, remainingMs: Math.max(0, (t.endsAt ?? Date.now()) - Date.now()) }
+    const remainingMs = Math.min(t.totalSeconds * 1000, (t.endsAt ?? 0) - Date.now())
+    return remainingMs > 0 ? { ...t, status: 'paused', endsAt: null, remainingMs } : t
   }))
 
-  const resumeTimer = (id: string) => setTimers(prev => prev.map(t =>
-    t.id === id && t.status === 'paused'
-      ? { ...t, status: 'running', endsAt: Date.now() + t.remainingMs }
-      : t,
-  ))
-
-  const restartTimer = (id: string) => setTimers(prev => prev.map(t =>
-    t.id === id
-      ? { ...t, status: 'running', endsAt: Date.now() + t.totalSeconds * 1000, remainingMs: t.totalSeconds * 1000 }
-      : t,
-  ))
+  const runAgain = (id: string) => {
+    if (!sessionId) ensureAudio()
+    const start = Date.now()
+    setNow(start)
+    setTimers(prev => prev.map(t => {
+      if (t.id !== id || t.status === 'running') return t
+      const remainingMs = t.status === 'paused' ? t.remainingMs : t.totalSeconds * 1000
+      return { ...t, status: 'running', endsAt: start + remainingMs, remainingMs }
+    }))
+  }
 
   const removeTimer = (id: string) => setTimers(prev => prev.filter(t => t.id !== id))
 
@@ -314,40 +323,52 @@ export default function CookingMode({
   useEffect(() => {
     if (!hasRunning) return
     const interval = setInterval(() => setNow(Date.now()), 250)
-    const onVisible = () => { if (document.visibilityState === 'visible') setNow(Date.now()) }
+    const onVisible = () => setNow(Date.now())
+    window.addEventListener('focus', onVisible)
     document.addEventListener('visibilitychange', onVisible)
-    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', onVisible) }
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [hasRunning])
 
-  // Detect finishes off the timestamp (not a decrement), mark them, fire the alert
-  // once. Finished timers are excluded from the next pass, so there is no re-fire.
+  // Only standalone/guest timers expire here. A signed-in timer belongs to
+  // the provider even while the workspace is closed.
   useEffect(() => {
-    const finished = timers.filter(t => t.status === 'running' && t.endsAt != null && t.endsAt <= now)
-    if (finished.length === 0) return
-    setTimers(prev => prev.map(t =>
-      finished.some(f => f.id === t.id)
-        ? { ...t, status: 'finished' as const, endsAt: null, remainingMs: 0 }
-        : t,
-    ))
-    fireAlarm()
-  }, [now, timers])
+    if (sessionId) return
+    const due = timers.filter(t => t.endsAt !== null && t.endsAt <= now)
+    if (!due.length) return
+    setLocal(prev => ({ ...prev, timers: prev.timers.map(t => due.includes(t)
+      ? { ...t, status: 'finished', remainingMs: 0, endsAt: null } : t) }))
+    due.forEach(fireAlarm)
+  }, [sessionId, now, timers])
 
-  // Release the AudioContext when Cooking Mode closes.
-  useEffect(() => () => { audioCtxRef.current?.close?.().catch(() => {}) }, [])
+  useLayoutEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+      audioCtxRef.current?.close?.().catch(() => {})
+    }
+  }, [])
 
-  const servingsEaten = parseFloat(servingsInput)
+  const servingsEaten = Number(servingsInput)
   const servingsValid = Number.isFinite(servingsEaten) && servingsEaten > 0
-
-  const handleConfirmCooked = async () => {
-    if (!onMarkCooked || !servingsValid || savingCooked) return
+  async function handleConfirmCooked() {
+    if (!onMarkCooked || !servingsValid || saving.current) return
+    saving.current = true
     setSavingCooked(true)
     setCookedError('')
     try {
       await onMarkCooked(servingsEaten)
-      onClose()
-    } catch {
-      setCookedError("Couldn't save — check your connection and try again.")
+      if (live.current) end()
+    } catch (error) {
+      if (!live.current) return
+      saving.current = false
       setSavingCooked(false)
+      setCookedError((error as { code?: string })?.code === 'cook-event-nutrition-unavailable'
+        ? 'Nutrition is unavailable. Calculate it on the recipe page or finish without saving.'
+        : 'Couldn’t save. Check your connection and try again.')
     }
   }
 
@@ -357,12 +378,18 @@ export default function CookingMode({
       wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> }
     }
 
+    let active = true, pending = false
     const acquire = async () => {
-      if (!nav.wakeLock) return // unsupported → silent no-op
+      if (!nav.wakeLock || pending) return // unsupported → silent no-op
       try {
-        wakeLockRef.current = await nav.wakeLock.request('screen')
+        pending = true
+        const lock = await nav.wakeLock.request('screen')
+        if (active) wakeLockRef.current = lock
+        else await lock.release()
       } catch {
         // Lock request can reject (e.g. not visible); ignore silently
+      } finally {
+        pending = false
       }
     }
 
@@ -378,434 +405,200 @@ export default function CookingMode({
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility)
+      active = false
       wakeLockRef.current?.release().catch(() => {})
       wakeLockRef.current = null
     }
   }, [])
 
-  // Close on Escape
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0
+    direction.current?.focus({ preventScroll: true })
+    scroller.current?.querySelector<HTMLElement>('[aria-current="step"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [currentStep])
 
-  const toggleChecked = (i: number) => {
-    setChecked(prev => {
-      const next = new Set(prev)
-      next.has(i) ? next.delete(i) : next.add(i)
-      return next
-    })
+  const count = instructions.length
+  const last = currentStep + 1 >= count
+  const jump = (stepIndex: number) => change(prev => ({ ...prev, stepIndex }))
+  const mapped = stepIngredients[currentStep] ?? []
+  const prepared = stepPreparedComponents[currentStep] ?? []
+  const expanded = !collapsed.includes(currentStep)
+  const ingredient = (index: number, usage?: CookingIngredientUsage) => {
+    const line = ingredients[index]
+    const header = detectIngredientHeader(line)
+    if (header.isHeader) return <h4 key={index}>{header.text}</h4>
+    const qualifier = usageQualifier(usage)
+    const checked = checkedIndices.includes(index)
+    return <button className="cook-check" key={index} aria-pressed={checked}
+      aria-label={line + (qualifier ? ' · ' + qualifier : '')}
+      onClick={() => change(prev => ({ ...prev, checkedIndices: prev.checkedIndices.includes(index)
+        ? prev.checkedIndices.filter(i => i !== index) : [...prev.checkedIndices, index] }))}>
+      <span aria-hidden="true">{checked && <Check size={16} />}</span>
+      <span>{line}{qualifier && <strong> · {qualifier}</strong>}</span>
+    </button>
   }
-
-  const toggleStepExpanded = (i: number, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setExpandedSteps(prev => {
-      const next = new Set(prev)
-      if (next.has(i)) next.delete(i)
-      else next.add(i)
-      return next
-    })
-  }
-
-  const goPrev = () => setCurrentStep(s => Math.max(0, s - 1))
-  const goNext = () => setCurrentStep(s => Math.min(instructions.length - 1, s + 1))
-
-  return (
-    <div className="cooking-mode fixed inset-0 z-[100] bg-ink flex flex-col animate-fade-in">
-      {/* Header */}
-      <header className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
-        <div className="min-w-0">
-          <p className="text-faint text-[11px] font-body uppercase tracking-widest">Cooking Mode</p>
-          <h1 className="font-display text-xl md:text-2xl text-cream font-light leading-tight truncate">
-            {title}
-          </h1>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {onMarkCooked && (
-            <button
-              onClick={() => setShowFinish(true)}
-              aria-label="Finish cooking"
-              className="h-11 px-4 rounded-full flex items-center gap-1.5 bg-card border border-border text-faint hover:text-green-400 hover:border-green-400/30 transition-all text-sm font-body"
-            >
-              <Check size={16} /> Finish
+  const checklist = <><p>Original recipe amounts</p>{ingredients.map((_, i) => ingredient(i))}</>
+  const dismiss = () => { if (!saving.current) setPanel(null) }
+  if (sessionId && !current) return null
+  return <CookDialog title="Cooking mode" full close={onClose}>
+    <header>
+      <button aria-label="Close cooking mode" onClick={onClose}><Minimize2 size={18} />{current ? 'Hide' : 'Close'}</button>
+      <strong>Cooking mode</strong>
+      <button aria-label="Finish cooking" onClick={() => setPanel('finish')}><Check size={18} /> Finish</button>
+    </header>
+    <div className="cook-scroll" ref={scroller}>
+      <div className={'cook-grid' + (!ingredients.length || !count ? ' cook-single' : '')}>
+        {!!ingredients.length && !!count && <aside aria-label="Full checklist">
+          <h2>All ingredients</h2>{checklist}
+        </aside>}
+        <section className={largeText ? 'cook-current cook-large' : 'cook-current'}>
+          <div className="cook-row">
+            <span className="cook-photo" />
+            <div className="cook-title"><h2>{title}</h2>
+              {!!count && <p>Step {currentStep + 1} of {count}</p>}
+            </div>
+            {onAskStep && !!count && <button className="cook-accent" onClick={e => onAskStep(currentStep, e.currentTarget)}>
+              <Sparkles size={17} /> Ask AI
+            </button>}
+            <button className="cook-outline" aria-label="Change text size" aria-pressed={largeText}
+              onClick={() => change(prev => ({ ...prev, largeText: !prev.largeText }))}>{largeText ? 'A−' : 'A+'}</button>
+          </div>
+          {!!count && <div className="cook-progress" role="group" aria-label="Jump to step">
+            {instructions.map((step, i) => <button key={i} title={step} aria-label={`Step ${i + 1}`}
+              aria-current={i === currentStep ? 'step' : undefined} onClick={() => jump(i)}
+              className={i <= currentStep ? 'reached' : ''} />)}
+          </div>}
+          <h1 tabIndex={-1} ref={direction}>{instructions[currentStep] || 'All ingredients'}</h1>
+          {!count && checklist}
+          <div className="cook-row">
+            {stepDurations[currentStep]?.map((d, i) =>
+              <button key={i} className="cook-accent" aria-label={`Start ${d.label} timer`}
+                onClick={() => startTimer(d.label, d.seconds)}><Timer size={18} />Start {d.label}</button>)}
+            <button onClick={() => setPanel('custom')}><Plus size={18} />Custom timer</button>
+          </div>
+          {!!prepared.length && <div aria-label={`Prepared components for step ${currentStep + 1}`}>
+            {prepared.map(item => <p key={item.label}>Prepared: {item.label}</p>)}
+          </div>}
+          {!!mapped.length && <div className="cook-mapped">
+            <button aria-expanded={expanded} onClick={() => setCollapsed(prev => expanded
+              ? [...prev, currentStep] : prev.filter(i => i !== currentStep))}>
+              <ListChecks size={18} />{mapped.length} {mapped.length === 1 ? 'Ingredient' : 'Ingredients'} {expanded ? '−' : '+'}
             </button>
-          )}
-          <button
-            onClick={onClose}
-            aria-label="Close cooking mode"
-            className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream hover:border-amber/30 transition-all"
-          >
-            <X size={20} />
-          </button>
-        </div>
-      </header>
-
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-5 pb-24">
-        <div className="max-w-2xl mx-auto flex items-center justify-between mb-4">
-          <h2 className="font-display text-xl text-cream font-light">Instructions</h2>
-          <button 
-            onClick={() => setShowAllIngredients(true)}
-            className="flex items-center gap-2 text-sm font-body text-amber hover:text-amber/80 transition-colors"
-          >
-            <List size={16} /> All Ingredients
-          </button>
-        </div>
-
-        <div className="max-w-2xl mx-auto">
-          <ol className="space-y-3">
-            {instructions.map((step, i) => {
-              const isCurrent = i === currentStep
-              return (
-                <li key={i} className={`rounded-2xl border transition-all ${
-                  isCurrent
-                    ? 'bg-amber/10 border-amber/40'
-                    : 'bg-card/40 border-transparent hover:border-border'
-                }`}>
-                  <div 
-                    className="w-full flex gap-4 text-left p-4 cursor-pointer"
-                    onClick={() => setCurrentStep(i)}
-                  >
-                    <span className={`font-display text-2xl font-light leading-none mt-0.5 w-7 shrink-0 ${isCurrent ? 'text-amber' : 'text-amber/40'}`}>
-                      {i + 1}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className={`font-body leading-relaxed ${isCurrent ? 'text-cream text-lg' : 'text-muted text-base'}`}>
-                        {step}
-                      </p>
-                      
-                      {/* Timers */}
-                      {stepDurations[i] && stepDurations[i].length > 0 && (
-                        <div className="flex flex-wrap gap-2 mt-3" onClick={e => e.stopPropagation()}>
-                          {stepDurations[i].map((d, di) => (
-                            <button
-                              key={di}
-                              onClick={() => startTimer(d.label, d.seconds)}
-                              aria-label={`Start ${d.label} timer`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber/10 border border-amber/30 text-amber text-xs font-body hover:bg-amber/20 transition-colors"
-                            >
-                              <Timer size={12} /> {d.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {stepPreparedComponents[i] && stepPreparedComponents[i].length > 0 && (
-                        <div className="mt-3 space-y-1" aria-label={`Prepared components for step ${i + 1}`}>
-                          {stepPreparedComponents[i].map(component => (
-                            <p key={component.label} className="text-xs font-body text-faint">
-                              <span className="text-muted">Prepared:</span> {component.label}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Collapsible Ingredients Toggle */}
-                      {stepIngredients[i] && stepIngredients[i].length > 0 && (
-                        <div className="mt-3" onClick={e => e.stopPropagation()}>
-                          <button
-                            onClick={(e) => toggleStepExpanded(i, e)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-body transition-colors ${
-                              expandedSteps.has(i) 
-                                ? 'bg-card border border-border text-cream'
-                                : 'bg-card/50 border border-transparent text-muted hover:text-cream hover:bg-card'
-                            }`}
-                          >
-                            <ChefHat size={14} /> 
-                            {stepIngredients[i].length} {stepIngredients[i].length === 1 ? 'Ingredient' : 'Ingredients'}
-                            {expandedSteps.has(i) ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                          </button>
-
-                          {/* Expanded Ingredients List */}
-                          {expandedSteps.has(i) && (
-                            <ul className="mt-2 space-y-1 p-3 bg-ink/40 rounded-xl border border-border/50">
-                              {stepIngredients[i].map(ing => {
-                                const isChecked = checked.has(ing.index);
-                                return (
-                                  <li key={ing.index}>
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleChecked(ing.index);
-                                      }}
-                                      aria-label={`${ing.raw}${usageQualifier(ing.usage) ? ` · ${usageQualifier(ing.usage)}` : ''}`}
-                                      aria-pressed={isChecked}
-                                      className="w-full flex items-start gap-3 text-left py-1.5 px-2 rounded-lg hover:bg-surface/50 transition-colors"
-                                    >
-                                      <span
-                                        className={`w-4 h-4 mt-0.5 rounded flex shrink-0 items-center justify-center transition-all border-2 ${
-                                          isChecked ? 'bg-amber border-amber text-ink' : 'border-faint/40'
-                                        }`}
-                                      >
-                                        {isChecked && <Check size={10} strokeWidth={3} />}
-                                      </span>
-                                      <span
-                                        className={`text-sm font-body leading-snug transition-colors ${
-                                          isChecked ? 'text-faint line-through' : 'text-cream'
-                                        }`}
-                                      >
-                                        <span>{ing.raw}</span>
-                                        {usageQualifier(ing.usage) && (
-                                          <span className="text-faint"> · {usageQualifier(ing.usage)}</span>
-                                        )}
-                                      </span>
-                                    </button>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              )
-            })}
-          </ol>
-        </div>
+            {expanded && mapped.map(item => ingredient(item.index, item.usage))}
+          </div>}
+          {!!count && !!ingredients.length && !mapped.length && <p>See the full checklist for ingredients.</p>}
+          {timers.map(t => <div className="cook-row cook-timer" key={t.id}>
+            <div><span>{t.label}</span><b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
+              {t.status === 'paused' && ' Paused'}</div>
+            {t.status === 'finished'
+              ? <button aria-label="Restart timer" onClick={() => runAgain(t.id)}><RotateCcw /></button>
+              : t.status === 'running'
+                ? <button aria-label="Pause timer" onClick={() => pauseTimer(t.id)}><Pause /></button>
+                : <button aria-label="Resume timer" onClick={() => runAgain(t.id)}><Play /></button>}
+            <button aria-label={t.status === 'finished' ? 'Dismiss timer' : 'Cancel timer'} onClick={() => removeTimer(t.id)}><X /></button>
+          </div>)}
+          {!last && <div className="cook-next"><p>Next up</p><h3>{instructions[currentStep + 1]}</h3></div>}
+          <p>Original amounts · {current ? state?.storageAvailable ? 'Resume in this tab only.' : 'Memory only. Reloading loses progress.' : 'Closing loses progress.'}</p>
+          {!!timers.length && <p>Sounds may be blocked when the tab sleeps or is muted.</p>}
+          <div className="cook-row">
+            {sourceURL && <a href={sourceURL} target="_blank" rel="noopener noreferrer">View source</a>}
+            {current && <button onClick={() => setPanel('end')}>End session</button>}
+          </div>
+        </section>
       </div>
-
-      {/* Running-timers tray */}
-      {timers.length > 0 && (
-        <div className="shrink-0 border-t border-border bg-surface/60 px-4 py-3">
-          <div className="max-w-2xl mx-auto">
-            <p className="text-faint text-[11px] font-body uppercase tracking-widest mb-2">
-              Timers
-            </p>
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {timers.map(t => {
-                const finished = t.status === 'finished'
-                return (
-                  <div
-                    key={t.id}
-                    className={`shrink-0 flex items-center gap-2.5 rounded-xl border px-3 py-2 transition-colors ${
-                      finished ? 'border-amber bg-amber/20 animate-pulse' : 'border-border bg-card'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className={`font-mono text-base leading-none tabular-nums ${finished ? 'text-amber' : 'text-cream'}`}>
-                        {finished ? 'Done!' : formatClock(remainingMsOf(t))}
-                      </p>
-                      <p className="text-faint text-[10px] font-body mt-0.5">{t.label}</p>
-                    </div>
-                    {finished ? (
-                      <>
-                        <Bell size={16} className="text-amber shrink-0" />
-                        <button
-                          onClick={() => restartTimer(t.id)}
-                          aria-label="Restart timer"
-                          className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-faint hover:text-cream hover:bg-card transition-colors"
-                        >
-                          <RotateCcw size={14} />
-                        </button>
-                        <button
-                          onClick={() => removeTimer(t.id)}
-                          aria-label="Dismiss timer"
-                          className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-faint hover:text-cream hover:bg-card transition-colors"
-                        >
-                          <X size={14} />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        {t.status === 'running' ? (
-                          <button
-                            onClick={() => pauseTimer(t.id)}
-                            aria-label="Pause timer"
-                            className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-faint hover:text-amber hover:bg-card transition-colors"
-                          >
-                            <Pause size={14} />
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => resumeTimer(t.id)}
-                            aria-label="Resume timer"
-                            className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-faint hover:text-amber hover:bg-card transition-colors"
-                          >
-                            <Play size={14} />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => removeTimer(t.id)}
-                          aria-label="Cancel timer"
-                          className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-faint hover:text-red-400 hover:bg-card transition-colors"
-                        >
-                          <X size={14} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Footer — step navigation */}
-      {instructions.length > 0 && (
-        <footer className="shrink-0 border-t border-border px-4 py-3 bg-ink">
-          <div className="max-w-2xl mx-auto flex items-center gap-3">
-            <button
-              onClick={goPrev}
-              disabled={currentStep === 0}
-              className="flex items-center gap-1.5 btn-ghost disabled:opacity-30 disabled:pointer-events-none"
-            >
-              <ChevronLeft size={16} /> Prev
-            </button>
-            <div className="flex-1 text-center min-w-0">
-              <p className="text-faint text-xs font-body">
-                Step {currentStep + 1} of {instructions.length}
-              </p>
-              {sourceURL && (
-                <a
-                  href={sourceURL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-amber/80 hover:text-amber text-xs font-body mt-0.5"
-                >
-                  <ExternalLink size={12} /> View source
-                </a>
-              )}
-            </div>
-            {onMarkCooked && currentStep === instructions.length - 1 ? (
-              <button
-                onClick={() => setShowFinish(true)}
-                className="flex items-center gap-1.5 btn-primary"
-              >
-                Finish <Check size={16} />
-              </button>
-            ) : (
-              <button
-                onClick={goNext}
-                disabled={currentStep === instructions.length - 1}
-                className="flex items-center gap-1.5 btn-primary disabled:opacity-30 disabled:pointer-events-none"
-              >
-                Next <ChevronRight size={16} />
-              </button>
-            )}
-          </div>
-        </footer>
-      )}
-
-      {/* Completion step */}
-      {showFinish && onMarkCooked && (
-        <div
-          className="absolute inset-0 z-[110] flex items-center justify-center bg-ink/85 backdrop-blur-sm p-6"
-          onClick={() => !savingCooked && setShowFinish(false)}
-        >
-          <div
-            className="bg-surface border border-border rounded-2xl p-6 max-w-sm w-full animate-fade-in"
-            onClick={e => e.stopPropagation()}
-          >
-            <h3 className="font-display text-2xl text-cream font-light mb-1">Mark as cooked?</h3>
-            <p className="text-faint text-sm font-body mb-4">
-              This updates your meal plan and logs it to today&apos;s nutrition.
-            </p>
-            <label className="block mb-4">
-              <span className="text-faint text-xs font-body uppercase tracking-widest">Servings eaten</span>
-              <input
-                type="number"
-                min="0.25"
-                step="0.25"
-                inputMode="decimal"
-                value={servingsInput}
-                onChange={e => setServingsInput(e.target.value)}
-                className="input-field mt-1.5 w-28"
-                autoFocus
-              />
-            </label>
-            {cookedError && <p className="text-red-400 text-xs font-body mb-3">{cookedError}</p>}
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={onClose}
-                disabled={savingCooked}
-                className="btn-ghost text-sm"
-              >
-                Skip
-              </button>
-              <button
-                onClick={handleConfirmCooked}
-                disabled={!servingsValid || savingCooked}
-                className="btn-primary text-sm flex items-center gap-1.5 disabled:opacity-40"
-              >
-                {savingCooked && <span className="w-3 h-3 border-2 border-ink/40 border-t-ink rounded-full animate-spin" />}
-                Mark cooked
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* All Ingredients Modal */}
-      {showAllIngredients && (
-        <div
-          className="absolute inset-0 z-[120] flex items-end justify-center sm:items-center bg-ink/85 backdrop-blur-sm sm:p-6"
-          onClick={() => setShowAllIngredients(false)}
-        >
-          <div
-            className="bg-surface border-t sm:border border-border rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[85vh] flex flex-col animate-slide-up sm:animate-fade-in shadow-2xl"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-5 border-b border-border shrink-0">
-              <div className="flex items-center gap-2 text-cream">
-                <ChefHat size={20} />
-                <h3 className="font-display text-xl font-medium">All Ingredients</h3>
-              </div>
-              <button
-                onClick={() => setShowAllIngredients(false)}
-                aria-label="Close ingredients"
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-card text-faint hover:text-cream transition-colors"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="p-5 overflow-y-auto flex-1 pb-10">
-              <ul className="space-y-1">
-                {ingredients.map((ing, i) => {
-                  const header = detectIngredientHeader(ing)
-                  if (header.isHeader) {
-                    return (
-                      <li key={i} className="pt-4 first:pt-0 pb-1">
-                        <h4 className="font-display text-lg text-cream font-medium tracking-wide">
-                          {header.text}
-                        </h4>
-                      </li>
-                    )
-                  }
-                  const isChecked = checked.has(i)
-                  return (
-                    <li key={i}>
-                      <button
-                        onClick={() => toggleChecked(i)}
-                        aria-pressed={isChecked}
-                        className="w-full flex items-start gap-3 text-left py-2.5 px-2 rounded-xl hover:bg-card/60 transition-colors"
-                      >
-                        <span
-                          className={`w-5 h-5 mt-0.5 rounded-md border-2 shrink-0 flex items-center justify-center transition-all ${
-                            isChecked ? 'bg-amber border-amber text-ink' : 'border-faint/40'
-                          }`}
-                        >
-                          {isChecked && <Check size={13} strokeWidth={3} />}
-                        </span>
-                        <span
-                          className={`text-base font-body leading-relaxed transition-colors ${
-                            isChecked ? 'text-faint line-through' : 'text-cream'
-                          }`}
-                        >
-                          {ing}
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
-  )
+    <footer>
+      {!!count && <button className="cook-outline" disabled={!currentStep} onClick={() => jump(currentStep - 1)}>Back</button>}
+      {!!ingredients.length && !!count && <button aria-label="All Ingredients" onClick={() => setPanel('ingredients')}>
+        <ListChecks size={18} />Ingredients</button>}
+      <button className="cook-primary" onClick={() => last ? setPanel('finish') : jump(currentStep + 1)}>
+        {last ? 'Finish' : 'Next step'}</button>
+    </footer>
+    {panel === 'ingredients' && <CookDialog title="All Ingredients" close={dismiss}>
+      {checklist}<button className="cook-primary" onClick={dismiss}>Back to cooking</button>
+    </CookDialog>}
+    {panel === 'custom' && <CookDialog title="Add a timer" close={dismiss}>
+      <form onSubmit={e => {
+        e.preventDefault()
+        const data = new FormData(e.currentTarget)
+        const minutes = Number(data.get('minutes'))
+        if (!Number.isFinite(minutes) || minutes < 0.1 || minutes > 240 || !Number.isInteger(minutes * 10)) return
+        const seconds = Math.round(minutes * 60)
+        startTimer(String(data.get('label') || '').trim() || formatTimerLabel(seconds), seconds)
+        dismiss()
+      }}>
+        <label>Timer name<input name="label" maxLength={80} /></label>
+        <label>Minutes<input name="minutes" type="number" inputMode="decimal" min="0.1" max="240" step="0.1" required /></label>
+        <button type="button" onClick={dismiss}>Cancel</button>
+        <button className="cook-primary">Start timer</button>
+      </form>
+    </CookDialog>}
+    {panel === 'end' && <CookDialog title="End this session?" close={dismiss}>
+      <p>This clears your cooking progress and timers without marking the recipe cooked.</p>
+      <button onClick={dismiss}>Cancel</button><button className="cook-primary" onClick={end}>End session</button>
+    </CookDialog>}
+    {panel === 'finish' && <CookDialog title="Dinner’s ready" close={dismiss}>
+      <strong>{title}</strong>
+      <p>Finishing clears progress and stops all timers.</p>
+      {onMarkCooked && <>
+        <p>Mark cooked updates your meal plan and logs servings to today’s nutrition.</p>
+        <label>Servings eaten<input type="number" step="any" inputMode="decimal" value={servingsInput}
+          disabled={savingCooked} onChange={e => setServingsInput(e.target.value)} /></label>
+        {cookedError && <p role="alert">{cookedError}</p>}
+      </>}
+      <div className="cook-row">
+        <button disabled={savingCooked} onClick={dismiss}>Keep cooking</button>
+        <button disabled={savingCooked} onClick={end}>Finish without saving</button>
+        {onMarkCooked && <button className="cook-primary" disabled={!servingsValid || savingCooked}
+          onClick={handleConfirmCooked}>{savingCooked ? 'Saving…' : 'Mark cooked'}</button>}
+      </div>
+    </CookDialog>}
+  </CookDialog>
+}
+
+function CookDialog({ title, full, children, close }: {
+  title: string
+  full?: boolean
+  children: React.ReactNode
+  close: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = ref.current!
+    const opener = document.activeElement
+    if (node.showModal) node.showModal()
+    else node.setAttribute('open', '')
+    const first = node.querySelector<HTMLElement>('input,button')
+    first?.focus()
+    const viewport = window.visualViewport
+    function resize() {
+      if (!viewport || full) return
+      node.style.setProperty('--visible-height', viewport.height + 'px')
+      node.style.setProperty('--visible-top', viewport.offsetTop + 'px')
+    }
+    resize()
+    viewport?.addEventListener('resize', resize)
+    viewport?.addEventListener('scroll', resize)
+    return () => {
+      viewport?.removeEventListener('resize', resize)
+      viewport?.removeEventListener('scroll', resize)
+      node.close?.()
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true })
+    }
+  }, [full])
+  return <dialog ref={ref} aria-label={title} aria-modal="true" className={full ? 'cooking-mode' : 'cook-sheet bg-surface'}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}
+    onKeyDown={event => {
+      event.stopPropagation()
+      if (event.key === 'Escape') { event.preventDefault(); close() }
+      if (event.key !== 'Tab') return
+      const items = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,a[href]')
+      const first = items[0], last = items[items.length - 1]
+      if (!first || !last) { event.preventDefault(); return }
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
+    }}>
+    {!full && <h2>{title}</h2>}
+    {children}
+  </dialog>
 }
