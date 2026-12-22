@@ -10,20 +10,24 @@ import { randomUUID } from 'node:crypto'
 import { startFirestoreEmulator } from './helpers/firestoreEmulator'
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app'
 import {
-  connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,
+  connectFirestoreEmulator, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore,
   setDoc, terminate, writeBatch, type DocumentReference, type DocumentSnapshot,
   type Firestore, type Transaction, type TransactionOptions,
 } from 'firebase/firestore'
 import type { GroceryItem, RecipeMeta, WeekPlan } from '@/lib/userdata'
 import type { Recipe } from '@/types/recipe'
 import { weekIDFromDate } from '@/lib/weekDates'
+import { reviewRebuild } from '@/lib/groceryRebuild'
 import { parseRecipeContent } from '@/lib/recipeContent'
 
 const sdk = vi.hoisted(() => ({
   db: undefined as Firestore | undefined,
   context: undefined as AsyncLocalStorage<Firestore> | undefined,
+  beforeRead: undefined as undefined | ((ref: DocumentReference) => Promise<void>),
   afterRead: undefined as undefined | ((db: Firestore, ref: DocumentReference, snapshot: DocumentSnapshot) => Promise<void>),
   attempts: [] as Firestore[],
+  submitted: [] as string[][],
+  beforeCommit: undefined as undefined | (() => Promise<void>),
   user: {
     uid: 'synthetic-pending', email: 'synthetic@example.test', emailVerified: true,
     displayName: 'Synthetic viewer', photoURL: '',
@@ -33,7 +37,7 @@ const sdk = vi.hoisted(() => ({
   plan: null as WeekPlan | null,
   add: vi.fn(), rebuild: vi.fn(),
 }))
-vi.mock('@/lib/firebase', () => ({ get db() { return sdk.context?.getStore() ?? sdk.db } }))
+vi.mock('@/lib/firebase', () => ({ auth: { get currentUser() { return sdk.user } }, get db() { return sdk.context?.getStore() ?? sdk.db } }))
 vi.mock('firebase/firestore', async importOriginal => {
   const original = await importOriginal<typeof import('firebase/firestore')>()
   return {
@@ -41,15 +45,22 @@ vi.mock('firebase/firestore', async importOriginal => {
     runTransaction: (db: Firestore, run: (tx: Transaction) => Promise<unknown>, options?: TransactionOptions) =>
       original.runTransaction(db, async tx => {
         sdk.attempts.push(db)
+        const writes: string[] = []
         const controlled = {
           get: async (ref: DocumentReference) => {
+            await sdk.beforeRead?.(ref)
             const snapshot = await tx.get(ref)
             await sdk.afterRead?.(db, ref, snapshot)
             return snapshot
           },
-          set: tx.set.bind(tx), update: tx.update.bind(tx), delete: tx.delete.bind(tx),
+          set: (ref: DocumentReference, data: object) => { writes.push(ref.path); return tx.set(ref, data) },
+          update: tx.update.bind(tx),
+          delete: (ref: DocumentReference) => { writes.push(ref.path); return tx.delete(ref) },
         }
-        return run(controlled as Transaction)
+        const result = await run(controlled as Transaction)
+        sdk.submitted.push(writes)
+        await sdk.beforeCommit?.()
+        return result
       }, options),
   }
 })
@@ -157,7 +168,10 @@ beforeEach(() => {
     weekID: weekIDFromDate(new Date()), weekStartISO: weekIDFromDate(new Date()),
     plannedRecipeIDs: [{ recipeID: 'recipe-a', day: null, role: 'main' }], cookedRecipeIDs: [],
   }
+  sdk.beforeRead = undefined
   sdk.attempts = []
+  sdk.submitted = []
+  sdk.beforeCommit = undefined
   sdk.afterRead = undefined
   sdk.add.mockReset().mockImplementation(writers.addRecipeIngredientsToGrocery)
   sdk.rebuild.mockReset().mockImplementation(writers.rebuildGroceryFromPlan)
@@ -189,10 +203,20 @@ async function list(): Promise<GroceryItem[]> {
   return snapshot.docs.map(document => ({ ...document.data(), id: document.id } as GroceryItem))
 }
 async function automatic() { return (await list()).filter(item => !item.isManual) }
-async function rebuild(planned = sdk.plan!.plannedRecipeIDs, metas = sdk.metas, parse = parseRecipeContent) {
-  await writers.rebuildGroceryFromPlan(
-    sdk.user.uid, planned, async id => sdk.recipes.find(recipe => recipe.id === id) ?? null, parse, metas,
-  )
+async function seedSources(plan = sdk.plan!) {
+  await setDoc(doc(writers.weekPlansPath(sdk.user.uid), plan.weekID), plan)
+  for (const recipe of sdk.recipes) await setDoc(doc(sdk.db!, 'recipes', recipe.id), recipe)
+}
+
+async function reviewed(plannedRecipeIDs = sdk.plan!.plannedRecipeIDs, metas = sdk.metas) {
+  const plan = { ...sdk.plan!, plannedRecipeIDs }
+  await seedSources(plan)
+  return (await reviewRebuild('plan', sdk.user.uid, plan.weekID, plan, await list(),
+    { recipes: sdk.recipes, metas }, async () => null, Symbol())).review
+}
+
+async function rebuild(planned = sdk.plan!.plannedRecipeIDs, metas = sdk.metas) {
+  await writers.rebuildGroceryFromPlan(await reviewed(planned, metas), { assertCurrent: vi.fn() })
 }
 async function persistedMetas(overrides: RecipeMeta['overrides']) {
   await writers.saveRecipeMeta(sdk.user.uid, 'recipe-a', { overrides })
@@ -211,7 +235,8 @@ describe('direct grocery writer → real persisted state', () => {
       if (++calls === stop) throw new Error('stale review')
     }
     const load = vi.fn(async () => sdk.recipes[0])
-    await expect(writers.rebuildGroceryFromPlan(sdk.user.uid, ['recipe-a'], load, parseRecipeContent, {}, assertCurrent))
+    sdk.afterRead = async (_db, ref) => { if (ref.path === 'recipes/recipe-a') await load() }
+    await expect(writers.rebuildGroceryFromPlan(await reviewed(['recipe-a']), { assertCurrent }))
       .rejects.toThrow('stale review')
     expect(calls).toBe(stop)
     expect(load).toHaveBeenCalledTimes(stop === 1 ? 0 : 1)
@@ -221,7 +246,7 @@ describe('direct grocery writer → real persisted state', () => {
   it('checks a zero-write replacement again after preparation', async () => {
     await seedItem(item('manual'))
     const check = vi.fn()
-    await writers.rebuildGroceryFromPlan(sdk.user.uid, [], async () => null, parseRecipeContent, {}, check)
+    await writers.rebuildGroceryFromPlan(await reviewed([]), { assertCurrent: check })
     expect(check.mock.calls).toEqual([[[item('manual')]], [[item('manual')]]])
     expect(await list()).toEqual([item('manual')])
   })
@@ -390,6 +415,7 @@ describe('rebuild → real persisted replacement', () => {
   it.each([true, false])('uses personal effective content when supplied (%s), otherwise shared content', async personal => {
     sdk.recipes = [recipe('recipe-a', ['1 cup flour', '1 cup milk'])]
     await persistedMetas({ content: content(['3 cups flour', '1 tbsp butter']) })
+    if (!personal) await deleteDoc(doc(writers.metaPath(sdk.user.uid), 'recipe-a'))
     await rebuild(undefined, personal ? sdk.metas : {})
     expect(await automatic()).toMatchObject(personal ? [
       { name: 'butter', quantity: '1', unit: 'tbsp' }, { name: 'flour', quantity: '3', unit: 'cups' },
@@ -409,7 +435,12 @@ describe('rebuild → real persisted replacement', () => {
       if (failure === 'parse failure') throw new Error('bad parse')
       return failure === 'zero usable' ? { ingredients: ['For the sauce:', 'https://example.test'], instructions: [], description: '' } : parseRecipeContent(text)
     }
-    await expect(writers.rebuildGroceryFromPlan(sdk.user.uid, ['recipe-a', 'recipe-b'], getRecipe, parse)).rejects.toThrow()
+    sdk.recipes.push(recipe('recipe-b', fixture))
+    const review = await reviewed(['recipe-a', 'recipe-b'])
+    if (failure === 'missing') await deleteDoc(doc(sdk.db!, 'recipes', 'recipe-b'))
+    sdk.beforeRead = async ref => { if (ref.path.startsWith('recipes/')) await getRecipe(ref.id) }
+    await expect(writers.rebuildGroceryFromPlan(review, { assertCurrent: vi.fn() },
+      text => ({ ...parse(text), sourceURL: '' }))).rejects.toThrow()
     expect(getRecipe).toHaveBeenCalledTimes(2)
     expect(await list()).toEqual(before)
   })
@@ -430,6 +461,10 @@ describe('rebuild → real persisted replacement', () => {
 
 type Pathway = 'Recipe Detail Add all' | 'Plan single Add' | 'Plan bulk Add' | 'Plan rebuild' | 'Grocery rebuild'
 async function runPathway(pathway: Pathway, expectedListSize = 0) {
+  if (pathway.endsWith('rebuild')) {
+    history.replaceState(null, '', pathway === 'Plan rebuild' ? '/plan?week=' + sdk.plan!.weekID : '/grocery')
+    await seedSources()
+  }
   render(pathway === 'Recipe Detail Add all' ? <DetailPage /> : pathway === 'Grocery rebuild' ? <GroceryPage /> : <PlanPage />)
   if (pathway === 'Plan single Add') {
     fireEvent.click(await screen.findByRole('button', { name: 'Recipe A — open actions' }))
@@ -490,11 +525,119 @@ describe('all five actual component handlers → real grocery persistence', () =
         await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', ['1 cup flour', '1 cup milk'])
       }
       await runPathway(pathway, 2)
-      if (pathway.endsWith('rebuild')) expect(sdk.rebuild.mock.calls[0][4]).toEqual(sdk.metas)
+      if (pathway.endsWith('rebuild')) expect(sdk.rebuild.mock.calls[0][0].recipes).toEqual([{ recipeID: 'recipe-a', title: 'Recipe A', content: sdk.metas['recipe-a'].overrides!.content }])
       expect(await automatic()).toMatchObject([
         { name: 'butter', quantity: '1', unit: 'tbsp' }, { name: 'flour', quantity: '3', unit: 'cups' },
       ])
       expect((await automatic()).some(item => item.name === 'milk')).toBe(false)
     },
   )
+})
+
+describe('reviewed replacement → authoritative sources and Web SDK preconditions', () => {
+  const guard = { assertCurrent: () => {} }
+  const old = item('old', { isManual: false })
+  const rescue = item('flour', { name: 'manual rescue' })
+  const changed = { overrides: { content: content(['1 cup almonds']) } }
+  const original = { overrides: { content: content(['1 cup walnuts']) } }
+  const grocery = (id: string) => doc(databases[1], 'users', sdk.user.uid, 'pantry', 'root', 'groceryItems', id)
+  const personal = () => doc(databases[1], 'users', sdk.user.uid, 'recipes', 'root', 'meta', 'recipe-a')
+  const shared = () => doc(databases[1], 'recipes', 'recipe-a')
+  const week = () => doc(databases[1], 'users', sdk.user.uid, 'pantry', 'root', 'weekPlans', sdk.plan!.weekID)
+
+  beforeEach(async () => {
+    sdk.recipes = [recipe('recipe-a', ['1 cup flour'])]
+    await seedItem(old)
+    await seedItem(item('manual'))
+  })
+
+  it.each(['added', 'removed', 'cooked', 'role', 'day', 'empty filled', 'shared body', 'shared title',
+    'missing', 'override added', 'override changed', 'override removed', 'deleted row', 'trip', 'manualized',
+    'new manual', 'quantity'])('rejects %s before any write handoff', async change => {
+    if (change === 'empty filled') sdk.plan!.plannedRecipeIDs = []
+    if (change === 'override changed' || change === 'override removed') await persistedMetas(original.overrides)
+    const review = await reviewed()
+    const plan = sdk.plan!
+    switch (change) {
+      case 'added': await setDoc(week(), { ...plan, plannedRecipeIDs: ['recipe-a', 'recipe-b'] }); break
+      case 'removed': await setDoc(week(), { ...plan, plannedRecipeIDs: [] }); break
+      case 'empty filled': await setDoc(week(), { ...plan, plannedRecipeIDs: ['recipe-a'] }); break
+      case 'cooked': await setDoc(week(), { ...plan, cookedRecipeIDs: ['recipe-a'] }); break
+      case 'role': case 'day':
+        await setDoc(week(), { ...plan, plannedRecipeIDs: [{ recipeID: 'recipe-a', [change]: change === 'role' ? 'side' : plan.weekID }] })
+        break
+      case 'shared body': await setDoc(shared(), recipe('recipe-a', ['1 cup rice'])); break
+      case 'shared title': await setDoc(shared(), { ...sdk.recipes[0], title: 'Different' }); break
+      case 'missing': await deleteDoc(shared()); break
+      case 'override added': case 'override changed': await setDoc(personal(), changed); break
+      case 'override removed': await deleteDoc(personal()); break
+      case 'deleted row': await deleteDoc(grocery('old')); break
+      case 'trip': await setDoc(grocery('old'), { ...old, needThisTrip: false }); break
+      case 'manualized': await setDoc(grocery('old'), item('old')); break
+      case 'new manual': await setDoc(grocery('flour'), rescue); break
+      case 'quantity': await setDoc(grocery('old'), { ...old, quantity: '99' }); break
+    }
+    const before = await list()
+    await expect(writers.rebuildGroceryFromPlan(review, guard)).rejects.toThrow(/changed|could not be loaded/)
+    expect(sdk.submitted).toEqual([])
+    expect(await list()).toEqual(before)
+  })
+
+  it.each(['target appears', 'delete becomes manual', 'plan', 'personal', 'shared', 'retired', 'equivalent'])(
+    'forces a real retry after reads and staging (%s)', async change => {
+      const review = await reviewed()
+      let retired = false
+      sdk.beforeCommit = async () => {
+        sdk.beforeCommit = undefined
+        if (change === 'target appears') await setDoc(grocery('flour'), rescue)
+        if (change === 'delete becomes manual') await setDoc(grocery('old'), item('old'))
+        if (change === 'plan') await setDoc(week(), { ...sdk.plan!, plannedRecipeIDs: [] })
+        if (change === 'personal') await setDoc(personal(), changed)
+        if (change === 'shared') await setDoc(shared(), recipe('recipe-a', ['2 cups rice']))
+        if (change === 'retired' || change === 'equivalent') {
+          retired = change === 'retired'
+          await setDoc(personal(), { note: 'irrelevant note' })
+        }
+      }
+      const pending = writers.rebuildGroceryFromPlan(review, {
+        assertCurrent: () => { if (retired) throw new Error('retired') },
+      })
+      const paths = [grocery('old').path, grocery('flour').path]
+      if (change === 'equivalent') {
+        await pending
+        expect(sdk.submitted).toEqual([paths, paths])
+        expect(await automatic()).toMatchObject([{ id: 'flour', quantity: '1', needThisTrip: true }])
+      } else {
+        await expect(pending).rejects.toThrow(/changed|retired/)
+        expect(sdk.submitted).toEqual([paths])
+        expect(await list()).toEqual([
+          ...(change === 'target appears' ? [rescue] : []),
+          item('manual'), change === 'delete becomes manual' ? item('old') : old,
+        ])
+      }
+      expect(sdk.attempts).toHaveLength(2)
+    },
+  )
+
+  it.each(['manual', 'automatic'])('never touches an unrelated late %s document', async kind => {
+    const extra = item('other', { isManual: kind === 'manual' })
+    sdk.beforeCommit = () => setDoc(grocery('other'), extra)
+    await rebuild()
+    expect(sdk.submitted).toEqual([[grocery('old').path, grocery('flour').path]])
+    expect((await getDocFromServer(grocery('other'))).data()).toEqual(extra)
+    expect((await list()).map(row => row.id)).toEqual(['flour', 'manual', 'other'])
+  })
+
+  it('accepts a masked shared change and preserves saved preferences and exact trip identity', async () => {
+    await persistedMetas(original.overrides)
+    const saved = doc(writers.savedGroceryItemsPath(sdk.user.uid), 'flour')
+    await setDoc(saved, { usuallyOnHand: true })
+    const review = await reviewed()
+    await setDoc(shared(), recipe('recipe-a', ['1 cup almonds']))
+    await writers.rebuildGroceryFromPlan(review, guard)
+    expect(sdk.submitted).toEqual([[grocery('old').path, grocery('walnut').path]])
+    expect(await automatic()).toMatchObject([{ id: 'walnut', quantity: '1', sourceRecipeIDs: ['recipe-a'] }])
+    expect((await automatic())[0].needThisTrip).toBeUndefined()
+    expect((await getDocFromServer(saved)).data()).toEqual({ usuallyOnHand: true })
+  })
 })

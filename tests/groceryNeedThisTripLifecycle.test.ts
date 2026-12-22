@@ -20,7 +20,10 @@ vi.mock('@/lib/firebase', () => ({ db: { kind: 'mock-db' } }))
 
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn((...parts: unknown[]) => ({ kind: 'collection', parts })),
-  doc: vi.fn((...parts: unknown[]) => ({ kind: 'doc', parts, id: String(parts.at(-1) ?? '') })),
+  doc: vi.fn((...parts: unknown[]) => {
+    const id = String(parts.at(-1) ?? '')
+    return reviewedRows?.find(d => d.id === id)?.ref ?? { kind: 'doc', parts, id }
+  }),
   getDocs: firestore.getDocs,
   getDoc: vi.fn(),
   setDoc: firestore.setDoc,
@@ -32,7 +35,18 @@ vi.mock('firebase/firestore', () => ({
   onSnapshot: firestore.onSnapshot,
   writeBatch: vi.fn(() => firestore.batch),
   deleteField: vi.fn(),
-  runTransaction: vi.fn(),
+  getDocsFromServer: async () => ({ docs: reviewedRows }),
+  runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<void>) => {
+    await run({ ...firestore.batch, get: async ({ id, parts }: { id: string; parts: unknown[] }) => {
+      if (parts?.[1] === 'recipes') {
+        const recipe = await loadRecipe(id)
+        return { id, data: () => recipe && { ...recipe, title: id } }
+      }
+      const row = reviewedRows.find(d => d.id === id)
+      return { id, exists: () => !!row, data: () => id === week ? currentPlan : row?.data() }
+    } })
+    await firestore.batch.commit()
+  },
 }))
 
 vi.mock('@/lib/firestoreBatch', () => ({
@@ -46,7 +60,8 @@ vi.mock('@/lib/firestoreBatch', () => ({
 
 import {
   clearAllGroceryItems,
-  rebuildGroceryFromPlan,
+  rebuildGroceryFromPlan as commitReview,
+  type GroceryItem, type PlannedElement,
   setGroceryItemNeedThisTrip,
   subscribeGroceryItems,
 } from '@/lib/userdata'
@@ -55,7 +70,30 @@ function document(id: string, data: Record<string, unknown>) {
   return { id, ref: { kind: 'ref', id }, data: () => data }
 }
 
+const week = '2026-08-24'
+let reviewedRows: ReturnType<typeof document>[]
+let currentPlan: { weekID: string; plannedRecipeIDs: PlannedElement[]; weekStartISO: string; cookedRecipeIDs: string[] }
+let loadRecipe: (id: string) => Promise<{ content: string } | null>
+
+async function runFixtureRebuild(
+  uid: string, plannedRecipeIDs: PlannedElement[], load: typeof loadRecipe,
+  parse: () => { ingredients: string[]; description: string; instructions: string[] },
+) {
+  reviewedRows = (await firestore.getDocs()).docs
+  currentPlan = { weekID: week, plannedRecipeIDs, weekStartISO: week, cookedRecipeIDs: [] }
+  loadRecipe = load
+  const recipes = plannedRecipeIDs.map(entry => {
+    const id = typeof entry === 'string' ? entry : entry.recipeID
+    return { recipeID: id, title: id, content: 'INGREDIENTS\n1 tbsp olive oil\nINSTRUCTIONS\nCook' }
+  })
+  await commitReview({
+    uid, weekID: week, plan: currentPlan, source: 'plan', recipes,
+    groceryItems: reviewedRows.map(d => d.data() as unknown as GroceryItem),
+  }, { assertCurrent: vi.fn() }, () => ({ ...parse(), sourceURL: '' }))
+}
+
 beforeEach(() => {
+  reviewedRows = []
   vi.clearAllMocks()
   firestore.updateDoc.mockResolvedValue(undefined)
   firestore.setDoc.mockResolvedValue(undefined)
@@ -123,7 +161,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     })
     firestore.getDocs.mockResolvedValueOnce({ docs: [oldItem] })
 
-    await rebuildGroceryFromPlan(
+    await runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never, parseContent,
     )
 
@@ -140,7 +178,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     })
     firestore.getDocs.mockResolvedValueOnce({ docs: [oldItem] })
 
-    await rebuildGroceryFromPlan(
+    await runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never,
       () => ({ ingredients: ['1 clove garlic'], instructions: [], description: '' }),
     )
@@ -156,7 +194,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     })
     firestore.getDocs.mockResolvedValueOnce({ docs: [oldItem] })
 
-    await rebuildGroceryFromPlan(
+    await runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never,
       () => ({ ingredients: ['1 tbsp extra-virgin olive oil'], instructions: [], description: '' }),
     )
@@ -172,7 +210,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     })
     firestore.getDocs.mockResolvedValueOnce({ docs: [manualItem] })
 
-    await rebuildGroceryFromPlan(
+    await runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never, parseContent,
     )
 
@@ -191,7 +229,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
       id: 'old', name: 'old item', isManual: false,
     })] })
 
-    await expect(rebuildGroceryFromPlan(
+    await expect(runFixtureRebuild(
       'user-1', ['missing'], async () => null, parseContent,
     )).rejects.toThrow('could not be loaded')
 
@@ -203,7 +241,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
   it('aborts before scheduling writes when ingredient parsing fails', async () => {
     firestore.getDocs.mockResolvedValueOnce({ docs: [] })
 
-    await expect(rebuildGroceryFromPlan(
+    await expect(runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never, () => { throw new Error('bad content') },
     )).rejects.toThrow('could not be parsed')
 
@@ -217,7 +255,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     firestore.getDocs.mockResolvedValueOnce({ docs: [oldItem] })
     firestore.batch.commit.mockRejectedValueOnce(new Error('atomic commit failed'))
 
-    await expect(rebuildGroceryFromPlan(
+    await expect(runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never, parseContent,
     )).rejects.toThrow('atomic commit failed')
 
@@ -230,7 +268,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     }))
     firestore.getDocs.mockResolvedValueOnce({ docs: existing })
 
-    await expect(rebuildGroceryFromPlan(
+    await expect(runFixtureRebuild(
       'user-1', ['recipe-1'], async () => recipe as never, parseContent,
     )).rejects.toThrow('above the safe atomic limit')
 
@@ -243,7 +281,7 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     firestore.getDocs.mockResolvedValueOnce({ docs: [] })
     const getRecipe = vi.fn(async () => recipe as never)
 
-    await rebuildGroceryFromPlan(
+    await runFixtureRebuild(
       'user-1', [
         'recipe-1',
         { recipeID: 'recipe-1', day: '2026-08-25', role: 'side' },
@@ -269,8 +307,8 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
       .mockResolvedValueOnce({ docs: [] })
       .mockResolvedValueOnce({ docs: [rebuilt] })
 
-    await rebuildGroceryFromPlan('user-1', ['recipe-1'], async () => recipe as never, parseContent)
-    await rebuildGroceryFromPlan('user-1', ['recipe-1'], async () => recipe as never, parseContent)
+    await runFixtureRebuild('user-1', ['recipe-1'], async () => recipe as never, parseContent)
+    await runFixtureRebuild('user-1', ['recipe-1'], async () => recipe as never, parseContent)
 
     expect(firestore.batch.set).toHaveBeenCalledTimes(2)
     for (const [, payload] of firestore.batch.set.mock.calls) {

@@ -64,7 +64,7 @@ vi.mock('@/components/AppDataProvider', () => ({
   }),
 }))
 
-vi.mock('@/lib/firebase', () => ({ db: {} }))
+vi.mock('@/lib/firebase', () => ({ auth: { get currentUser() { return mocks.user } }, db: {} }))
 
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn(() => ({})),
@@ -98,6 +98,7 @@ vi.mock('@/lib/userdata', () => ({
   moveRecipeToWeek: vi.fn(),
   saveRecipeMeta: vi.fn(),
   getRecipeMeta: vi.fn(),
+  readRebuildItems: vi.fn().mockResolvedValue([]),
   rebuildGroceryFromPlan: mocks.rebuildGroceryFromPlan,
   addRecipeToWeekPlan: vi.fn(),
   assignRecipeToDay: mocks.assignRecipeToDay,
@@ -122,6 +123,7 @@ vi.mock('@/components/RecipeImage', () => ({ default: () => <div data-testid="re
 import PlanPage from '@/app/plan/page'
 
 beforeEach(() => {
+  history.replaceState(null, '', '/plan?week=2026-08-17')
   mocks.sharedPlan = null
   mocks.publishSharedPlan.mockReset().mockResolvedValue(undefined)
   mocks.unpublishSharedPlan.mockReset().mockResolvedValue(undefined)
@@ -191,13 +193,13 @@ describe('plan write errors', () => {
   })
 
   it('reports an atomic grocery rebuild abort and clears the pending state', async () => {
-    mocks.rebuildGroceryFromPlan.mockRejectedValueOnce(new Error(
+    mocks.rebuildGroceryFromPlan.mockRejectedValueOnce(Object.assign(new Error(
       'Rebuild stopped because a planned recipe could not be loaded. Your grocery list was not changed.',
-    ))
+    ), { code: 'grocery-rebuild-aborted' }))
     render(<PlanPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Rebuild grocery list' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rebuild' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('grocery list was not changed')
     expect(screen.getByRole('button', { name: 'Rebuild grocery list' }).getAttribute('disabled')).toBeNull()

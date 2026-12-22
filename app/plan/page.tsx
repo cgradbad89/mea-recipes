@@ -5,11 +5,13 @@ import SignInPrompt from '@/components/SignInPrompt'
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Check, X, Loader2, ShoppingCart, ArrowRightLeft, RefreshCw, Calendar, CalendarPlus, Plus, Ellipsis, ChefHat, Sparkles, BookOpen, Trash2 } from 'lucide-react'
 import Link from 'next/link'
+import { auth } from '@/lib/firebase'
+import { matchesReview, planKey, rebuildFailure, rebuildSessionKey, RebuildConflict, reviewRebuild, type ReviewContext } from '@/lib/groceryRebuild'
 import { useAuth } from '@/lib/AuthContext'
 import {
   subscribeWeekPlan, weekIDFromDate, removeRecipeFromWeekPlan, getWeekPlan,
   markRecipeCooked, addRecipeIngredientsToGrocery,
-  moveRecipeToWeek, saveRecipeMeta, rebuildGroceryFromPlan,
+  moveRecipeToWeek, saveRecipeMeta, readRebuildItems, rebuildGroceryFromPlan,
   publishSharedPlan, unpublishSharedPlan, subscribeSharedPlanPublication,
   subscribeSharedWeekPlans, addRecipeToWeekPlan,
   assignRecipeToDay, setPlannedRecipeRole, resolveRecipeRole,
@@ -17,7 +19,7 @@ import {
   type WeekPlan, type RecipeMeta, type SharedPlanEntry, type PlannedEntry, type PlannedRole
 } from '@/lib/userdata'
 import { useAppData } from '@/components/AppDataProvider'
-import { parseRecipeContent, getRecipeById, recipeUrl } from '@/lib/recipes'
+import { parseRecipeContent, getRecipeById, invalidateRecipeCache, recipeUrl } from '@/lib/recipes'
 import { runCalendarPush, type CalendarOp } from '@/lib/googleCalendar'
 import { logCookEvent, undoCookEvent, getTodayCookEventForRecipe } from '@/lib/consumptionLog'
 import { perServingForViewer } from '@/lib/nutrition'
@@ -25,7 +27,7 @@ import StarRating from '@/components/StarRating'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { Recipe } from '@/types/recipe'
-import { localDateISO, normalizeRememberedWeekID } from '@/lib/weekDates'
+import { localDateISO, normalizeRememberedWeekID, weekIDFromDate as localMonday } from '@/lib/weekDates'
 
 type WeekScopedState<T> = {
   uid: string
@@ -206,7 +208,7 @@ export default function PlanPage() {
   useLayoutEffect(() => { setReady(true) }, [])
   if (!ready) return <div role="status">Loading meal plan…</div>
   if (!user) return <SignInPrompt title="Meal Planning" message="Sign in to plan your meals for the week and keep everything in sync across devices." />
-  return <WeekSelection key={user.uid} uid={user.uid} />
+  return <WeekSelection key={rebuildSessionKey(user)} uid={user.uid} />
 }
 
 function WeekSelection({ uid }: { uid: string }) {
@@ -364,8 +366,15 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     setSavingRating(false)
   }, [uid])
   const [servingsPromptFor, setServingsPromptFor] = useState<string | null>(null)
-  const [showRebuildConfirm, setShowRebuildConfirm] = useState(false)
+  const [context, setReview] = useState<ReviewContext | null>(null)
+  const attempt = useRef<symbol | null>(null)
+  const returnFocus = useRef(false)
+  const rebuildButton = useRef<HTMLButtonElement>(null)
+  const cancelButton = useRef<HTMLButtonElement>(null)
+  const busy = useRef(false)
   const [rebuilding, setRebuilding] = useState(false)
+  const [rebuildError, setRebuildError] = useState('')
+  const rebuildAlert = useRef<HTMLParagraphElement>(null)
   const [rebuildDone, setRebuildDone] = useState(false)
   const [friendPlansState, setFriendPlansState] = useState<WeekScopedState<SharedPlanEntry[]> | null>(null)
   const [addedFriendRecipe, setAddedFriendRecipe] = useState<string | null>(null)
@@ -764,21 +773,83 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     }
   }
 
-  const handleRebuildGrocery = async () => {
-    if (!user || !plan) return
+  const catalog = { recipes: allRecipes, metas, metasError, metasLoading }
+  const latest = useRef({ catalog, plan, planSubscriptionError })
+  useLayoutEffect(() => { latest.current = { catalog, plan, planSubscriptionError } })
+  useLayoutEffect(() => () => { attempt.current = null }, [user, weekID])
+  useLayoutEffect(() => {
+    if (context) cancelButton.current?.focus()
+    else if (returnFocus.current && !rebuilding && !loadingRecipes && !metasLoading) {
+      rebuildButton.current?.focus()
+      rebuildAlert.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+      returnFocus.current = false
+    }
+  }, [context, rebuilding, loadingRecipes, metasLoading])
+  useEffect(() => {
+    if (!rebuildDone) return
+    const timer = setTimeout(() => setRebuildDone(false), 2000)
+    return () => clearTimeout(timer)
+  }, [rebuildDone])
+
+  const review = context?.review
+  const changed = context && (planSubscriptionError || planKey(plan) !== planKey(context.review.plan) ||
+    context.localMonday !== localMonday(new Date()) || !matchesReview(context, catalog))
+
+  function cancelReview() {
+    attempt.current = null
+    returnFocus.current = true
+    setReview(null)
+  }
+
+  async function handleRebuildGrocery() {
+    if (!user || busy.current || rebuildDone || (!plan && !review)) return
+    const token = context?.attempt ?? Symbol()
+    if (review && token !== attempt.current) return
+    attempt.current = token
+    const owns = () => attempt.current === token && auth.currentUser === user && location.pathname === '/plan' &&
+      linkedWeek() === weekID
+    if (!owns()) return
+    const expected = planKey(review ? review.plan : plan)
+    const assertCurrent = () => {
+      const current = latest.current
+      if (!owns() || current.planSubscriptionError || planKey(current.plan) !== expected) throw new RebuildConflict('plan')
+      if (context && context.localMonday !== localMonday(new Date())) throw new RebuildConflict('plan')
+      if (context && !matchesReview(context, current.catalog)) throw new RebuildConflict('recipe')
+    }
+    busy.current = true
     setRebuilding(true)
-    setShowRebuildConfirm(false)
+    setRebuildError('')
     setPlanActionError('')
     try {
-      // Rebuild pulls ALL planned recipes regardless of day/role and commits the
-      // fully prepared replacement as one all-or-nothing Firestore batch.
-      await rebuildGroceryFromPlan(user.uid, plan.plannedRecipeIDs || [], getRecipeById, parseRecipeContent, metas)
-      setRebuildDone(true)
-      setTimeout(() => setRebuildDone(false), 2000)
+      assertCurrent()
+      if (!review) {
+        const items = await readRebuildItems(user.uid)
+        assertCurrent()
+        const next = await reviewRebuild('plan', user.uid, weekID, plan, items, catalog, getRecipeById, token)
+        assertCurrent()
+        if (next.review.recipes.includes(null) || !matchesReview(next, latest.current.catalog)) {
+          throw new RebuildConflict('recipe')
+        }
+        setReview(next)
+      } else {
+        setReview(null)
+        returnFocus.current = true
+        await rebuildGroceryFromPlan(review, { assertCurrent })
+        if (owns()) setRebuildDone(true)
+      }
     } catch (error) {
-      setPlanActionError(error instanceof Error ? error.message : 'Couldn’t rebuild the grocery list. Your existing list was not changed.')
+      if (!owns()) return
+      returnFocus.current = true
+      setReview(null)
+      setRebuildError(rebuildFailure(error))
+      if (error instanceof RebuildConflict && error.input === 'recipe') {
+        invalidateRecipeCache()
+        void refetchRecipes()
+        void refetchMetas().catch(() => {})
+      }
     } finally {
-      setRebuilding(false)
+      busy.current = false
+      if (owns()) setRebuilding(false)
     }
   }
 
@@ -1400,14 +1471,16 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
       ) : null}
 
       {/* Plan controls — rebuild grocery (existing) + add this week to calendar (Batch 6) */}
-      {(plannedIDList.length > 0 || hasCalendarWork) && (
+      {(plannedIDList.length > 0 || hasCalendarWork || review || rebuildError) && (
         <div className="mb-8 space-y-3">
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {plannedIDList.length > 0 && !showRebuildConfirm && (
+            {plannedIDList.length > 0 && !review && (
               <button
-                onClick={() => rebuildDone ? null : setShowRebuildConfirm(true)}
-                disabled={rebuilding}
-                className="flex items-center gap-2 text-sm font-body text-faint hover:text-amber transition-colors"
+                ref={rebuildButton}
+                onClick={handleRebuildGrocery}
+                aria-live="polite"
+                disabled={rebuilding || metasLoading || !!metasError || !!planSubscriptionError}
+                className="flex min-h-11 items-center gap-2 text-sm font-body text-faint hover:text-amber transition-colors"
               >
                 {rebuilding ? <Loader2 size={14} className="animate-spin" /> : rebuildDone ? <Check size={14} className="text-green-400" /> : <RefreshCw size={14} />}
                 {rebuilding ? 'Rebuilding…' : rebuildDone ? 'Done!' : 'Rebuild grocery list'}
@@ -1426,14 +1499,22 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
             {pushResult && <span className="text-xs font-body text-muted">{pushResult}</span>}
           </div>
 
-          {showRebuildConfirm && (
-            <div className="bg-surface border border-amber/20 rounded-xl p-4 animate-fade-in">
+          {rebuildError && (
+            <p ref={rebuildAlert} role="alert" className="rounded-xl border border-red-400/20 bg-red-400/5 px-4 py-3 text-red-400 text-sm font-body">
+              {rebuildError}
+            </p>
+          )}
+          {review && (
+            <div className="bg-surface border border-amber/20 rounded-xl p-4 animate-fade-in"
+              onKeyDown={event => { if (event.key === 'Escape') cancelReview() }}>
               <p className="text-cream text-sm font-body mb-3">
-                This will remove recipe-sourced items and re-add fresh ingredients from this week&apos;s planned recipes. Your manually added items will be kept.
+                Replace all recipe items with ingredients for {formatWeekLabel(weekID)}, including cooked meals.
+                Recipe checkmarks reset. Manual items stay unchanged.
               </p>
+              {changed && <p role="alert">The week, plan or a recipe changed. Cancel and review again.</p>}
               <div className="flex gap-2">
-                <button onClick={handleRebuildGrocery} className="btn-primary text-xs px-3 py-1.5">Rebuild</button>
-                <button onClick={() => setShowRebuildConfirm(false)} className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
+                <button disabled={!!changed} onClick={handleRebuildGrocery} className="btn-primary min-h-11 text-xs px-3 py-1.5">Rebuild</button>
+                <button ref={cancelButton} onClick={cancelReview} className="btn-ghost min-h-11 text-xs px-3 py-1.5">Cancel</button>
               </div>
             </div>
           )}

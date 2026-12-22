@@ -4,12 +4,15 @@ import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode, type KeyboardEvent, useCallback } from 'react'
 import Link from 'next/link'
+import {
+  matchesReview, planKey, rebuildFailure, rebuildSessionKey, RebuildConflict, reviewRebuild, snapshotKey, type ReviewContext,
+} from '@/lib/groceryRebuild'
 import { normalizePlanned } from '@/lib/weekPlanNormalize'
 import { localDateISO, weekIDFromDate } from '@/lib/weekDates'
 import {
   doc, updateDoc, deleteDoc, setDoc, serverTimestamp
 } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
+import { auth, db } from '@/lib/firebase'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import {
@@ -18,8 +21,8 @@ import {
   type GroceryCategory,
 } from '@/lib/groceryCategories'
 import { Check, Trash2, Sparkles, ChevronDown, ChevronUp, X, Plus, Minus, RefreshCw, Tag, Pencil, House, ListChecks, Ellipsis } from 'lucide-react'
-import { getWeekPlan, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
-import { getRecipeById, parseRecipeContent } from '@/lib/recipes'
+import { getWeekPlan, readRebuildItems, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
+import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
 import { parseIngredient, parseQuantityNumber, normalizeNoun, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
@@ -59,48 +62,7 @@ function extractIngredientName(name: string): string {
 }
 
 type Shopper = NonNullable<ReturnType<typeof useAuth>['user']>
-type Plan = Awaited<ReturnType<typeof getWeekPlan>>
-type ReviewedRecipe = Readonly<{
-  recipeID: string
-  title: string
-  content: string
-}>
-type RebuildReview = Readonly<{
-  week: string
-  plan: Plan
-  inputs: string
-  recipes: readonly (ReviewedRecipe | null)[]
-}>
-type RecipeInputs = Pick<ReturnType<typeof useAppData>, 'recipes' | 'metas' | 'metasLoading' | 'metasError'>
-type SharedRecipe = Readonly<{ id: string; title: string; content: string }>
-type ReviewContext = Readonly<{
-  review: RebuildReview
-  // A deferred catalog cannot tell us what removing an override would reveal.
-  shared: ReadonlyMap<string, SharedRecipe>
-  attempt: symbol
-}>
-const stale = 'The plan, list or week changed. Preview the current week again.'
-
-function effectiveRecipe(recipe: SharedRecipe, metas: RecipeInputs['metas']): ReviewedRecipe | null {
-  const overrides = metas[recipe.id]?.overrides
-  const title = overrides?.title || recipe.title
-  const content = overrides?.content || (recipe.content ?? '')
-  if (!title || typeof title !== 'string' || typeof content !== 'string') return null
-  return { recipeID: recipe.id, title, content }
-}
-
-function matchesRecipe(expected: ReviewedRecipe, recipe: SharedRecipe, metas: RecipeInputs['metas']) {
-  const current = effectiveRecipe(recipe, metas)
-  return current?.recipeID === expected.recipeID && current.title === expected.title && current.content === expected.content
-}
-
-function matchesReview({ review, shared }: ReviewContext, data: RecipeInputs) {
-  return !data.metasLoading && !data.metasError && review.recipes.every(expected => {
-    if (!expected) return true // Unavailable rows have their own warning and disable confirmation.
-    const recipe = data.recipes.find(r => r.id === expected.recipeID) ?? shared.get(expected.recipeID)
-    return recipe && matchesRecipe(expected, recipe, data.metas)
-  })
-}
+const stale = 'The plan, recipe, list or week changed. Preview the current week again.'
 
 function submitOnEnter(event: KeyboardEvent<HTMLFormElement>) {
   if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) {
@@ -157,16 +119,6 @@ function weekRange(week: string) {
   return { label: start + ' – ' + format(), end: localDateISO(date) }
 }
 
-function snapshotKey(items: GroceryItem[]) {
-  // Subscription order is not part of a cleanup proposal's identity.
-  return JSON.stringify(items.map(i => [i.id, i.name, i.quantity, i.unit, i.manualSection, i.isManual,
-    i.isChecked, i.needThisTrip, i.sourceRecipeIDs]).sort(([a], [b]) => String(a).localeCompare(String(b))))
-}
-
-function planKey(plan: Plan) {
-  return JSON.stringify([normalizePlanned(plan?.plannedRecipeIDs), plan?.cookedRecipeIDs ?? []])
-}
-
 // The existing local timestamp has no owner. Only redisplay a value witnessed
 // in this authenticated session, never an unowned timestamp on a shared device.
 const witnessedCleanup = new WeakMap<Shopper, string>()
@@ -175,7 +127,7 @@ export default function GroceryPage() {
   const { user, loading } = useAuth()
   if (loading) return <div className="grocery-page grocery-loading" role="status">Loading grocery list…</div>
   if (!user) return <SignInPrompt title="Grocery" message="Sign in to view your grocery list" />
-  return <GrocerySession key={user.uid} user={user} />
+  return <GrocerySession key={rebuildSessionKey(user)} user={user} />
 }
 
 function GrocerySession({ user }: { user: Shopper }) {
@@ -188,7 +140,7 @@ function GrocerySession({ user }: { user: Shopper }) {
 }
 
 function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) => void }) {
-  const { metas, recipes, recipesLoading, recipesError, requestCatalog, metasError, metasLoading, refetchMetas } = useAppData()
+  const { metas, recipes, recipesLoading, recipesError, requestCatalog, metasError, metasLoading, refetchMetas, refetchRecipes } = useAppData()
   const live = useRef(false)
   useLayoutEffect(() => {
     live.current = true
@@ -201,6 +153,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     if (!live.current || keys.has(key) || keys.has('bulk') || (key === 'bulk' && keys.size)) return
     keys.add(key)
     setPending(new Set(keys))
+    setRebuildNotice(null)
     setGroceryError('')
     setCleanupMessage('')
     try { await action() }
@@ -225,6 +178,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   const [context, setContext] = useState<ReviewContext | null>(null)
   const review = context?.review
   const attempt = useRef<symbol | null>(null)
+  const reconcile = useRef(false)
   const [cleanupLoading, setCleanupLoading] = useState(false)
   const [cleanupPlan, setCleanupPlan] = useState<{ uid: string; plan: GroceryCleanupPlan } | null>(null)
   const cleanupChanges = cleanupPlan?.uid === user?.uid ? cleanupPlan?.plan.changes ?? null : null
@@ -788,7 +742,16 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   }
 
   const [week, setWeek] = useState(() => weekIDFromDate(new Date()))
-  const changed = context && (context.review.week !== week || context.review.inputs !== listKey ||
+  const [rebuildNotice, setRebuildNotice] = useState<{ week: string; text: string; success?: boolean } | null>(null)
+  const rebuildNoticeRef = useRef<HTMLParagraphElement>(null)
+  const rebuildButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!rebuildNotice || pending.size) return
+    rebuildNoticeRef.current?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+    if (document.activeElement === document.body) rebuildButton.current?.focus({ preventScroll: true })
+  }, [rebuildNotice, pending])
+
+  const changed = context && (context.review.weekID !== week || snapshotKey(context.review.groceryItems) !== listKey ||
     !matchesReview(context, { recipes, metas, metasLoading, metasError }))
   const unavailable = review?.recipes.includes(null)
   useEffect(() => {
@@ -819,7 +782,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
 
   // The UID-keyed session owns both refs. A returning UID gets a new mount.
   function active(token: symbol) {
-    return live.current && attempt.current === token
+    return live.current && auth.currentUser === user && attempt.current === token && location.pathname === '/grocery'
   }
 
   function ensureCurrent(token: symbol, expectedWeek: string, inputs: string) {
@@ -836,64 +799,64 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       ensureCurrent(token, week, listKey)
       if (plan && plan.weekID !== week) throw new Error(stale)
 
-      // Resolve each document once and preserve normalized plan order, including repeats.
-      const ids = normalizePlanned(plan?.plannedRecipeIDs).map(entry => entry.recipeID)
-      const shared = new Map<string, SharedRecipe>()
-      await Promise.all([...new Set(ids)].map(async id => {
-        if (!id || typeof id !== 'string') throw new Error(stale)
-        const recipe = recipes.find(r => r.id === id) ?? await getRecipeById(id)
-        if (!recipe) return
-        if (recipe.id !== id) throw new Error(stale)
-        shared.set(id, { id, title: recipe.title, content: recipe.content })
-      }))
-      ensureCurrent(token, week, listKey)
-      const resolved = ids.map(id => {
-        const recipe = shared.get(id)
-        return recipe ? effectiveRecipe(recipe, metas) : null
-      })
-      const next: ReviewContext = {
-        attempt: token, shared, review: { week, plan, inputs: listKey, recipes: resolved },
+      if (reconcile.current) {
+        const server = await readRebuildItems(user.uid)
+        ensureCurrent(token, week, listKey)
+        if (snapshotKey(server) !== listKey) throw new Error(stale)
+        reconcile.current = false
       }
+      const next = await reviewRebuild('grocery', user.uid, week, plan, items, catalog.current, getRecipeById, token)
+      ensureCurrent(token, week, listKey)
       if (!matchesReview(next, catalog.current)) throw new Error(stale)
       setContext(next)
     } catch (error) {
-      if (active(token)) setGroceryError(error instanceof Error && error.message === stale ? stale :
-        'Couldn’t load this week’s plan. Try the preview again.')
+      if (!active(token)) return
+      const currentWeek = weekIDFromDate(new Date())
+      setWeek(currentWeek)
+      setRebuildNotice({
+        week: currentWeek,
+        text: error instanceof Error && error.message === stale ? stale : 'Couldn’t load this week’s plan. Try the preview again.',
+      })
     }
   }
 
   async function confirmRebuild() {
     if (!context || !review || changed || unavailable || !active(context.attempt)) return
     const token = context.attempt
+    const inputs = snapshotKey(review.groceryItems)
     const assertCurrent = (observed?: GroceryItem[]) => {
-      ensureCurrent(token, review.week, review.inputs)
+      ensureCurrent(token, review.weekID, inputs)
       if (!matchesReview(context, catalog.current) ||
-        (observed && snapshotKey(observed) !== review.inputs)) throw new Error(stale)
+        (observed && snapshotKey(observed) !== inputs)) throw new Error(stale)
     }
     try {
       assertCurrent()
-      const fresh = await getWeekPlan(user.uid, review.week)
+      const fresh = await getWeekPlan(user.uid, review.weekID)
       assertCurrent()
-      if ((fresh && fresh.weekID !== review.week) || planKey(fresh) !== planKey(review.plan)) throw new Error(stale)
-      await rebuildGroceryFromPlan(user.uid, review.plan?.plannedRecipeIDs ?? [], async id => {
-        assertCurrent()
-        const recipe = await getRecipeById(id)
-        assertCurrent()
-        if (!recipe) return null
-        const expected = review.recipes.find(row => row?.recipeID === id)
-        // The writer applies the metadata passed at confirmation. Check its body
-        // too if the provider published equivalent overrides during this read.
-        if (!expected || !matchesRecipe(expected, recipe, catalog.current.metas) ||
-          (metas[id]?.overrides?.content || recipe.content) !== expected.content) throw new Error(stale)
-        return recipe
-      }, parseRecipeContent, metas, assertCurrent)
-      // Acknowledgement can follow the batch's own snapshot. Only check ownership now.
-      if (active(token)) {
+      if ((fresh && fresh.weekID !== review.weekID) || planKey(fresh) !== planKey(review.plan)) throw new Error(stale)
+      await rebuildGroceryFromPlan(review, { assertCurrent })
+      // The transaction's own snapshot may arrive before acknowledgement.
+      if (active(token) && weekIDFromDate(new Date()) === review.weekID) {
         setRecentlyChecked(new Set())
-        setCleanupMessage('Recipe items rebuilt.')
+        setRebuildNotice({ week: review.weekID, text: 'Recipe items rebuilt.', success: true })
       }
     } catch (error) {
-      if (active(token)) setGroceryError(error instanceof Error ? error.message : 'Couldn’t rebuild the grocery list. Try again.')
+      if (!active(token)) return
+      if (error instanceof RebuildConflict && error.input === 'recipe') {
+        void refetchMetas().catch(() => {})
+        if (recipes.length) {
+          invalidateRecipeCache()
+          void refetchRecipes()
+        }
+      }
+      if (error instanceof RebuildConflict || (error instanceof Error && error.message === stale)) {
+        const currentWeek = weekIDFromDate(new Date())
+        setWeek(currentWeek)
+        setRebuildNotice({ week: currentWeek, text: stale })
+      } else if (weekIDFromDate(new Date()) === review.weekID) {
+        reconcile.current = true
+        setRebuildNotice({ week: review.weekID, text: rebuildFailure(error) })
+      }
     } finally {
       if (active(token)) closeReview()
     }
@@ -1134,7 +1097,9 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
           </div>
           <p>Current week · {range.label}</p>
           {metasError && <p role="alert">Couldn’t load personal recipes. <button onClick={() => void refetchMetas().catch(() => {})}>Retry</button></p>}
-          <button aria-disabled={pending.has('preview')} disabled={(!pending.has('preview') && !!pending.size) || cleanupLoading || !!metasLoading || !!metasError} onClick={() => void run('preview', previewRebuild)}>
+          {rebuildNotice?.week === week &&
+            <p ref={rebuildNoticeRef} role={rebuildNotice.success ? 'status' : 'alert'}>{rebuildNotice.text}</p>}
+          <button ref={rebuildButton} aria-disabled={pending.has('preview')} disabled={(!pending.has('preview') && !!pending.size) || cleanupLoading || !!metasLoading || !!metasError} onClick={() => void run('preview', previewRebuild)}>
             <RefreshCw size={17} />{pending.has('preview') ? 'Loading plan…' : 'Rebuild grocery list'}
           </button>
         </section>
@@ -1171,13 +1136,13 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     </GroceryDialog>}
 
     {review && <GroceryDialog title="Rebuild grocery list" busy={bulk} close={closeReview}>
-      <strong>Current week · {weekRange(review.week).label}</strong>
+      <strong>Current week · {weekRange(review.weekID).label}</strong>
       <p>Replace all recipe items, including items from other weeks. Rebuilt recipe items lose their checkmarks. Manual items stay unchanged.</p>
       <p>Includes cooked and unscheduled meals. Partial purchases can’t be preserved.</p>
       {!review.recipes.length && <p role="alert">This plan is empty. Rebuilding may remove all recipe items.</p>}
       {normalizePlanned(review.plan?.plannedRecipeIDs).map(({ recipeID, day }, i) =>
         <p key={i} className="grocery-choice"><strong>{review.recipes[i]?.title || 'Recipe unavailable'}</strong>
-          {day && day >= review.week && day <= weekRange(review.week).end ? day : 'Unscheduled'}
+          {day && day >= review.weekID && day <= weekRange(review.weekID).end ? day : 'Unscheduled'}
           {review.plan?.cookedRecipeIDs?.includes(recipeID) && ' · Cooked'}
         </p>)}
       {unavailable && <p role="alert">Resolve unavailable recipes in Plan before rebuilding.</p>}

@@ -17,7 +17,7 @@ vi.mock('@/lib/AuthContext', () => ({
 
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: [], metas: {}, metasLoading: false }) }))
 
-vi.mock('@/lib/firebase', () => ({ db: {} }))
+vi.mock('@/lib/firebase', () => ({ auth: { get currentUser() { return mocks.user } }, db: {} }))
 
 vi.mock('firebase/firestore', () => ({
   doc: vi.fn(() => ({})),
@@ -64,6 +64,7 @@ vi.mock('@/lib/firestoreBatch', () => ({
 import GroceryPage from '@/app/grocery/page'
 
 beforeEach(() => {
+  history.replaceState(null, '', '/grocery')
   mocks.delaySnapshot = false
   mocks.onData = null
   Object.defineProperty(globalThis, 'localStorage', {
@@ -91,7 +92,7 @@ describe('grocery write errors', () => {
 
 
 it('reports a failed rebuild and re-enables the control', async () => {
-  mocks.rebuild.mockRejectedValueOnce(new Error('Rebuild stopped; grocery list was not changed.'))
+  mocks.rebuild.mockRejectedValueOnce(Object.assign(new Error('Rebuild stopped; grocery list was not changed.'), { code: 'grocery-rebuild-aborted' }))
   render(<GroceryPage />)
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild grocery list' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Rebuild' }))

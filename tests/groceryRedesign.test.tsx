@@ -20,7 +20,7 @@ vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
   metas: m.metas,
 }) }))
 vi.mock('@/lib/recipes', () => ({ getRecipeById: async () => null, parseRecipeContent: vi.fn() }))
-vi.mock('@/lib/firebase', () => ({ db: {} }))
+vi.mock('@/lib/firebase', () => ({ auth: { get currentUser() { return m.user } }, db: {} }))
 vi.mock('firebase/firestore', () => ({
   doc: (_db: unknown, ...path: string[]) => path.join('/'), setDoc: m.write, deleteDoc: m.remove,
   updateDoc: m.update, serverTimestamp: () => 'server',
@@ -82,6 +82,7 @@ const ai = async () => {
   return screen.findByRole('dialog', { name: 'AI Suggestions' })
 }
 beforeEach(() => {
+  history.replaceState(null, '', '/grocery')
   vi.resetAllMocks()
   localStorage.clear()
   m.listeners = []
@@ -560,7 +561,11 @@ it('rechecks the reviewed mixed plan and passes every entry and personal overrid
   const rebuild = button('Rebuild')
   await act(async () => { fireEvent.click(rebuild); fireEvent.click(rebuild) })
   expect(m.week.mock.calls).toEqual([['A', '2026-12-28'], ['A', '2026-12-28']])
-  expect(m.rebuild.mock.calls).toEqual([['A', plannedRecipeIDs, expect.any(Function), expect.any(Function), m.metas, expect.any(Function)]])
+  expect(m.rebuild.mock.calls).toEqual([[{
+    uid: 'A', source: 'grocery', weekID: '2026-12-28', groceryItems: m.rows,
+    plan: { weekID: '2026-12-28', plannedRecipeIDs: [{ recipeID: 'a', day: null, role: 'main' }, plannedRecipeIDs[1]], cookedRecipeIDs: ['a'] },
+    recipes: [{ recipeID: 'a', ...m.metas.a.overrides }, { recipeID: 'b ?#', title: 'Salad', content: '' }],
+  }, { assertCurrent: expect.any(Function) }]])
 })
 
 it('blocks a changed plan between review and confirmation', async () => {

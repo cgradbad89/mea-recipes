@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 // Only auth, routing and the SDK are fixtures. Exercise the actual provider,
-// direct reads, parser and batch writer together, including their ordering.
+// direct reads, parser and transaction writer together, including their ordering.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AppDataProvider, useAppData } from '@/components/AppDataProvider'
+import PlanPage from '@/app/plan/page'
 import GroceryPage from '@/app/grocery/page'
 import { invalidateRecipeCache } from '@/lib/recipes'
 import type { GroceryItem, RecipeMeta } from '@/lib/userdata'
 
-vi.mock('@/lib/firebase', () => ({ db: {} }))
+vi.mock('@/lib/firebase', () => ({ auth: { get currentUser() { return store.user } }, db: {} }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: store.user, loading: false }) }))
 vi.mock('next/navigation', () => ({ usePathname: () => store.route }))
 vi.mock('@/components/SignInOptions', () => ({ default: () => null }))
@@ -18,9 +19,32 @@ vi.mock('firebase/firestore', async original => ({
   collection: (_db: unknown, ...segments: string[]) => segments.join('/'),
   doc: (root: unknown, ...segments: string[]) => [typeof root === 'string' ? root : '', ...segments].filter(Boolean).join('/'),
   query: (path: string) => path, orderBy: () => null, serverTimestamp: () => 'server',
+  getDocsFromServer: (path: string) => readCollection(path),
+  runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<void>) => {
+    const batch = recordBatch()
+    await run({ ...batch, get: async (path: string) => {
+      const id = path.split('/').at(-1)!
+      if (path.startsWith('recipes/')) return readDocument(path)
+      const value = path.startsWith(pathA + '/') ? store.a[id] : path.includes('/meta/') ? store.meta[id] :
+        (await readDocument(path)).data()
+      return { id, exists: () => !!value, data: () => value }
+    } })
+    if (batch.hasWrites()) await batch.commit()
+  },
   getDocs: (path: string) => readCollection(path),
   getDoc: (path: string) => readDocument(path),
   onSnapshot: (path: string, listener: (snap: unknown) => void) => {
+    if (path.startsWith('sharedWeekPlans/')) {
+      listener({ exists: () => false, docs: [] })
+      return () => {}
+    }
+    if (path.includes('/weekPlans/')) {
+      store.planChanged = () => listener({
+        exists: () => true, data: () => ({ weekID: path.split('/').at(-1), plannedRecipeIDs: [...store.ids], cookedRecipeIDs: [] }),
+      })
+      store.planChanged()
+      return () => {}
+    }
     const send = () => listener(snapshot(path, rows(path)))
     store.publish = send
     send()
@@ -31,7 +55,7 @@ vi.mock('firebase/firestore', async original => ({
 
 const week = '2026-12-14'
 const pathA = 'users/A/pantry/root/groceryItems'
-const stale = 'The plan, list or week changed. Preview the current week again.'
+const stale = 'The plan, recipe, list or week changed. Preview the current week again.'
 const body = (ingredient: string) => 'INGREDIENTS\n' + ingredient + '\nINSTRUCTIONS\nCook.'
 const citrus = { title: 'Citrus', content: body('2 lemons') }
 const carrots = { ...citrus, content: body('3 carrots') }
@@ -42,10 +66,10 @@ const old: GroceryItem = {
 const manual = { ...old, id: 'manual', isManual: true, name: 'tea', sourceRecipeIDs: [] }
 type Operation = { path: string; set?: GroceryItem }
 type Documents = Record<string, GroceryItem>
-type Gate = 'list' | 'recipe' | 'catalog' | 'commit'
+type Gate = 'plan' | 'list' | 'recipe' | 'catalog' | 'commit'
 function fixture() {
   return {
-    route: '/grocery', user: { uid: 'A' }, ids: ['r'], meta: {} as Record<string, RecipeMeta>,
+    route: '/grocery', user: { uid: 'A' } as { uid: string } | null, planChanged: () => {}, offline: false, reject: false, ids: ['r'], meta: {} as Record<string, RecipeMeta>,
     catalog: {} as Record<string, typeof citrus>, service: { r: citrus } as Record<string, typeof citrus | null>,
     a: {} as Documents, b: {} as Documents, publish: () => {}, reads: [] as string[],
     staged: [] as Operation[], attempts: 0, completed: 0, deny: false, wrongID: false, onStage: () => {},
@@ -90,6 +114,7 @@ async function readCollection(path: string) {
     return snapshot(path, store.catalog)
   }
   if (path.endsWith('/groceryItems')) {
+    if (store.offline) throw new Error('INTERNAL offline')
     const result = snapshot(path, rows(path))
     await checkpoint('list')
     return result
@@ -98,8 +123,9 @@ async function readCollection(path: string) {
 }
 async function readDocument(path: string) {
   store.reads.push(path)
-  if (path === 'users/A/pantry/root/weekPlans/' + week) {
-    return { exists: () => true, data: () => ({ weekID: week, plannedRecipeIDs: [...store.ids], cookedRecipeIDs: [] }) }
+  if (path.startsWith('users/A/pantry/root/weekPlans/')) {
+    await checkpoint('plan')
+    return { exists: () => true, data: () => ({ weekID: path.split('/').at(-1), plannedRecipeIDs: [...store.ids], cookedRecipeIDs: [] }) }
   }
   if (!path.startsWith('recipes/')) throw new Error('Unexpected document')
   await checkpoint('recipe')
@@ -116,11 +142,13 @@ function recordBatch() {
     store.onStage()
   }
   return {
+    hasWrites: () => operations.length > 0,
     delete: (path: string) => stage({ path }),
     set: (path: string, set: GroceryItem) => stage({ path, set }),
     commit: async () => {
       store.attempts++
       await checkpoint('commit')
+      if (store.reject) throw new Error('INTERNAL commit outcome')
       for (const op of operations) {
         const id = op.path.slice(pathA.length + 1)
         if (!op.path.startsWith(pathA + '/')) throw new Error('Unexpected target')
@@ -138,10 +166,11 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 16, 12))
   invalidateRecipeCache()
   store = fixture()
+  history.replaceState(null, '', '/grocery')
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 function tree() {
-  return <AppDataProvider><Observer />{store.route === '/grocery' && <GroceryPage />}</AppDataProvider>
+  return <AppDataProvider><Observer />{store.route === '/grocery' && <GroceryPage />}{store.route === '/plan' && <PlanPage />}</AppDataProvider>
 }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 async function click(name: string) {
@@ -363,4 +392,174 @@ it('acknowledges the submitted batch despite a later change and its own snapshot
   await release()
   success()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+async function planReview(selected = week) {
+  history.replaceState(null, '', '/plan?week=' + selected)
+  store.route = '/plan'
+  store.catalog.r = citrus
+  store.a = { manual, old }
+  const ui = render(tree())
+  await act(async () => {})
+  await preview()
+  expect(button('Rebuild').disabled).toBe(false)
+  noWrites()
+  return ui
+}
+
+it.each(['signout', 'AB', 'ABA', 'unmount', 'route', 'week', 'manual', 'override', 'subscription'])(
+  'Plan rejects pending recipe work on %s', async change => {
+    const ui = await planReview()
+    const release = pause('recipe')
+    await confirm()
+    if (change === 'signout' || change === 'AB' || change === 'ABA') {
+      store.user = change === 'signout' ? null : { uid: 'B' }
+      await act(async () => ui.rerender(tree()))
+      if (change === 'ABA') {
+        store.user = { uid: 'A' }
+        await act(async () => ui.rerender(tree()))
+      }
+    }
+    if (change === 'unmount') ui.unmount()
+    if (change === 'route') history.pushState(null, '', '/recipes')
+    if (change === 'week') await click('Next week')
+    if (change === 'manual') store.a.lemon = { ...manual, id: 'lemon' }
+    if (change === 'override') {
+      store.meta.r = { overrides: { content: privateBody } }
+      await act(async () => { await provider().refetchMetas() })
+    }
+    if (change === 'subscription') {
+      store.ids = []
+      act(store.planChanged)
+    }
+    await release()
+    noWrites()
+    expect(store.a).toEqual({ old, manual, ...(change === 'manual' ? { lemon: { ...manual, id: 'lemon' } } : {}) })
+    expect(store.b).toEqual({})
+    expect(screen.queryByText('Done!')).toBeNull()
+  },
+)
+
+it.each(['plan', 'grocery'])('stops %s during a held plan read even before auth rerenders', async route => {
+  if (route === 'plan') await planReview()
+  else await open()
+  const release = pause('plan')
+  await confirm()
+  store.user = null
+  await release()
+  noWrites()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it.each([week, '2026-12-21'])('Plan confirms only selected %s once on double activation', async selected => {
+  await planReview(selected)
+  const submit = button('Rebuild')
+  await act(async () => { fireEvent.click(submit); fireEvent.click(submit) })
+  expect(store.reads.filter(path => path.includes('/weekPlans/'))).toEqual(['users/A/pantry/root/weekPlans/' + selected])
+  expect([store.attempts, store.completed]).toEqual([1, 1])
+  expect(store.a).toEqual({ manual, lemon: expect.objectContaining({ quantity: '2', isChecked: false }) })
+  expect(screen.getByText('Done!')).toBeTruthy()
+})
+
+it('Plan closes on Escape and restores focus, and navigation discards consent', async () => {
+  await planReview()
+  expect(document.activeElement).toBe(button('Cancel'))
+  fireEvent.keyDown(button('Cancel'), { key: 'Escape' })
+  expect(document.activeElement).toBe(button('Rebuild grocery list'))
+  await preview()
+  await click('Next week')
+  expect(screen.queryByRole('button', { name: 'Rebuild' })).toBeNull()
+  noWrites()
+})
+
+it.each(['plan', 'grocery'])('requires fresh %s review after unavailable server', async route => {
+  if (route === 'plan') await planReview()
+  else await open()
+  store.offline = true
+  await confirm()
+  noWrites()
+  expect(screen.getByRole('alert').textContent).not.toContain('INTERNAL')
+  store.offline = false
+  await preview()
+  noWrites()
+  await confirm()
+  expect([store.attempts, store.completed]).toEqual([1, 1])
+  expect(store.a.lemon.quantity).toBe('2')
+})
+
+it.each(['plan', 'grocery'])('suppresses retired %s success and errors after dispatch', async route => {
+  for (const reject of [false, true]) {
+    store = fixture()
+    const ui = route === 'plan' ? await planReview() : await open()
+    const release = pause('commit')
+    await confirm()
+    expect(store.attempts).toBe(1)
+    store.reject = reject
+    store.user = { uid: 'B' }
+    await act(async () => ui.rerender(tree()))
+    await release()
+    expect(store.completed).toBe(reject ? 0 : 1)
+    expect(store.b).toEqual({})
+    expect(screen.queryByText(/Done!|Recipe items rebuilt/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    ui.unmount()
+  }
+})
+
+it.each(['plan', 'grocery'])('retires %s review even for a replacement auth object with the same UID', async route => {
+  const ui = route === 'plan' ? await planReview() : await open()
+  store.user = { uid: 'A' }
+  await act(async () => ui.rerender(tree()))
+  expect(screen.queryByRole('button', { name: 'Rebuild' })).toBeNull()
+  noWrites()
+})
+
+it('rejects Monday rollover during Plan confirmation without switching the selected Monday', async () => {
+  await planReview()
+  const release = pause('recipe')
+  await confirm()
+  vi.setSystemTime(new Date(2026, 11, 21, 0, 1))
+  await release()
+  noWrites()
+  expect(location.search).toBe('?week=' + week)
+  expect(store.a).toEqual({ old, manual })
+})
+
+it.each(['plan', 'grocery'])('does not accept a %s confirmation after URL departure before unmount', async route => {
+  if (route === 'plan') await planReview()
+  else await open()
+  history.pushState(null, '', '/recipes')
+  await confirm()
+  noWrites()
+  expect(store.a).toEqual(route === 'plan' ? { manual, old } : {})
+})
+
+it.each(['plan', 'grocery'])('reconciles a rejected %s handoff before a new confirmation', async route => {
+  if (route === 'plan') await planReview()
+  else await open()
+  store.reject = true
+  await confirm()
+  expect([store.attempts, store.completed]).toEqual([1, 0])
+  expect(screen.getByRole('alert').textContent).toContain('Check the grocery list')
+  expect(store.a).toEqual(route === 'plan' ? { manual, old } : {})
+  store.reject = false
+  store.reads = []
+  await preview()
+  expect(store.reads).toContain(pathA)
+  expect(store.attempts).toBe(1)
+  await confirm()
+  expect([store.attempts, store.completed]).toEqual([2, 1])
+  expect(store.a.lemon.quantity).toBe('2')
+})
+
+it('Plan restores the rebuild trigger after the changed-recipe catalog refresh finishes', async () => {
+  await planReview()
+  store.catalog.r = store.service.r = carrots
+  const release = pause('catalog')
+  await confirm()
+  noWrites()
+  await release()
+  expect(screen.getByRole('alert').textContent).toContain('A recipe changed')
+  expect(document.activeElement).toBe(button('Rebuild grocery list'))
+  expect(store.a).toEqual({ manual, old })
 })

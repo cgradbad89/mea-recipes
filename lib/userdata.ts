@@ -14,11 +14,14 @@ import {
   DocumentData,
   onSnapshot,
   Unsubscribe,
-  writeBatch,
   deleteField,
   runTransaction } from 'firebase/firestore'
 import { db } from './firebase'
-import type { Recipe } from '@/types/recipe'
+import { parseRecipeContent } from './recipeContent'
+import {
+  matchesRecipe, planKey, RebuildConflict, snapshotKey,
+  type GroceryRebuildGuard, type GroceryRebuildReview, type ReviewedRecipe,
+} from './groceryRebuild'
 import { validateCookingMethods, type RecipeCookingMethodOverride } from './cookingMethods'
 import {
   normalizePersistedGroceryCategory,
@@ -930,27 +933,19 @@ export class GroceryRebuildSafetyError extends Error {
   }
 }
 
-export async function rebuildGroceryFromPlan(
-  uid: string,
-  plannedRecipeIDs: PlannedElement[],
-  getRecipeById: (id: string) => Promise<Recipe | null>,
-  parseContent: (content: string) => { ingredients: string[]; instructions: string[]; description: string },
-  metas?: Record<string, { overrides?: { content?: string } }>,
-  assertCurrent?: (observedItems: GroceryItem[]) => void,
-): Promise<void> {
-  // Read the current state, but do not mutate it until every replacement recipe
-  // has resolved, parsed, merged, validated, and fit inside one atomic batch.
-  const snap = await getDocs(groceryPath(uid))
-  // Grocery reviews must also guard empty plans, which have no recipe callbacks.
-  // Project once, using the same document identity and compatibility as the listener.
-  const observed = assertCurrent ? snap.docs.map(d => readGroceryItem(d.id, d.data())) : []
-  assertCurrent?.(observed)
+export async function readRebuildItems(uid: string) {
+  const snap = await getDocsFromServer(groceryPath(uid))
+  return snap.docs.map(d => readGroceryItem(d.id, d.data()))
+}
+
+function prepareReplacement(
+  items: readonly GroceryItem[], recipes: readonly ReviewedRecipe[], parseContent: typeof parseRecipeContent,
+) {
   const overriddenRecipeIdentities = new Set<string>()
   const manualDocumentIDs = new Set<string>()
-  const existingAutoDocuments = snap.docs.filter(item => {
-    const data = item.data() as GroceryItem
+  const existingAutoDocuments = items.filter(data => {
     if (data.isManual) {
-      manualDocumentIDs.add(item.id)
+      manualDocumentIDs.add(data.id)
       return false
     }
     if (data.needThisTrip === true) {
@@ -960,21 +955,8 @@ export async function rebuildGroceryFromPlan(
     return true
   })
 
-  const plannedIDs = plannedRecipeIDList(plannedRecipeIDs)
-  const resolvedRecipes = await Promise.all(plannedIDs.map(async recipeID => ({
-    recipeID,
-    recipe: await getRecipeById(recipeID),
-  })))
-  const missingRecipe = resolvedRecipes.find(({ recipe }) => !recipe)
-  if (missingRecipe) {
-    throw new GroceryRebuildSafetyError(
-      `Rebuild stopped because planned recipe "${missingRecipe.recipeID}" could not be loaded. Your grocery list was not changed.`,
-    )
-  }
-
   const desiredByIdentity = new Map<string, GroceryItem>()
-  for (const { recipeID, recipe } of resolvedRecipes) {
-    const effectiveContent = metas?.[recipeID]?.overrides?.content || recipe!.content
+  for (const { recipeID, title, content: effectiveContent } of recipes) {
     let ingredients: string[]
     try {
       const parsed = parseContent(effectiveContent)
@@ -982,7 +964,7 @@ export async function rebuildGroceryFromPlan(
       ingredients = parsed.ingredients
     } catch (error) {
       throw new GroceryRebuildSafetyError(
-        `Rebuild stopped because "${recipe!.title || recipeID}" could not be parsed. Your grocery list was not changed.`,
+        `Rebuild stopped because "${title || recipeID}" could not be parsed. Your grocery list was not changed.`,
       )
     }
 
@@ -1014,7 +996,7 @@ export async function rebuildGroceryFromPlan(
     }
     if (preparedItems.length === 0) {
       throw new GroceryRebuildSafetyError(
-        `Rebuild stopped because "${recipe!.title || recipeID}" had no usable ingredients. Your grocery list was not changed.`,
+        `Rebuild stopped because "${title || recipeID}" had no usable ingredients. Your grocery list was not changed.`,
       )
     }
   }
@@ -1042,19 +1024,69 @@ export async function rebuildGroceryFromPlan(
     )
   }
 
-  assertCurrent?.(observed)
-  if (writeCount === 0) return
-  const batch = writeBatch(db)
-  staleAutoDocuments.forEach(item => batch.delete(item.ref))
-  for (const item of desiredByIdentity.values()) {
-    batch.set(doc(groceryPath(uid), item.id), {
-      ...item,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  }
-  assertCurrent?.(observed)
-  await batch.commit()
+  return { staleAutoDocuments, desired: [...desiredByIdentity.values()], writeCount }
+}
+
+// The Web SDK cannot query a collection in a transaction. Inventory detects
+// earlier additions, but only explicit document reads acquire preconditions.
+// Never expand the set of writes to include an unreviewed row on retry.
+export async function rebuildGroceryFromPlan(
+  review: GroceryRebuildReview,
+  guard: GroceryRebuildGuard,
+  parseContent = parseRecipeContent,
+): Promise<void> {
+  const { uid, weekID, plan, recipes, groceryItems } = review
+  const ids = plannedRecipeIDList(plan?.plannedRecipeIDs)
+  const expectedList = snapshotKey(groceryItems)
+  const expectedPlan = planKey(plan)
+  if (ids.length !== recipes.length || (plan && plan.weekID !== weekID)) throw new RebuildConflict('plan')
+  const path = groceryPath(uid)
+  await runTransaction(db, async tx => {
+    const observed = await readRebuildItems(uid)
+    guard.assertCurrent(observed)
+    if (snapshotKey(observed) !== expectedList) throw new RebuildConflict('list')
+
+    const current = (await tx.get(doc(weekPlansPath(uid), weekID))).data() as WeekPlan | undefined
+    if ((current && current.weekID !== weekID) || planKey(current ?? null) !== expectedPlan) {
+      throw new RebuildConflict('plan')
+    }
+    const checked = await Promise.all(ids.map(async (id, index) => {
+      const expected = recipes[index]
+      if (!expected || id !== expected.recipeID || !id || id.includes('/')) {
+        throw new GroceryRebuildSafetyError('A planned recipe could not be loaded. Review the plan and try again.')
+      }
+      const [shared, personal] = await Promise.all([
+        tx.get(doc(db, 'recipes', id)), tx.get(doc(metaPath(uid), sanitizeMetaID(id))),
+      ])
+      const raw = shared.data()
+      if (!raw) throw new GroceryRebuildSafetyError('A planned recipe could not be loaded. Review the plan and try again.')
+      if (!matchesRecipe(expected, {
+        id: shared.id, title: raw.title, content: raw.content,
+      }, personal.data())) throw new RebuildConflict('recipe')
+      return expected
+    }))
+    const { desired, staleAutoDocuments, writeCount } = prepareReplacement(groceryItems, checked, parseContent)
+    guard.assertCurrent(observed)
+    if (!writeCount) return
+
+    // Include even absent destinations. A concurrent create must fail the
+    // exists(false) precondition, just as edits fail an update-time check.
+    const targets = new Set([...groceryItems, ...desired].map(item => item.id))
+    const snapshots = await Promise.all([...targets].map(id => tx.get(doc(path, id))))
+    const actual = snapshots.flatMap(snap => snap.exists() ? [readGroceryItem(snap.id, snap.data())] : [])
+    if (snapshotKey(actual) !== expectedList) throw new RebuildConflict('list')
+    guard.assertCurrent(observed)
+    for (const item of staleAutoDocuments) tx.delete(doc(path, item.id))
+    for (const item of desired) {
+      tx.set(doc(path, item.id), {
+        ...item,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    }
+    // No await between the final check and handing the callback back to Firestore.
+    guard.assertCurrent(observed)
+  })
 }
 
 // ─── Add recipe ingredients to grocery ───────────────────────────────────────
