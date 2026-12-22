@@ -74,7 +74,7 @@ export default function HistoryPage() {
   }
 
   if (cookingHistoryError || recipesError || metasError) {
-    return <div className="p-6 max-w-5xl mx-auto"><LoadingErrorRetry loading={false} error={cookingHistoryError || recipesError || metasError}
+    return <div className="secondary-page"><LoadingErrorRetry loading={false} error={cookingHistoryError || recipesError || metasError}
       errorPrefix="Couldn’t load your cooking history." retry={() => { void Promise.allSettled([refetchCookingHistory(), refetchRecipes(), refetchMetas()]) }}>{null}</LoadingErrorRetry></div>
   }
 
@@ -82,13 +82,27 @@ export default function HistoryPage() {
     .filter(w => w.cookedRecipeIDs?.length > 0)
     .slice(0, 12)
 
+  const empty = recentWeeks.length === 0
+
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="secondary-page">
       {/* Header */}
-      <div className="mb-8">
-        <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">History</h1>
-        <p className="text-faint text-sm font-body">Your cooking journey</p>
-      </div>
+      <header className="secondary-head">
+        <div>
+          <h1>History</h1>
+          <p className="secondary-sub">Your cooking journey</p>
+        </div>
+      </header>
+
+      {/* With nothing cooked yet, say what to do before showing a page of zeros. */}
+      {empty && (
+        <section className="secondary-empty" aria-labelledby="history-empty">
+          <ChefHat size={32} aria-hidden="true" />
+          <h2 id="history-empty">No cooking history yet</h2>
+          <p>Mark recipes as cooked in the Meal Plan to start tracking</p>
+          <Link href="/plan" className="btn-primary">Open meal plan</Link>
+        </section>
+      )}
 
       {/* Stats strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
@@ -140,12 +154,7 @@ export default function HistoryPage() {
       </div>
 
       {/* Weekly timeline */}
-      {recentWeeks.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="font-display text-2xl text-faint font-light mb-2">No cooking history yet</p>
-          <p className="text-faint text-sm font-body">Mark recipes as cooked in the Meal Plan to start tracking</p>
-        </div>
-      ) : (
+      {empty ? null : (
         <div className="space-y-6">
           <h2 className="font-display text-2xl text-cream font-light">Recent weeks</h2>
           {recentWeeks.map(week => {

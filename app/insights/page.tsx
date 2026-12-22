@@ -147,29 +147,29 @@ export default function InsightsPage() {
   }
 
   if (cookingHistoryError || recipesError || metasError) {
-    return <div className="p-6 max-w-5xl mx-auto"><LoadingErrorRetry loading={false} error={cookingHistoryError || recipesError || metasError}
+    return <div className="secondary-page"><LoadingErrorRetry loading={false} error={cookingHistoryError || recipesError || metasError}
       errorPrefix="Couldn’t load your cooking insights." retry={() => { void Promise.allSettled([refetchCookingHistory(), refetchRecipes(), refetchMetas()]) }}>{null}</LoadingErrorRetry></div>
   }
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="secondary-page">
       {/* Header */}
-      <div className="flex flex-wrap gap-4 items-start justify-between mb-8">
+      <header className="secondary-head">
         <div>
-          <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">Insights</h1>
-          <p className="text-faint text-sm font-body">What your cooking says about you</p>
+          <h1>Insights</h1>
+          <p className="secondary-sub">What your cooking says about you</p>
         </div>
         <button
           onClick={handleExport}
-          className="btn-ghost flex items-center gap-2 text-xs"
+          className="btn-ghost flex items-center gap-2 text-sm"
         >
-          <Download size={13} />
+          <Download size={15} aria-hidden="true" />
           Export CSV
         </button>
-      </div>
+      </header>
 
       {/* Summary stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-10">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-8">
         {[
           { label: 'Avg rating', value: avgRating || '—', icon: Star },
           { label: 'Cuisines explored', value: cuisineData.length, icon: Globe },

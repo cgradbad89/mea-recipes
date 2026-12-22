@@ -739,6 +739,28 @@ it('discards an assistant response after switching dishes', async () => {
   expect(mock.fetch.mock.calls[0][1].signal.aborted).toBe(true)
 })
 
+it('offers Serve together beside Start cooking with a hint that distinguishes the two', async () => {
+  render(tree())
+  await waitFor(() => expect(button('Start cooking').disabled).toBe(false))
+  const start = button('Start cooking'), serve = button('Serve together')
+  expect(serve.parentElement).toBe(start.parentElement)
+  expect(serve.getAttribute('aria-haspopup')).toBe('dialog')
+  const hint = document.getElementById(serve.getAttribute('aria-describedby')!)!
+  expect(hint.textContent).toContain('Cooking two dishes for one meal?')
+  expect(hint.textContent).toContain('Start cooking is for this recipe alone')
+  fireEvent.click(serve)
+  expect(screen.getByRole('dialog', { name: 'Serve together' })).toBeTruthy()
+})
+
+it('stops explaining the choice once this recipe is already being cooked', async () => {
+  render(tree())
+  await waitFor(() => expect(button('Start cooking').disabled).toBe(false))
+  fireEvent.click(button('Start cooking'))
+  click('Close cooking mode')
+  await waitFor(() => expect(screen.queryByText(/Cooking two dishes for one meal/)).toBeNull())
+  expect(button('Serve together').hasAttribute('aria-describedby')).toBe(false)
+})
+
 it('replaces an existing single only on confirmation', async () => {
   render(tree())
   await waitFor(() => expect(button('Start cooking').disabled).toBe(false))

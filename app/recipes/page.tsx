@@ -12,7 +12,7 @@ import RecipeCard from '@/components/RecipeCard'
 import type { SourceFilter } from '@/components/RecipeFilters'
 import RecipeListingControls from '@/components/RecipeListingControls'
 import AddRecipeModal from '@/components/AddRecipeModal'
-import { Bookmark, LayoutGrid, List, Plus, X } from 'lucide-react'
+import { BookOpen, Bookmark, LayoutGrid, List, Plus, X } from 'lucide-react'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
 import Link from 'next/link'
@@ -471,7 +471,24 @@ function RecipesContent() {
           </div>
         )}
       >
-        {filtered.length === 0 && !emptySearch && filter === 'favorites' && favorites.size === 0 ? (
+        {recipes.length === 0 ? (
+          // A genuinely empty catalog has no filters to adjust. Offer the one useful first task
+          // instead of a reset that cannot change the result (R10-10).
+          <div className="listing-empty listing-first-use">
+            <BookOpen size={40} className="mx-auto mb-4" aria-hidden="true" />
+            <h2 className="font-display text-3xl mb-2">Start your recipe collection</h2>
+            <p className="text-sm font-body">
+              {hasDestination
+                ? 'There are no recipes to add to your plan yet.'
+                : 'Add a recipe from a link, pasted text or your own notes. Your plan, groceries and cooking all begin here.'}
+            </p>
+            <div className="listing-first-use-actions">
+              {!hasDestination && <button type="button" className="listing-filter-toggle listing-first-add"
+                onClick={() => setShowAdd(true)}><Plus size={20} aria-hidden="true" /> Add your first recipe</button>}
+              <Link className="listing-filter-toggle" href="/discover#new-ideas">Find new ideas</Link>
+            </div>
+          </div>
+        ) : filtered.length === 0 && !emptySearch && filter === 'favorites' && favorites.size === 0 ? (
           <div className="listing-empty"><p className="font-display text-3xl mb-2">No favorites yet</p><p>Tap the heart on a recipe to save it here.</p></div>
         ) : filtered.length === 0 && !emptySearch && filter === 'wantToTry' && wantToTry.size === 0 ? (
           <div className="listing-empty">

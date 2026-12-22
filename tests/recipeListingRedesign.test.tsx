@@ -758,3 +758,36 @@ it.each(['collection=favorites', 'day=bad', 'week=2026-11-09&day=unscheduled', '
     expect(mocks.place).not.toHaveBeenCalled()
   },
 )
+
+describe('Recipes first-use guidance', () => {
+  const route = (query: string) => <SearchParamsContext.Provider value={new URLSearchParams(query)}><RecipesPage /></SearchParamsContext.Provider>
+  beforeEach(() => { mocks.recipes = [] })
+  afterEach(() => { mocks.recipes = defaultRecipes })
+
+  it('explains an empty catalog once with a primary add action and discovery', () => {
+    render(<RecipesPage />)
+    expect(screen.getByRole('heading', { name: 'Start your recipe collection' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add your first recipe' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Find new ideas' }).getAttribute('href')).toBe('/discover#new-ideas')
+    expect(screen.queryByText('No recipes found')).toBeNull()
+    expect(screen.queryByText('Try adjusting your filters')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show all recipes' })).toBeNull()
+    expect(screen.queryByText(/No recipes available/)).toBeNull()
+  })
+
+  it('does not offer a misleading reset after a search against a populated catalog', () => {
+    mocks.recipes = defaultRecipes
+    localStorage.setItem('mea_recipes_search', 'zzznomatch')
+    render(<RecipesPage />)
+    expect(screen.queryByRole('heading', { name: 'Start your recipe collection' })).toBeNull()
+    expect(screen.getByText('No recipes found')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show all recipes' })).toBeTruthy()
+  })
+
+  it('keeps the plan destination honest when there is nothing to add yet', () => {
+    mocks.user = { uid: 'cook' }
+    render(route('week=2026-11-09&day=2026-11-10'))
+    expect(screen.getByText('There are no recipes to add to your plan yet.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add your first recipe' })).toBeNull()
+  })
+})

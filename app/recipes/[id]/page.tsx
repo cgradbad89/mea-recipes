@@ -28,6 +28,7 @@ import {
   Send,
   ShoppingCart,
   Check,
+  Layers,
 } from 'lucide-react'
 import {
   invalidateRecipeCache,
@@ -837,6 +838,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
   const [replacement, setReplacement] = useState<{ expected: string, source: string, draft?: PairDraft, snapshot?: PairRecipes }>()
   const [setup, setSetup] = useState(false)
   const setupOpener = useRef<HTMLButtonElement>(null)
+  const serveHintId = useId()
   const [pairOpen, setPairOpen] = useState<{ id: string, recipes: PairRecipes }>()
   const [checkingPair, setCheckingPair] = useState(false)
   const attempt = useRef(0)
@@ -1503,6 +1505,11 @@ function RecipeDetail({ id, initial, intent, consume }: {
                     <ChefHat size={18} /> {matching ? !eligible ? 'Checking recipe…' : valid ? 'Resume cooking' : 'Restart cooking' : 'Start cooking'}
                   </button>
                 )}
+                {/* Serve together sits beside Start cooking so the two ways to cook are chosen in one place (R10-14). */}
+                {!!instructions.length && cooking && <button className="btn-ghost" aria-haspopup="dialog"
+                  aria-describedby={matching ? undefined : serveHintId}
+                  ref={setupOpener} disabled={!catalogReady || checkingPair} onClick={() => setSetup(true)}>
+                  <Layers size={17} aria-hidden="true" />Serve together</button>}
                 {user && (
                   <div
                     className="detail-plan"
@@ -1588,10 +1595,10 @@ function RecipeDetail({ id, initial, intent, consume }: {
                   </div>
                 )}
               </div>
+              {!!instructions.length && cooking && !matching && <p id={serveHintId} className="detail-hint detail-serve-hint">
+                Cooking two dishes for one meal? Serve together times both. Start cooking is for this recipe alone.</p>}
               <div className="detail-actions">
                 {ask}
-                {!!instructions.length && cooking && <button className="btn-ghost" aria-haspopup="dialog"
-                  ref={setupOpener} disabled={!catalogReady || checkingPair} onClick={() => setSetup(true)}>Serve together</button>}
                 {displayRecipe.sourceURL && (
                   <a href={displayRecipe.sourceURL} target="_blank" rel="noopener noreferrer">
                     <ExternalLink size={16} /> Source

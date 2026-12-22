@@ -232,7 +232,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const hasOverrides = meta?.overrides && Object.keys(meta.overrides).length > 0
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 bg-ink/80 backdrop-blur-sm animate-fade-in">
+    <div className="recipe-editor-layer fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 animate-fade-in">
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={scopeId} onKeyDown={e => {
         if (e.key === 'Escape') { e.preventDefault(); handleClose(); return }
         if (e.key !== 'Tab') return
@@ -240,20 +240,21 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
         if (!controls.length) return
         if (e.shiftKey && document.activeElement === controls[0]) { e.preventDefault(); controls[controls.length - 1].focus() }
         else if (!e.shiftKey && document.activeElement === controls[controls.length - 1]) { e.preventDefault(); controls[0].focus() }
-      }} className="bg-surface border border-border rounded-2xl w-full max-w-2xl max-w-[calc(100vw-2rem)] max-h-[90vh] overflow-y-auto animate-slide-up">
-        <div className="flex items-center justify-between p-5 border-b border-border">
+      }} className="recipe-editor w-full max-w-[min(42rem,calc(100vw-2rem))] animate-slide-up">
+        <div className="recipe-editor-head flex items-center justify-between gap-3 p-5 border-b border-border">
           <div>
             <h2 id={titleId} className="font-display text-2xl text-cream font-light">Edit Recipe</h2>
             <p id={scopeId} className="text-faint text-xs font-body mt-0.5">
               Changes are personal — the shared recipe stays the same for other users
             </p>
           </div>
-          <button aria-label="Close edit recipe" onClick={handleClose} disabled={saving || resetting} className="text-faint hover:text-cream transition-colors">
+          <button aria-label="Close edit recipe" onClick={handleClose} disabled={saving || resetting} className="recipe-editor-close text-faint hover:text-cream transition-colors">
             <X size={20} />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        {/* Only the fields scroll. Save and Cancel stay inside the visible sheet on short screens. */}
+        <div className="recipe-editor-body p-5 space-y-4">
           <fieldset disabled={saving || resetting || resetSaved || saveSuccess} className="space-y-4">
           {/* Title */}
           <div>
@@ -262,7 +263,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
           </div>
 
           {/* Cuisine + Category */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-3">
             <div>
               <label htmlFor={fieldId('cuisine')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cuisine</label>
               <input id={fieldId('cuisine')} aria-describedby={scopeId} value={cuisine} onChange={e => setCuisine(e.target.value.toLowerCase())} className="input-field" placeholder="e.g. italian" />
@@ -383,7 +384,9 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
           </p>}
 
           </fieldset>
+        </div>
 
+        <div className="recipe-editor-foot">
           {/* Unsaved changes warning */}
           {showDiscardWarning && (
             <div className="bg-amber/10 border border-amber/20 rounded-xl p-3 flex items-center justify-between gap-3 animate-fade-in">
@@ -398,7 +401,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
           {saveError && <p role="alert" className="text-red-400 text-xs font-body">{saveError}</p>}
 
           {/* Actions */}
-          <div className="flex gap-3 pt-2">
+          <div className="recipe-editor-actions">
             {(hasOverrides || resetSaved) && (
               <button onClick={handleResetClick} disabled={resetting || saving || saveSuccess} className={`btn-ghost flex items-center gap-2 ${confirmReset ? 'text-red-400 border-red-400/30' : 'text-faint'}`}>
                 {resetting ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}

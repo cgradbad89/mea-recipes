@@ -57,6 +57,16 @@ export default function Navigation() {
   }, [panel])
 
   return <>
+    {/* Keyboard and screen-reader users reach the page content without tabbing through the five destinations and Account. */}
+    <a className="mea-skip" href="#mea-main" onClick={event => {
+      // Never change the URL hash: Discover and other routes use it for their own state.
+      event.preventDefault()
+      const main = document.querySelector<HTMLElement>('main')
+      if (!main) return
+      if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1')
+      main.focus()
+      main.scrollIntoView?.({ block: 'start' })
+    }}>Skip to main content</a>
     <header className="mea-header">
       <div className="mea-bar">
         <Link className="mea-brand" href="/recipes"><CookingPot /> MEA Recipes</Link>

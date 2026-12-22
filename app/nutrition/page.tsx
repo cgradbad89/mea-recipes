@@ -216,12 +216,12 @@ export default function NutritionPage() {
   }
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="secondary-page">
       {/* Persistent header — actions available on both tabs */}
-      <div className="flex items-start justify-between gap-3 mb-6 flex-wrap">
+      <header className="secondary-head">
         <div>
-          <h1 className="font-display text-5xl text-cream font-light tracking-tight mb-1">Nutrition</h1>
-          <p className="text-faint text-sm font-body">
+          <h1>Nutrition</h1>
+          <p className="secondary-sub">
             {isToday
               ? 'What you ate today, against your goals'
               : isFuture
@@ -229,15 +229,15 @@ export default function NutritionPage() {
                 : `What you ate on ${dayLabel}, against your goals`}
           </p>
         </div>
-        <div className="flex items-center gap-2 mt-2 shrink-0">
-          <button onClick={() => setShowGoals(true)} className="btn-ghost flex items-center gap-2 text-xs">
-            <Target size={14} /> Goals
+        <div className="secondary-actions">
+          <button onClick={() => setShowGoals(true)} className="btn-ghost flex items-center gap-2 text-sm">
+            <Target size={15} /> Goals
           </button>
           <button onClick={() => setShowLogFood(true)} className="btn-primary flex items-center gap-2 text-sm">
             <Plus size={16} /> Log food
           </button>
         </div>
-      </div>
+      </header>
 
       {nutritionActionError && (
         <p role="alert" className="mb-6 rounded-xl border border-red-400/20 bg-red-400/5 px-4 py-3 text-red-400 text-sm font-body">
@@ -248,7 +248,7 @@ export default function NutritionPage() {
       {user && <MfpDiaryStatus key={user.uid} uid={user.uid} revision={mfpRevision} />}
 
       {/* Tabs + day navigation (Today tab only) */}
-      <div className="flex items-center justify-between gap-2 mb-8 border-b border-border flex-wrap">
+      <div className="secondary-tabs flex items-center justify-between gap-2 mb-8 border-b border-border flex-wrap">
         <div className="flex gap-1">
           {([['today', 'Today'], ['insights', 'Insights']] as [Tab, string][]).map(([t, label]) => (
             <button
@@ -514,14 +514,14 @@ function LogEntryRow({
               onClick={save}
               disabled={saving}
               aria-label="Save servings"
-              className="w-7 h-7 rounded-lg flex items-center justify-center bg-amber/15 text-amber hover:bg-amber/25 transition-all disabled:opacity-40"
+              className="w-11 h-11 rounded-lg flex items-center justify-center bg-amber/15 text-amber hover:bg-amber/25 transition-all disabled:opacity-40"
             >
               {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={14} />}
             </button>
             <button
               onClick={() => setEditing(false)}
               aria-label="Cancel"
-              className="w-7 h-7 rounded-lg flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
+              className="w-11 h-11 rounded-lg flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
             >
               <X size={14} />
             </button>
@@ -545,14 +545,14 @@ function LogEntryRow({
             <button
               onClick={startEdit}
               aria-label="Edit servings"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-faint hover:text-cream hover:bg-card transition-all"
+              className="w-11 h-11 rounded-lg flex items-center justify-center text-faint hover:text-cream hover:bg-card transition-all"
             >
               <Pencil size={13} />
             </button>
             <button
               onClick={() => onDelete(entry.id)}
               aria-label="Delete entry"
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-faint hover:text-red-400 hover:bg-card transition-all"
+              className="w-11 h-11 rounded-lg flex items-center justify-center text-faint hover:text-red-400 hover:bg-card transition-all"
             >
               <Trash2 size={13} />
             </button>

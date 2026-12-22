@@ -48,10 +48,13 @@ export default function Tonight() {
       storageAvailable={cooking.storageAvailable} />
   }
   const week = weekIDFromDate(new Date(today + 'T12:00:00'))
+  // An empty catalog is explained once, by the listing's first-use state (R10-10). Keep the
+  // banner for a failed load, where today's plan remains the useful destination.
+  if (!recipes.length && !recipesLoading && !recipesError) return null
   if (!recipes.length && !recipesLoading) {
     return <section className="tonight" aria-label="Tonight">
       <div className="tonight-summary">
-        <Sunset /><strong>{recipesError ? 'Recipe details unavailable' : 'No recipes available'}</strong>
+        <Sunset /><strong>Recipe details unavailable</strong>
         <Link href={`/plan?week=${week}#plan-day-${today}`}>View today’s plan</Link>
       </div>
     </section>
@@ -108,7 +111,11 @@ function TodayPlan({ uid, week, today, retry }: {
     <Sunset /><strong>{message}</strong>
     <Link href={`/plan?week=${week}#plan-day-${today}`}>View today’s plan</Link>
   </div>
-  if (entries.length > 1) return viewPlan(`${entries.length} recipes planned today`)
+  if (entries.length > 1) return <div className="tonight-summary">
+    <Sunset /><strong>{entries.length} recipes planned today</strong>
+    <Link href={`/plan?week=${week}#plan-day-${today}`}>View today’s plan</Link>
+    {entries.length === 2 && <p className="tonight-hint">Cooking both together? Open either recipe and choose Serve together.</p>}
+  </div>
   const id = entries[0].recipeID
   if (plan?.cookedRecipeIDs?.includes(id)) return viewPlan('Today’s meal plan')
   // The listing owns catalog and metadata retries. Never turn their failure into an empty day.

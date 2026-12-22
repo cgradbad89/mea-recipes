@@ -1411,3 +1411,161 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   /* The whole sheet scrolls here, so pin the actions to its bottom edge instead. */
   .cook-finish .cook-actions { position:sticky; bottom:0; margin-bottom:-12px; padding-bottom:12px; z-index:1; }
 }
+
+/* ───────────────────────── R14 final design and usability refinements ─────────────────────────
+   R10-09  charts cannot widen the page after a resize.
+   R10-10  first-use library state.      R10-11  chooser selection summary.
+   R10-12  History, Insights, Nutrition and the recipe editor adopt the accepted page, section and
+           action styles. Tokens come from the existing Warm Pantry set; no new design system.
+   R10-13  skip link and 44px targets.   R10-14  Serve together hint beside Start cooking. */
+
+/* R10-09: Recharts keeps its hidden tooltip wrapper at the last pointer position. After the chart
+   shrinks, that stale box sat outside the new width and made the whole document scroll sideways.
+   Clip each chart to its own frame; tooltips are already placed inside it. */
+.recharts-wrapper { max-width: 100%; overflow: hidden; }
+.recharts-responsive-container { min-width: 0; max-width: 100%; }
+
+/* R10-13: bypass link, visible only while focused. */
+.mea-skip {
+  position: fixed; z-index: 80; left: 12px; top: 8px; min-height: 44px; display: inline-flex; align-items: center;
+  padding: 0 18px; border-radius: 10px; background: var(--pantry-green, #104829); color: #fff; font-weight: 650;
+  transform: translateY(-200%);
+}
+.mea-skip:focus, .mea-skip:focus-visible { transform: none; outline: 3px solid #f9d484; outline-offset: 2px; }
+.mea-main[tabindex="-1"]:focus, main[tabindex="-1"]:focus { outline: none; }
+
+/* R10-13: frequent phone actions meet the 44px preference without growing the header. */
+.mea-brand { min-height: 44px; }
+.mea-account summary { min-width: 44px; min-height: 44px; }
+.listing-cuisines button { min-height: 44px; }
+@media (max-width: 650px) {
+  .mea-account summary { width: 44px; height: 44px; font-size: 17px; }
+  .listing-add, .listing-filter-toggle { min-height: 44px; }
+  .listing-search > div { height: 48px; }
+  .listing-search input { min-height: 44px; }
+}
+/* The star row may wrap beside enlarged text instead of widening the card. */
+.recipe-card-rating > div { max-width: 100%; }
+
+/* R10-10: an empty library has one first task. */
+.listing-first-use { max-width: 560px; margin-inline: auto; }
+.listing-first-use > svg { color: var(--pantry-green); }
+.listing-first-use p { color: var(--dim); }
+.listing-first-use-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-top: 18px; }
+.listing-first-use-actions .listing-filter-toggle { margin: 6px 4px; }
+.listing-first-use .listing-first-add { background: var(--pantry-green); color: #fff; }
+.listing-first-use .listing-first-add:hover { background: #0b3a20; }
+
+/* R10-14: the pairing action is a named sibling of Start cooking. */
+.detail-serve-hint { margin-top: 10px; max-width: 46ch; }
+.detail-actions .btn-ghost svg { flex: none; }
+.tonight-hint { flex-basis: 100%; margin: 0; color: var(--dim); font-size: 14px; }
+
+/* R10-11: the chooser says what it is showing. */
+.discover-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0 0 4px; font-size: 14px; color: var(--dim); }
+.discover-selection .discover-text { min-height: 44px; padding-inline: 0; }
+
+/* R10-12: History, Insights and Nutrition use the accepted page frame, heading, section and action styles. */
+.mea-main:has(.secondary-page) { background: #fcfaf6; }
+.warm-page:has(.secondary-page) { background: #fcfaf6; }
+.secondary-page {
+  --serif: Georgia, var(--font-cormorant), serif; --dim: #536255; --sage: #e3ecdd;
+  width: min(91%, 1240px); margin: 0 auto; padding: 31px 0 48px; min-width: 0;
+}
+.secondary-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-bottom: 24px; }
+.secondary-head > div:first-child { min-width: 0; flex: 1 1 260px; }
+.secondary-page h1 { font: 500 clamp(38px, 4.2vw, 59px)/1.13 var(--serif); letter-spacing: -.038em; overflow-wrap: anywhere; }
+.secondary-sub { margin-top: 4px; color: var(--dim); font-size: 15px; }
+.secondary-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.secondary-page :is(h2, h3, .font-display) { font-family: var(--serif); font-weight: 500; letter-spacing: -.03em; font-variant-numeric: lining-nums; }
+.secondary-page h2 { font-size: clamp(22px, 2.2vw, 28px); line-height: 1.2; }
+.secondary-page h3 { line-height: 1.2; }
+.secondary-page :is(.bg-surface).rounded-2xl { border-radius: 17px; }
+.warm-page .secondary-page :is(.btn-primary):not(.fixed):not(.fixed *) {
+  background: #104829; color: #fff; border-radius: 10px; font-weight: 650; font-size: 15px; padding: 0 18px; min-height: 44px;
+}
+.warm-page .secondary-page :is(.btn-primary):not(.fixed):not(.fixed *):hover { background: #0b3a20; }
+.warm-page .secondary-page :is(.btn-ghost):not(.fixed):not(.fixed *) {
+  background: #fffefa; color: #104829; border: 1px solid #627665; border-radius: 10px; font-weight: 550; font-size: 15px; padding: 0 18px; min-height: 44px;
+}
+.warm-page .secondary-page :is(.btn-ghost):not(.fixed):not(.fixed *):hover { background: #e3ecdd; color: #104829; }
+.secondary-page :is(a.btn-primary, a.btn-ghost) { display: inline-flex; align-items: center; justify-content: center; }
+.warm-page .secondary-page :focus-visible { outline: 3px solid #104829; outline-offset: 3px; }
+.warm-page .secondary-page .secondary-tabs { border-color: #d8d9ce; }
+.warm-page .secondary-page .secondary-tabs button { min-height: 48px; padding-inline: 18px; font-size: 15px; font-weight: 550; }
+.warm-page .secondary-page .secondary-tabs button[aria-pressed=true]:not(.fixed):not(.fixed *) { color: #104829; border-color: #104829; font-weight: 650; }
+.secondary-empty {
+  display: grid; justify-items: center; gap: 10px; text-align: center; padding: 34px 20px; margin-bottom: 28px;
+  background: var(--sage); border-radius: 17px;
+}
+.secondary-empty svg { color: #104829; }
+.secondary-empty p { color: var(--dim); max-width: 46ch; }
+@media (max-width: 650px) {
+  .secondary-page { width: calc(100% - 32px); padding-top: 18px; }
+  .secondary-page h1 { font-size: clamp(28px, 8.6vw, 36px); }
+  .secondary-head { margin-bottom: 16px; }
+  .secondary-actions { width: 100%; }
+  .secondary-actions > * { flex: 1; justify-content: center; }
+}
+@media (max-width: 370px) { .secondary-page { width: calc(100% - 22px); } }
+/* Enlarged text: grid cells, stat labels and action rows wrap instead of widening the document. */
+.secondary-page .grid > * { min-width: 0; }
+.secondary-page .grid p { overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  .secondary-page .space-y-3 > .flex,
+  .secondary-page .flex.items-center.gap-1\.5.shrink-0,
+  .secondary-page .flex.items-center.gap-1.pb-1\.5,
+  .secondary-page .flex.items-center.gap-1,
+  .secondary-page .flex.items-center.gap-2.shrink-0 { flex-wrap: wrap; min-width: 0; }
+}
+
+/* R10-12: the private recipe editor is a pantry sheet like Add recipe and Help me choose. Only the
+   fields scroll; the actions stay inside the visible sheet on short screens. */
+.recipe-editor-layer { background: #12251ac2; backdrop-filter: blur(4px); }
+.recipe-editor, .nutrition-dialog [role=dialog] {
+  --pantry-bg: #fcfaf6; --pantry-surface: #fffefa; --pantry-ink: #162f22; --pantry-green: #104829;
+  --pantry-border: #d8d9ce; --sage: #e3ecdd; --dim: #536255; --serif: Georgia, var(--font-cormorant), serif;
+}
+.recipe-editor {
+  display: flex; flex-direction: column; max-height: min(90dvh, 100%); overflow: hidden; min-width: 0;
+  background: var(--pantry-bg); color: var(--pantry-ink); color-scheme: light; border-radius: 20px;
+  border: 1px solid var(--pantry-border); font-family: var(--font-dm-sans), system-ui, sans-serif;
+}
+.recipe-editor :is(.bg-surface, .bg-card) { background: #fffefa; }
+.recipe-editor .border-border { border-color: var(--pantry-border); }
+.recipe-editor .text-cream { color: var(--pantry-ink); }
+.recipe-editor :is(.text-faint, .text-muted, [class*="text-faint/"]) { color: #536255; }
+.recipe-editor .text-amber, .recipe-editor [class*="text-amber/"] { color: #865009; }
+.recipe-editor .text-red-400 { color: #9f3028; }
+.recipe-editor .input-field { background: #fffefa; color: var(--pantry-ink); border-color: #a89e90; min-width: 0; border-radius: 10px; }
+.recipe-editor .input-field::placeholder { color: #756e65; }
+.recipe-editor .input-field:focus { border-color: #104829; box-shadow: 0 0 0 2px #104829; }
+.recipe-editor .btn-primary { background: #104829; color: #fff; border-radius: 10px; font-weight: 650; min-height: 44px; padding-inline: 18px; }
+.recipe-editor .btn-primary:hover { background: #0b3a20; }
+.recipe-editor .btn-ghost { background: #fffefa; color: #104829; border: 1px solid #627665; border-radius: 10px; font-weight: 550; min-height: 44px; padding-inline: 16px; }
+.recipe-editor .btn-ghost:hover { background: #e3ecdd; }
+.recipe-editor :focus-visible { outline: 3px solid #ba692f; outline-offset: 2px; }
+.recipe-editor h2 { font: 500 28px/1.13 var(--serif); letter-spacing: -.038em; color: var(--pantry-ink); }
+.recipe-editor-head { flex: none; background: var(--pantry-bg); }
+.recipe-editor-close { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 10px; }
+.recipe-editor-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.recipe-editor-foot { flex: none; display: grid; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--pantry-border); background: var(--pantry-bg); }
+.recipe-editor-foot:empty { display: none; }
+.recipe-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.recipe-editor-actions > .flex-1 { flex: 1 1 0; min-width: 0; }
+.recipe-editor .tag, .recipe-editor .tag-amber { background: #f8ead0; color: #754500; border-color: #e7c892; }
+@media (max-width: 650px) {
+  .recipe-editor-layer { padding: 0; }
+  .recipe-editor { max-width: 100%; max-height: 91dvh; border-radius: 20px 20px 0 0; }
+  .recipe-editor h2 { font-size: 24px; }
+}
+@media (max-height: 420px) { .recipe-editor { max-height: 100dvh; } .recipe-editor-layer { padding: 0; } }
+
+/* R10-12: Nutrition dialogs use the same sheet heading, radius and primary action. Presentation only. */
+.nutrition-dialog h2 { font-family: var(--serif, Georgia, serif); font-weight: 500; letter-spacing: -.03em; }
+.nutrition-dialog [role=dialog] { border-radius: 20px; }
+@media (max-width: 767px) { .nutrition-dialog [role=dialog] { border-radius: 20px 20px 0 0; } }
+.nutrition-dialog .btn-primary { background: #104829; border-radius: 10px; font-weight: 650; }
+.nutrition-dialog .btn-primary:hover { background: #0b3a20; }
+.nutrition-dialog .btn-ghost { border-radius: 10px; }
+.nutrition-dialog [role=dialog] button[aria-label="Close"] { width: 44px; height: 44px; }

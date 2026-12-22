@@ -2107,6 +2107,56 @@ describe('Discover views and owner boundaries', () => {
     expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
   })
 
+  it('says how many saved recipes match and clears the chosen filters from the summary', () => {
+    mocks.recipes = [quick('Rice', 25, '2 carrots'), quick('Beans', 40, '1 cup basil')]
+    go('#choose')
+    const summary = () => document.querySelector('.discover-selection span')!.textContent
+    expect(summary()).toBe('Showing 1 of 1 saved recipe for any ingredient, under 30 min')
+    click('Under 45 min')
+    expect(summary()).toContain('Showing 2 of 2 saved recipes')
+    change(screen.getByLabelText('Ingredient'), 'carrot')
+    expect(summary()).toContain('Showing 1 of 1 saved recipe for “carrot”, under 45 min')
+    click('Clear filters')
+    expect((screen.getByLabelText('Ingredient') as HTMLInputElement).value).toBe('')
+    expect(summary()).toContain('any time')
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
+  })
+
+  it('returns to the same ingredient and time limit after opening a match and going back', async () => {
+    mocks.recipes = [quick('Rice', 40, '2 carrots')]
+    const first = go('#choose')
+    click('Under 45 min')
+    change(screen.getByLabelText('Ingredient'), 'carrot')
+    fireEvent.click(screen.getByRole('link', { name: /Rice/ }))
+    expect(window.history.state?.discoverChooser).toMatchObject({ uid: 'user-1', ingredient: 'carrot', limit: 45 })
+    first.unmount()
+    render(<DiscoverPage />)
+    const input = screen.getByLabelText<HTMLInputElement>('Ingredient')
+    expect(input.value).toBe('carrot')
+    expect(input.selectionStart).toBe('carrot'.length)
+    expect(button('Under 45 min').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('link', { name: /Rice/ })).toBeTruthy()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps typed text across a reload through a short delay, and ignores another account\'s memory', async () => {
+    mocks.recipes = [quick('Rice', 25, '2 carrots')]
+    const first = go('#choose')
+    change(screen.getByLabelText('Ingredient'), 'carrot')
+    await waitFor(() => expect(window.history.state?.discoverChooser?.ingredient).toBe('carrot'))
+    first.unmount()
+    mocks.user = { ...mocks.user, uid: 'user-2' }
+    render(<DiscoverPage />)
+    expect(screen.getByLabelText<HTMLInputElement>('Ingredient').value).toBe('')
+    expect(button('Under 30 min').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('forgets nothing but the default: an untouched chooser stores no memory', async () => {
+    go('#choose')
+    await new Promise(resolve => setTimeout(resolve, 320))
+    expect(window.history.state?.discoverChooser).toBeUndefined()
+  })
+
   it('caps at three, giving favorites twice the weight of Want to Try and retaining ties', () => {
     mocks.recipes = ['a', 'b', 'c', 'd', 'e'].map(id => quick(id, 20))
     mocks.favorites = new Set(['c', 'd', 'e'])

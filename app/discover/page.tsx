@@ -157,24 +157,62 @@ function cacheResults<T>(key: string, data: T | null, timestamp = Date.now()) {
   try { localStorage.removeItem(key) } catch { /* Results remain available in memory. */ }
 }
 
+// R10-11: the chooser's ingredient and time limit belong to the history entry that opened it, not
+// to the component. Returning from a recipe remounts the route, so keep them in that entry's own
+// `history.state`: never in the URL, storage, a request or another account's entry.
+type ChooserLimit = 0 | 30 | 45
+const CHOOSER_STATE_KEY = 'discoverChooser'
+const DEFAULT_CHOOSER_LIMIT: ChooserLimit = 30
+function readChooserMemory(uid: string | undefined): { ingredient: string; limit: ChooserLimit } | null {
+  if (!uid) return null
+  try {
+    const saved = window.history.state?.[CHOOSER_STATE_KEY]
+    if (saved?.uid === uid && typeof saved.ingredient === 'string' && [0, 30, 45].includes(saved.limit)) {
+      return { ingredient: saved.ingredient, limit: saved.limit }
+    }
+  } catch { /* An inaccessible history state is a fresh chooser. */ }
+  return null
+}
+function writeChooserMemory(uid: string | undefined, memory: { ingredient: string; limit: ChooserLimit } | null) {
+  if (!uid) return
+  try {
+    const state = { ...(window.history.state ?? {}) }
+    if (memory) state[CHOOSER_STATE_KEY] = { uid, ...memory }
+    else delete state[CHOOSER_STATE_KEY]
+    window.history.replaceState(state, '')
+  } catch { /* The chooser still works without remembering. */ }
+}
+
 function Chooser({ close, catalog }: {
   close: () => void
   catalog: Map<string, { recipe: Recipe; context: PlanSuggestionRecipeContext; profile: ReturnType<typeof buildRecipeIngredientProfile> }> | undefined
 }) {
   const { metas, favorites, wantToTry, recipesError, metasError } = useAppData()
-  const [ingredient, setIngredient] = useState('')
-  const [limit, setLimit] = useState<0 | 30 | 45>(30)
+  const { user } = useAuth()
+  const uid = user?.uid
+  const [remembered] = useState(() => readChooserMemory(uid))
+  const [ingredient, setIngredient] = useState(remembered?.ingredient ?? '')
+  const [limit, setLimit] = useState<ChooserLimit>(remembered?.limit ?? DEFAULT_CHOOSER_LIMIT)
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const el = dialog.current!
     if (el.showModal) el.showModal()
     else el.open = true
-    el.querySelector('input')?.focus()
+    const input = el.querySelector('input')
+    input?.focus()
+    // A returned comparison continues where it stopped, so type after the remembered text.
+    if (input?.value) input.setSelectionRange(input.value.length, input.value.length)
     return () => el.close?.()
   }, [])
+  // Keep this entry current while typing. A short delay avoids a history write on every keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => writeChooserMemory(uid,
+      ingredient || limit !== DEFAULT_CHOOSER_LIMIT ? { ingredient, limit } : null), 250)
+    return () => clearTimeout(timer)
+  }, [uid, ingredient, limit])
 
   const terms = normalizeNoun(ingredient.trim()).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-  const choices = Array.from(catalog?.values() ?? []).flatMap(({ recipe, context, profile }) => {
+  const matches = Array.from(catalog?.values() ?? []).flatMap(({ recipe, context, profile }) => {
     const personal = metas[recipe.id]?.overrides
     const time = getCompleteRecipeTime(personal?.prepTime || recipe.prepTime, personal?.cookTime || recipe.cookTime)
     if (limit && (!time || time.minutes >= limit)) return []
@@ -186,7 +224,10 @@ function Chooser({ close, catalog }: {
     const score = (favorites.has(recipe.id) ? 2 : 0) + (wantToTry.has(recipe.id) ? 1 : 0)
     const why = match?.name ?? (score >= 2 ? 'A favorite' : score ? 'Want to try' : context.category)
     return [{ recipe, context, score, why, time, image: personal?.imageURL || recipe.imageURL }]
-  }).sort((a, b) => b.score - a.score).slice(0, 3)
+  }).sort((a, b) => b.score - a.score)
+  const choices = matches.slice(0, 3)
+  const named = ingredient.trim()
+  const selection = [named ? `“${named}”` : 'any ingredient', limit ? `under ${limit} min` : 'any time'].join(', ')
 
   return <dialog className="mea-modal discover-chooser" ref={dialog} aria-labelledby="chooser-heading"
     onCancel={event => { event.preventDefault(); close() }}
@@ -205,7 +246,7 @@ function Chooser({ close, catalog }: {
       <button aria-label="Close chooser" onClick={close}><X /></button>
     </div>
     <div className="discover-options">
-      <p>Pick a time limit or name an ingredient to find a saved recipe.</p>
+      <p>Name an ingredient to use up and set how long you have. Matches come from your saved recipes only.</p>
       <label className="discover-search"><Search size={20} /><input type="search" aria-label="Ingredient"
         value={ingredient} placeholder="Try basil or chicken" onChange={event => setIngredient(event.target.value)} /></label>
       <div className="discover-actions">
@@ -213,15 +254,20 @@ function Chooser({ close, catalog }: {
           aria-pressed={limit === value} onClick={() => setLimit(value)}>{value ? `Under ${value} min` : 'Any time'}</button>)}
       </div>
       <div aria-live="polite">
+        {catalog && <p className="discover-selection">
+          <span>{choices.length ? `Showing ${choices.length} of ${matches.length} saved ${matches.length === 1 ? 'recipe' : 'recipes'}` : 'No saved recipes'} for {selection}</span>
+          {(named || limit !== 0) && <button type="button" className="discover-text"
+            onClick={() => { setIngredient(''); setLimit(0) }}>Clear filters</button>}
+        </p>}
         {!catalog ? <p>{recipesError || metasError ? 'Could not load your recipe collection.' : 'Loading recipes…'}</p>
           : choices.length ? choices.map(({ recipe, context, why, image, time }) =>
-            <Link prefetch={false} key={recipe.id} className="discover-choice" href={`/recipes/${recipe.id}`}>
+            <Link prefetch={false} key={recipe.id} className="discover-choice" href={`/recipes/${recipe.id}`}
+              onClick={() => writeChooserMemory(uid, { ingredient, limit })}>
               <RecipeImage alt="" src={image} category={context.category ?? undefined} className="discover-thumb" />
               <span><strong>{context.title}</strong><small>{[why, time?.display ?? 'Time unavailable'].filter(Boolean).join(' · ')}</small></span>
               <span>View recipe</span>
             </Link>)
-          : <div><p>No matches. Try a different ingredient or time.</p>
-            <button className="discover-text" onClick={() => { setIngredient(''); setLimit(0) }}>Clear filters</button></div>}
+          : <p>No matches. Try a different ingredient or a longer time limit.</p>}
       </div>
     </div>
   </dialog>

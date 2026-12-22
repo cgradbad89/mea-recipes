@@ -28,7 +28,7 @@ function getCuisineClass(cuisine: string): string {
 
 function HalfStarDisplay({ rating }: { rating: number }) {
   return (
-    <div className="flex items-center gap-0.5">
+    <div className="flex flex-wrap items-center gap-0.5 min-w-0">
       {[1, 2, 3, 4, 5].map(star => {
         const full = rating >= star
         const half = !full && rating >= star - 0.5

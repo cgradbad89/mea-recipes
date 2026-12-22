@@ -101,8 +101,10 @@ automatic grocery addition may survive a rebuild (see §6), and a transaction al
 dispatched cannot be recalled after navigation or session retirement. **R11 remains deferred.**
 **R13 was accepted locally by John on December 22, 2026** (History freshness, cooking timer
 visibility and recovery actions, private editor accessibility). R10-05, R10-06, R10-07 and R10-08
-are resolved. R10-01 and R10-02 remain open with R11. R14 and R15 are not begun. No release is
-authorized.
+are resolved. R10-01 and R10-02 remain open with R11.
+**R14 (final design and usability refinements) was accepted locally by John on December 22, 2026**
+and checkpointed locally, not pushed. It closes R10-09 to R10-14 as described in §5 item 31. R15 is
+not begun. No release is authorized.
 The December 20, 2026 R01C HTML exception
 covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
 requires sign-in. The default For you view uses the three provider groups, returned reasons
@@ -130,8 +132,8 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
 | Favorites | `/favorites` | Done | Redirects to `/recipes?collection=favorites` with shared list preferences. |
-| History | `/history` (`app/history/page.tsx`) | Done, R13 accepted locally | Cooking history: 52-week heatmap, streaks, recent cooked weeks. Refreshes without a reload after each acknowledged cook from recipe detail or Serve together |
-| Insights | `/insights` (`app/insights/page.tsx`) | Done | Analytics: cooked totals, avg rating, cuisine breakdown, spreadsheet-safe CSV export |
+| History | `/history` (`app/history/page.tsx`) | Done, R13 accepted locally; R14 first-use order | Cooking history: 52-week heatmap, streaks, recent cooked weeks. Refreshes without a reload after each acknowledged cook from recipe detail or Serve together |
+| Insights | `/insights` (`app/insights/page.tsx`) | Done; R14 shared page frame | Analytics: cooked totals, avg rating, cuisine breakdown, spreadsheet-safe CSV export |
 | Nutrition | `/nutrition` (`app/nutrition/page.tsx`) | Done | Two tabs: **Today** (six countdown goal rings w/ floor/ceiling colour logic, meal-grouped log w/ inline edit-servings + delete, **day navigation** — back/forward arrows + "Today" jump on a `viewedDate`; back unbounded, forward past today allowed; logging while viewing another day writes to THAT day (noon-anchored via `LogFoodSheet` `logDate`); pace markers apply only to the actual current day (past=fully elapsed, future=not started); unknown/missing `meal` renders in a distinct **Uncategorized** section, never filed under Dinner) and **Insights** (`components/InsightsTab.tsx` — range selector week/month/YTD/custom, compounding goal attainment pro-rated to elapsed days via reused `GoalRing`, recharts macro-composition donut + persistent six-nutrient list, **two independent multi-select filters** (`selectedMacros: Set<'protein_g'|'carbs_g'|'fat_g'|'fiber_g'|'sugar_g'>` via donut slice / nutrient row, `selectedMeals: Set<Meal>` via Breakfast/Lunch/Dinner/Snack chips; both reset on period change, cleared together by "Clear filters") — meal selection RECOMPUTES the donut, centre calories, grams and %-of-calories from matching entries only; macro selection is highlight-only there. **Sortable all-entries table** below the chart (Name/Meal/Date + six macros) HARD-FILTERS on both: meals OR'd within the set, macros AND'd across selections (row must carry every selected macro > 0g); default sort date-desc, or sum-of-selected-macros desc while any macro is selected; all selected macro columns highlight; distinct "no entries match the selected filters" state; inline row expand w/ recipe link, 50-row pages via Show more — derived from the already-fetched `entries`, no new query. Top-level goal rings stay on the FULL period regardless of filters. **Nutrient-trend stacked bar chart** between the composition tile and the table (recharts `BarChart`): sums from the meal-filtered entries — `selectedMacros` picks the SERIES, never the entries, so the macro AND-filter does NOT apply here (deliberately unlike the table); Mode A (no macro selected) stacks protein/carbs/fat as kcal, Mode B stacks only the selected macros as grams in canonical order; bucket size from the range's actual span (≤14d daily, 15–90d weekly Mon-start, >90d monthly), every bucket in range rendered including empty ones; separate `CHART_COLORS` map (fiber lime, sugar violet) kept out of `MACRO_COLORS` because that map doubles as the energy-macro test in the nutrient list. Empty/sparse states). Last imported MyFitnessPal diary date and a dismissible warning after three Eastern diary days without a new entry. Header hosts persistent "＋ Log food" (`LogFoodSheet`) + "Goals" (`GoalsModal`). Hand-built SVG rings (`components/GoalRing.tsx`); recharts powers the Insights donut |
 
 ### API Routes (`app/api/`)
@@ -2089,6 +2091,50 @@ retained as historical data and are not modified or deleted by this app.
       a physical device or a phone engine. At 568x320 with four timers the tray shows one row at a time and
       scrolls; every timer stays reachable and the step controls stay on screen.
 
+31. **R14 final design and usability refinements (accepted locally, December 22, 2026).** R14 changes no route, collection, rule, index, dependency or persisted type, and no Nutrition account handling, logging, calculation or goal behavior (Nutrition edits are presentational only).
+    - *Chart containment (R10-09).* `.recharts-wrapper` is `max-width:100%; overflow:hidden`, and
+      `.recharts-responsive-container` has `min-width:0`. A tooltip wrapper left translated far to the
+      right by a desktop hover can no longer widen the document after the window narrows. Tooltips still
+      render and stay inside the chart.
+    - *First use (R10-10).* An empty catalog renders one state on My recipes: "Start your recipe
+      collection" with **Add your first recipe** (the existing Add recipe dialog) and **Find new ideas**
+      (`/discover#new-ideas`). In plan-destination mode the add button is omitted and the text says there
+      are no recipes to add. `Tonight` renders nothing for an empty catalog, so the page no longer shows
+      "No recipes available", "No recipes found" and a "Show all recipes" reset together. A failed catalog
+      load keeps the "Recipe details unavailable" banner. "Show all recipes" appears only when filters
+      hide existing recipes. An empty History puts its guidance and **Open meal plan** action before the
+      zero metrics.
+    - *Ingredient chooser memory (R10-11).* The Help me choose dialog keeps its ingredient and time limit
+      in the current history entry (`window.history.state.discoverChooser`, scoped to the signed-in uid),
+      written 250 ms after a change and immediately when a match is opened. Back from a match restores
+      both, with the caret after the text. Opening the chooser fresh starts blank at "Under 30 min". It
+      shows "Showing N of M saved recipes for …" and a Clear filters action, and the no-match message
+      suggests a different ingredient or a longer limit. No new storage key, field or database write.
+    - *Consistency (R10-12).* History, Insights and Nutrition share a `.secondary-page` frame (pantry
+      serif h1, subtitle, pantry-green buttons and tabs, 17px cards, lining numerals). The private recipe
+      editor is a pantry sheet like Add recipe: light surface, a single max width of 42rem (the earlier
+      two competing `max-w` classes made it full width on desktop), a pinned header and a pinned footer
+      holding the discard warning, any save error, Save and Cancel, and a bottom sheet under 650px. Only
+      the fields scroll, so Save stays visible at 390x844 and in 844x390 landscape. Field labels and
+      semantics are unchanged. Nutrition goals and Log food dialogs are re-themed with CSS only.
+    - *Accessibility (R10-13).* The first Tab stop is a "Skip to main content" link that focuses the
+      `main` landmark without changing the URL hash (Discover uses the hash). Brand, Account, Add recipe,
+      Filters, Discover, cuisine chips, search and Nutrition row actions are at least 44px in their touch
+      layouts. The rating row wraps, so 200% root text at 320px has no horizontal overflow on My recipes.
+      Wrapping rules also remove the document overflow of History, Insights and Nutrition at 390px and 200%
+      text; Nutrition at 320px and 200% still overflows by about 2px (see §6).
+    - *Serve together discovery (R10-14).* On a recipe with steps, **Serve together** now sits beside
+      **Start cooking** (same row, same visual weight tier) with a one-line hint that explains the
+      difference, linked by `aria-describedby`. The hint is hidden while that recipe is being cooked. When
+      exactly two dishes are planned for today, `Tonight` adds a one-line pointer to Serve together. The
+      Plan page pair shortcut that R10 suggested is not implemented: it would be a new interaction needing
+      owner approval.
+    - *Verification.* Twenty new Vitest tests (`tests/r14Refinements.test.tsx` and additions to the
+      Tonight, listing, Discover and Serve together suites) cover these behaviors. Before and after
+      Chromium and Firefox runs against a disposable emulator measured each audited defect at its failing
+      size at 320, 390, 768, 840, 841 and 1440 CSS pixels, short landscape and 200% root text. These are
+      desktop engines at CSS widths, not a physical device or a phone engine.
+
 ---
 
 ## Section 6 — Known Sharp Edges
@@ -2098,6 +2144,19 @@ retained as historical data and are not modified or deleted by this app.
   completes a cook elsewhere stays stale until its own refresh or reload. Four or more simultaneous
   timers at 200% text scroll inside the tray rather than all appearing at once. The tray and pinned
   actions were measured in desktop engines at CSS widths only, not on physical devices.
+- **R14 chooser memory lives in the history entry.** `discoverChooser` in `window.history.state` is
+  uid-scoped, survives Back, forward and reload of that entry, and is not shared across tabs or new
+  visits. Any code that calls `history.replaceState` or `pushState` for the Discover page must pass the
+  existing state through (Next.js already does). A reset of that state discards the memory harmlessly.
+- **R14 chart tooltips stay clipped to their chart.** Do not remove the `.recharts-wrapper` containment:
+  Recharts keeps its tooltip wrapper translated at its last hover position, and without containment a
+  narrower window leaves a wide document. A tooltip near a chart edge may be clipped by design.
+- **R14 enlarged-text limits.** Nutrition at 320px with 200% root text still overflows the document by
+  about 2px (a ghost button in its day navigation). Wrapping rules cover other cases; this edge was left
+  because Nutrition changes are limited to presentation.
+- **R14 fixture builds need the emulator flag.** `lib/publicRecipeCache.ts` uses its persistent cache
+  only when `NEXT_PUBLIC_USE_FIRESTORE_EMULATOR` is not `true`. A verification build against an emulator
+  must set it, otherwise recipes do not load and first-use states appear spuriously.
 
 - **R09/R09A partial schedules and saves.** A denied read or source change can block the pair. Keep
   progress for retry or explicit discard. Check equipment and hands-on overlap independently of the
@@ -3241,6 +3300,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | R11 Nutrition isolation | — | Deferred by John | Current single-user assumption. R10-01 and R10-02 remain unresolved. |
 | R12 Plan and Grocery rebuild integrity | — | Accepted locally by John December 22, 2026 | Continuing R01C HTML exception. Shared review, lifecycle and transaction checks in §5.11. See §6 for collection membership and dispatch limits. Accepted limitations: unrelated concurrent automatic additions, and dispatched transactions cannot be recalled. No release. |
 | R13 History freshness, cooking usability and editor accessibility | — | Accepted locally by John December 22, 2026 | Continuing R01C HTML exception. R10-05, R10-06, R10-07 (cooking recovery visibility) and R10-08 each addressed and verified as described in §5 item 30. Committed locally, not pushed. R14 and R15 not begun; independent release audit remains scheduled for R15. |
+| R14 Final design and usability refinements | — | Accepted locally by John December 22, 2026. Committed locally, not pushed | Continuing R01C HTML exception. R10-09, R10-10, R10-11, R10-12, R10-13 and R10-14 addressed as described in §5 item 31. Limits: Nutrition at 320px and 200% text overflows by about 2px; Serve together discovery is a button and hint, not a new Plan shortcut (design gap, needs owner approval); no physical-device checks. R10-01 and R10-02 remain with deferred R11. Independent release audit remains R15. |
 | Grocery reconciliation decisions | — | Deferred | Decide selective per-recipe inclusion and per-change plan application separately from partial purchase tracking and purchase-preserving reconciliation. These require product rules and a persistence contract. |
 | R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |

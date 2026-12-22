@@ -105,9 +105,33 @@ it('holds the shortcut until recipe data resolves', () => {
 
 it('does not treat an absent catalog as an empty plan', () => {
   mock.empty = true
+  mock.failed = true
   render(<Tonight />)
   expect(choose()).toBeNull()
+  expect(screen.getByText('Recipe details unavailable')).toBeTruthy()
   expect(screen.getByRole('link').textContent).toContain('plan')
+})
+
+it('stays silent for an empty catalog so the listing explains first use once', () => {
+  mock.empty = true
+  const { container } = render(<Tonight />)
+  expect(container.textContent).toBe('')
+  expect(screen.queryByText(/No recipes available/)).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+it('points two planned dishes at Serve together without adding another action', () => {
+  render(<Tonight />)
+  emit([meal, { ...meal, role: 'side', recipeID: 'beans' }])
+  expect(screen.getByText('Cooking both together? Open either recipe and choose Serve together.')).toBeTruthy()
+  expect(screen.getAllByRole('link')).toHaveLength(1)
+})
+
+it('does not show the Serve together hint for a single or crowded day', () => {
+  render(<Tonight />)
+  emit([meal, { ...meal, role: 'side', recipeID: 'beans' }, { ...meal, role: 'side', recipeID: 'salad' }])
+  expect(screen.getByText('3 recipes planned today')).toBeTruthy()
+  expect(screen.queryByText(/Serve together/)).toBeNull()
 })
 
 it('retires the failed attempt on denial and retries the same scope only on request', () => {
