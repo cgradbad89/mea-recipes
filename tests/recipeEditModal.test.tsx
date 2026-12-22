@@ -500,3 +500,116 @@ describe('RecipeEditModal keyboard access', () => {
     expect(screen.getByText(/unsaved changes/i)).toBeTruthy()
   })
 })
+
+describe('RecipeEditModal accessible names and labels', () => {
+  const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
+  const scope = 'Changes are personal — the shared recipe stays the same for other users'
+  function withNutrition(total = true) {
+    const shared = recipe('Seafood')
+    shared.nutrition = { ...macros, servings: 4, ...(total ? { total: macros } : {}) } as Recipe['nutrition']
+    return shared
+  }
+
+  it('gives every editable control a native visible label and a single accessible name', () => {
+    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const dialog = screen.getByRole('dialog', { name: 'Edit Recipe' })
+    const names = ['Title', 'Cuisine', 'Category', 'Image URL', 'Prep time', 'Cook time',
+      'Recipe default servings · shared', 'Ingredients & Instructions']
+    for (const name of names) {
+      const control = screen.getByLabelText(name)
+      const label = dialog.querySelector<HTMLLabelElement>(`label[for="${control.id}"]`)
+      expect(control.id, name).not.toBe('')
+      expect(label?.textContent?.trim(), name).toBe(name)
+      expect(label!.control).toBe(control)
+    }
+    // Role queries now resolve the previously unnamed title textbox and category combobox.
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBe(titleControl())
+    expect(screen.getByRole('combobox', { name: 'Category' })).toBe(categoryControl())
+    expect(screen.getByRole('spinbutton', { name: 'Recipe default servings · shared' })).toBeTruthy()
+    // No editable field or button is left without a programmatic name.
+    const controls = dialog.querySelectorAll<HTMLElement>('input:not([type=checkbox]), select, textarea')
+    for (const control of controls) {
+      expect(screen.getByLabelText((_, element) => element === control), control.outerHTML).toBe(control)
+    }
+    for (const button of screen.getAllByRole('button')) {
+      expect((button.getAttribute('aria-label') ?? button.textContent ?? '').trim(), button.outerHTML).not.toBe('')
+    }
+  })
+
+  it('exposes personal scope for private fields and shared scope for the servings default', () => {
+    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const description = (control: HTMLElement) => control.getAttribute('aria-describedby')!.split(' ')
+      .map(id => document.getElementById(id)?.textContent ?? '').join(' ')
+    for (const name of ['Title', 'Cuisine', 'Category', 'Image URL', 'Prep time', 'Cook time', 'Ingredients & Instructions']) {
+      expect(description(screen.getByLabelText(name)), name).toContain(scope)
+    }
+    const servings = screen.getByLabelText('Recipe default servings · shared')
+    expect(description(servings)).toContain('Corrects the recipe')
+    expect(description(servings)).not.toContain('Changes are personal')
+    expect(screen.getByRole('dialog', { name: 'Edit Recipe' }).getAttribute('aria-describedby'))
+      .toBe(screen.getByText(scope).id)
+  })
+
+  it('describes a missing whole-recipe total on the servings field', () => {
+    render(<RecipeEditModal recipe={withNutrition(false)} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const hint = screen.getByText(/No whole-recipe total stored/)
+    expect(screen.getByLabelText('Recipe default servings · shared').getAttribute('aria-describedby')).toContain(hint.id)
+  })
+
+  it('associates a servings validation message with the field without changing what is saved', async () => {
+    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const servings = screen.getByLabelText('Recipe default servings · shared')
+    expect(servings.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByText(/Enter a servings count above 0/)).toBeNull()
+    fireEvent.change(servings, { target: { value: '0' } })
+    const message = screen.getByText(/Enter a servings count above 0/)
+    expect(servings.getAttribute('aria-invalid')).toBe('true')
+    expect(servings.getAttribute('aria-describedby')).toContain(message.id)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } })
+    expect(await saveModal()).toEqual({ overrides: { title: 'Renamed' } })
+    expect(mocks.updateRecipeServings).not.toHaveBeenCalled()
+    fireEvent.change(servings, { target: { value: '6' } })
+    expect(servings.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.queryByText(/Enter a servings count above 0/)).toBeNull()
+  })
+
+  it('keeps ids unique across two editors and across a remount', () => {
+    const first = render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const second = render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const ids = [...document.querySelectorAll('[id]')].map(node => node.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const dialog of screen.getAllByRole('dialog')) {
+      const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)
+      expect(title?.textContent).toBe('Edit Recipe')
+      expect(dialog.contains(title)).toBe(true)
+    }
+    for (const label of document.querySelectorAll<HTMLLabelElement>('label[for]')) {
+      expect(label.control, label.textContent!).not.toBeNull()
+      expect(label.closest('[role=dialog]')!.contains(label.control)).toBe(true)
+    }
+    second.unmount()
+    first.rerender(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    expect(screen.getByLabelText('Title')).toBeTruthy()
+  })
+
+  it('names conditional controls: legacy category option, cooking methods and reset actions', () => {
+    renderModal('Legacy Dish', { overrides: { title: 'Mine' } })
+    expect(screen.getByRole('combobox', { name: 'Category' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Cooking Method' })).toBeTruthy()
+    expect(screen.getAllByRole('checkbox').every(box => !!box.closest('label')?.textContent?.trim())).toBe(true)
+    expect(screen.getByRole('button', { name: 'Reset to original' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
+    expect(screen.getByRole('button', { name: 'Reset cooking methods' })).toBeTruthy()
+  })
+
+  it('leaves focus handling intact: opening focuses close, closing restores the opener', () => {
+    const opener = document.createElement('button')
+    document.body.append(opener)
+    opener.focus()
+    const view = render(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close edit recipe' }))
+    view.unmount()
+    expect(document.activeElement).toBe(opener)
+    opener.remove()
+  })
+})

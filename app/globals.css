@@ -1369,3 +1369,45 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   .cook-switch button { flex:1 1 120px; }
   .cook-sheet.cook-pair { padding:14px; }
 }
+
+/* R13: active countdowns live in their own tray between the step scroller and the footer, so long
+   titles, enlarged text and many timers cannot push a deadline or its controls out of view. */
+.cook-timers {
+  flex:none; width:min(92%,1240px); margin:0 auto; padding:8px 0; display:grid; gap:6px;
+  max-height:min(38dvh,18rem); overflow:auto; overscroll-behavior:contain;
+  border-top:1px solid var(--pantry-border);
+}
+.cook-timers .cook-timer { margin:0; }
+.cook-timer-info { flex:1 1 9rem; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:10px; }
+.cook-timer-name, .cook-timer-dish {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
+}
+.cook-timer-name { grid-column:1; grid-row:1; }
+.cook-timer-info > b { grid-column:2; grid-row:1; }
+.cook-timer-dish { grid-column:1 / -1; -webkit-line-clamp:1; line-clamp:1; font-size:.875em; opacity:.9; }
+.cook-timer-state { grid-column:1 / -1; font-size:.875em; }
+@media (min-width:600px) {
+  .cook-timers { grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); }
+}
+@media (max-height:420px) {
+  .cook-timers { max-height:34dvh; padding-block:3px; gap:3px; }
+  .cook-timers .cook-timer { padding-block:3px; }
+  .cook-timer b { font-size:1.25rem; }
+}
+
+/* R13: finish and recovery sheets keep their actions in view; only the explanation scrolls. */
+.cook-finish[open] { display:flex; flex-direction:column; overflow:hidden; }
+.cook-finish .cook-sheet-body { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; padding-inline-end:2px; }
+.cook-finish .cook-actions { flex:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--pantry-border); background:var(--pantry-surface); }
+.cook-finish .cook-sheet-body > h2 { margin-top:0; }
+.cook-outcome { padding:8px 12px; border-radius:10px; border-inline-start:4px solid var(--dim); background:var(--sage); }
+.cook-outcome[data-outcome=complete] { border-inline-start-color:var(--pantry-green); }
+.cook-outcome[data-outcome=partial] { border-inline-start-color:#a95e12; }
+.cook-outcome[data-outcome=unsaved] { border-inline-start-color:#962d16; }
+.cook-outcome strong { color:var(--pantry-ink); }
+@media (max-height:420px) {
+  .cook-finish[open] { display:block; overflow:auto; }
+  .cook-finish .cook-sheet-body { overflow:visible; }
+  /* The whole sheet scrolls here, so pin the actions to its bottom edge instead. */
+  .cook-finish .cook-actions { position:sticky; bottom:0; margin-bottom:-12px; padding-bottom:12px; z-index:1; }
+}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useId, useRef, useMemo } from 'react'
 import { Check, Timer, Pause, Play, RotateCcw, X, Sparkles, ListChecks, Minimize2, Plus } from 'lucide-react'
 import { useLayoutEffect } from 'react'
 import { useCookingSession } from './CookingSessionProvider'
@@ -192,6 +192,8 @@ export default function CookingMode({
   const [servingsInput, setServingsInput] = useState('1')
   const [savingCooked, setSavingCooked] = useState(false)
   const [cookedError, setCookedError] = useState('')
+  const cookedErrorId = useId()
+  const markCookedButton = useRef<HTMLButtonElement>(null)
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null)
 
   // ─── Resolve persisted mapping against the exact displayed source ─────────
@@ -374,6 +376,12 @@ export default function CookingMode({
     }
   }, [])
 
+  // The Mark cooked button is disabled while saving, which drops keyboard focus.
+  // After a failure return it to the action that retries, next to its message.
+  useEffect(() => {
+    if (cookedError) markCookedButton.current?.focus()
+  }, [cookedError])
+
   const servingsEaten = Number(servingsInput)
   const servingsValid = Number.isFinite(servingsEaten) && servingsEaten > 0
   async function handleConfirmCooked() {
@@ -536,19 +544,6 @@ export default function CookingMode({
           </div>}
           {!!count && !!ingredients.length && !mapped.length && <p>See the full checklist for ingredients.</p>}
           {progress.timers.length >= 64 && <p role="alert">Dismiss a timer to add another.</p>}
-          {timers.map(t => {
-            const slot = paired?.dishes[1].timers.includes(t) ? 1 : 0
-            const label = pair ? 'Dish ' + (slot + 1) + ' · ' + pair.recipes[slot].title + ' · ' + t.label : t.label
-            return <div className="cook-row cook-timer" key={t.id} role="group" aria-label={label}>
-            <div><span>{label}</span><b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
-              {t.status === 'paused' && ' Paused'}</div>
-            {t.status === 'finished'
-              ? <button aria-label="Restart timer" onClick={() => runAgain(t.id)}><RotateCcw /></button>
-              : t.status === 'running'
-                ? <button aria-label="Pause timer" onClick={() => pauseTimer(t.id)}><Pause /></button>
-                : <button aria-label="Resume timer" onClick={() => runAgain(t.id)}><Play /></button>}
-            <button aria-label={t.status === 'finished' ? 'Dismiss timer' : 'Cancel timer'} onClick={() => removeTimer(t.id)}><X /></button>
-          </div>})}
           {!last && <div className="cook-next"><p>Next up</p><h3>{instructions[currentStep + 1]}</h3></div>}
           <p>Original amounts · {current && !state?.temporary ? state?.storageAvailable ? 'Resume in this tab only.' : 'Memory only. Reloading loses progress.' : 'Closing loses progress.'}</p>
           {!!timers.length && <p>Sounds may be blocked when the tab sleeps or is muted.</p>}
@@ -559,6 +554,27 @@ export default function CookingMode({
         </section>
       </div>
     </div>
+    {!!timers.length && <div className="cook-timers" role="group"
+      aria-label={`Timers, ${timers.length}`}>
+      {timers.map(t => {
+        const slot = paired?.dishes[1].timers.includes(t) ? 1 : 0
+        const label = pair ? 'Dish ' + (slot + 1) + ' · ' + pair.recipes[slot].title + ' · ' + t.label : t.label
+        return <div className="cook-row cook-timer" key={t.id} role="group" aria-label={label} title={label}>
+          <div className="cook-timer-info">
+            <span className="cook-timer-name">{pair ? 'Dish ' + (slot + 1) + ' · ' + t.label : t.label}</span>
+            {pair && <span className="cook-timer-dish">{pair.recipes[slot].title}</span>}
+            <b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
+            {t.status === 'paused' && <span className="cook-timer-state"> Paused</span>}
+          </div>
+          {t.status === 'finished'
+            ? <button aria-label="Restart timer" onClick={() => runAgain(t.id)}><RotateCcw /></button>
+            : t.status === 'running'
+              ? <button aria-label="Pause timer" onClick={() => pauseTimer(t.id)}><Pause /></button>
+              : <button aria-label="Resume timer" onClick={() => runAgain(t.id)}><Play /></button>}
+          <button aria-label={t.status === 'finished' ? 'Dismiss timer' : 'Cancel timer'} onClick={() => removeTimer(t.id)}><X /></button>
+        </div>
+      })}
+    </div>}
     <footer>
       {!!count && <button className="cook-outline" disabled={!currentStep} onClick={() => jump(currentStep - 1)}>Back</button>}
       {!!ingredients.length && !!count && <button aria-label="All Ingredients" onClick={() => setPanel('ingredients')}>
@@ -606,19 +622,23 @@ export default function CookingMode({
     </CookDialog>}
     {panel === 'finish' && paired && pair && <PairFinish session={paired} pair={pair}
       close={dismiss} end={end} savingRef={saving} signedIn={!!onMarkCooked} />}
-    {panel === 'finish' && !paired && <CookDialog title="Dinner’s ready" close={dismiss}>
-      <strong>{title}</strong>
-      <p>Finishing clears progress and stops all timers.</p>
-      {onMarkCooked && <>
-        <p>Mark cooked updates your meal plan and logs servings to today’s nutrition.</p>
-        <label>Servings eaten<input type="number" step="any" inputMode="decimal" value={servingsInput}
-          disabled={savingCooked} onChange={e => setServingsInput(e.target.value)} /></label>
-        {cookedError && <p role="alert">{cookedError}</p>}
-      </>}
-      <div className="cook-row">
+    {panel === 'finish' && !paired && <CookDialog title="Dinner’s ready" close={dismiss} sheetClass="cook-finish">
+      <div className="cook-sheet-body">
+        <strong>{title}</strong>
+        <p>Finishing clears progress and stops all timers.</p>
+        {onMarkCooked && <>
+          <p>Mark cooked updates your meal plan and logs servings to today’s nutrition.</p>
+          <label>Servings eaten<input type="number" step="any" inputMode="decimal" value={servingsInput}
+            aria-describedby={cookedError ? cookedErrorId : undefined} aria-invalid={cookedError ? true : undefined}
+            disabled={savingCooked} onChange={e => setServingsInput(e.target.value)} /></label>
+          {cookedError && <p role="alert" id={cookedErrorId}>{cookedError}</p>}
+        </>}
+      </div>
+      <div className="cook-row cook-actions">
         <button disabled={savingCooked} onClick={dismiss}>Keep cooking</button>
         <button disabled={savingCooked} onClick={end}>Finish without saving</button>
-        {onMarkCooked && <button className="cook-primary" disabled={!servingsValid || savingCooked}
+        {onMarkCooked && <button className="cook-primary" ref={markCookedButton} disabled={!servingsValid || savingCooked}
+          aria-describedby={cookedError ? cookedErrorId : undefined}
           onClick={handleConfirmCooked}>{savingCooked ? 'Saving…' : 'Mark cooked'}</button>}
       </div>
     </CookDialog>}
@@ -686,10 +706,21 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const live = useRef(false)
+  const submitted = useRef(false)
+  const primary = useRef<HTMLButtonElement>(null)
+  const ids = useId()
   useLayoutEffect(() => {
     live.current = true
     return () => { live.current = false }
   }, [])
+  // The action that was pressed is disabled while saving, which drops keyboard
+  // focus. Once an attempt settles, return it to the action that retries or
+  // finishes, which describes the outcome.
+  useEffect(() => {
+    if (busy || !submitted.current) return
+    submitted.current = false
+    primary.current?.focus()
+  }, [busy])
   const slots = [0, 1] as const
   const review = slots.filter(i => selected[i] && !session.dishes[i].saved)
     .map(slot => ({ slot, servings: Number(amounts[slot]) }))
@@ -698,6 +729,7 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
   async function submit() {
     if (savingRef.current || !signedIn || !valid) return
     savingRef.current = true
+    submitted.current = true
     setBusy(true)
     const failures = [...errors]
     for (const { slot, servings } of review) {
@@ -719,8 +751,19 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
     savingRef.current = false
   }
   const complete = session.dishes.every(d => d.saved)
-  return <CookDialog title="Dinner’s ready" close={close} sheetClass="cook-pair-finish">
+  const savedCount = session.dishes.filter(d => d.saved).length
+  const unsettled = errors.some(Boolean) || session.dishes.some(d => !d.saved && d.occurredAt !== null)
+  // Three distinguishable outcomes, stated once above the dishes. Each dish
+  // keeps its own status and error beside its servings field.
+  // No outcome while an attempt is still in flight: the first dish is saved before the second settles.
+  const outcome = !signedIn || busy ? null : complete ? { kind: 'complete', text: 'Both dishes saved.' }
+    : savedCount ? { kind: 'partial', text: '1 of 2 dishes saved. The other is not saved yet.' }
+    : unsettled ? { kind: 'unsaved', text: 'Nothing saved yet.' } : null
+  const outcomeId = ids + '-outcome'
+  return <CookDialog title="Dinner’s ready" close={close} sheetClass="cook-pair-finish cook-finish">
+    <div className="cook-sheet-body">
     {signedIn && <>
+      {outcome && <p id={outcomeId} className="cook-outcome" data-outcome={outcome.kind}><strong>{outcome.text}</strong></p>}
       <p>Mark cooked updates your meal plan and logs servings for each selected dish separately. Existing servings stay unchanged.</p>
       {!complete && session.dishes.some(d => d.saved) && <p>Saved dishes stay locked. Review the servings for the remaining dishes before submitting.</p>}
       {slots.map(i => {
@@ -732,18 +775,22 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
           {dish.saved ? <strong>Saved</strong> : <>
             <label>Servings eaten · {title}<input type="number" step="any" inputMode="decimal"
               disabled={!selected[i]} value={amounts[i]}
+              aria-describedby={errors[i] ? ids + '-error-' + i : dish.occurredAt && !busy ? ids + '-note-' + i : undefined}
+              aria-invalid={errors[i] ? true : undefined}
               onChange={e => setAmounts(amounts.map((v, j) => j === i ? e.target.value : v))} /></label>
-            {errors[i] ? <p role="alert">{errors[i]}</p> : dish.occurredAt && !busy &&
-              <p>Save unconfirmed. Recheck servings before retrying for {formatScheduleTimestamp(dish.occurredAt)}.</p>}
+            {errors[i] ? <p role="alert" id={ids + '-error-' + i}>{errors[i]}</p> : dish.occurredAt && !busy &&
+              <p id={ids + '-note-' + i}>Save unconfirmed. Recheck servings before retrying for {formatScheduleTimestamp(dish.occurredAt)}.</p>}
           </>}
         </fieldset>
       })}
     </>}
     <p>Ending stops all timers and clears progress. Unsaved dishes won’t be marked cooked. A submitted save may still complete.</p>
-    <div className="cook-row">
+    </div>
+    <div className="cook-row cook-actions">
       <button disabled={busy} onClick={close}>Keep cooking</button>
       {!complete && <button disabled={busy} onClick={end}>End without saving remaining dishes</button>}
-      {signedIn && <button className="cook-primary" disabled={busy || (!complete && !valid)} onClick={complete ? end : submit}>
+      {signedIn && <button className="cook-primary" ref={primary} disabled={busy || (!complete && !valid)}
+        aria-describedby={outcome ? outcomeId : undefined} onClick={complete ? end : submit}>
         {busy ? 'Saving…' : complete ? 'Done' : retry ? 'Retry unsaved dish' : 'Mark cooked'}</button>}
     </div>
   </CookDialog>

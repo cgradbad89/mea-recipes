@@ -280,6 +280,53 @@ describe('Cooking Mode mapping cutover', () => {
     await act(async () => resolveCook())
     await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledOnce())
   })
+
+  it('pins the finish actions outside the scrolling explanation and keeps them keyboard-reachable', () => {
+    render(<CookingMode {...baseProps} ingredients={['salt']} instructions={['Add salt.']} onMarkCooked={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
+    const sheet = screen.getByRole('dialog', { name: 'Dinner’s ready' })
+    const body = sheet.querySelector('.cook-sheet-body')!
+    const actions = sheet.querySelector('.cook-actions')!
+    expect(sheet.classList.contains('cook-finish')).toBe(true)
+    expect(body.contains(actions)).toBe(false)
+    expect(body.textContent).toContain('Servings eaten')
+    for (const name of ['Keep cooking', 'Finish without saving', 'Mark cooked']) {
+      expect(within(actions as HTMLElement).getByRole('button', { name })).toBeTruthy()
+    }
+  })
+
+  it('keeps a failed save on the sheet, ties the message to the field and action, and refocuses retry', async () => {
+    const onMarkCooked = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined)
+    render(<CookingMode {...baseProps} ingredients={['salt']} instructions={['Add salt.']} onMarkCooked={onMarkCooked} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
+    fireEvent.change(screen.getByLabelText('Servings eaten'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Couldn’t save. Check your connection and try again.')
+    expect(screen.getByLabelText('Servings eaten').getAttribute('aria-describedby')).toBe(alert.id)
+    expect(screen.getByLabelText('Servings eaten').getAttribute('aria-invalid')).toBe('true')
+    const retry = screen.getByRole('button', { name: 'Mark cooked' })
+    expect(retry.getAttribute('aria-describedby')).toBe(alert.id)
+    await waitFor(() => expect(document.activeElement).toBe(retry))
+    // Recovery information is still on screen, the session was not ended and the entry is kept.
+    expect(baseProps.onClose).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Servings eaten') as HTMLInputElement).value).toBe('2')
+    fireEvent.click(retry)
+    await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledOnce())
+    expect(onMarkCooked).toHaveBeenCalledTimes(2)
+    expect(onMarkCooked).toHaveBeenLastCalledWith(2)
+  })
+
+  it('distinguishes an unavailable-nutrition failure from a connection failure', async () => {
+    const onMarkCooked = vi.fn().mockRejectedValue({ code: 'cook-event-nutrition-unavailable' })
+    render(<CookingMode {...baseProps} ingredients={['salt']} instructions={['Add salt.']} onMarkCooked={onMarkCooked} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Nutrition is unavailable/)
+    expect(screen.getByRole('button', { name: 'Finish without saving' })).toBeTruthy()
+  })
 })
 
 describe('step workspace', () => {
@@ -320,6 +367,52 @@ describe('step workspace', () => {
     press('Restart timer')
     press('Cancel timer')
     expect(screen.queryByRole('timer')).toBeNull()
+  })
+  it('keeps every countdown in a tray outside the scrolling steps, with a name and clock per timer', () => {
+    const long = 'Slow braised short rib ragù with hand rolled pappardelle and a very long recipe title '.repeat(3)
+    render(<CookingMode {...baseProps} title={long} ingredients={['1 apple']} instructions={['Wait 10 minutes.', 'Rest 5 minutes.']} />)
+    expect(screen.queryByRole('group', { name: /^Timers/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start 10m timer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next step' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start 5m timer' }))
+    const dialog = screen.getByRole('dialog', { name: 'Cooking mode' })
+    const tray = within(dialog).getByRole('group', { name: 'Timers, 2' })
+    // The tray is a sibling of the scroller, so scrolling steps or long titles cannot displace it.
+    expect(dialog.querySelector('.cook-scroll')!.contains(tray)).toBe(false)
+    expect(tray.parentElement).toBe(dialog)
+    expect(tray.nextElementSibling!.tagName).toBe('FOOTER')
+    expect(within(tray).getAllByRole('timer').map(el => el.textContent)).toEqual(['10:00', '5:00'])
+    for (const name of ['10m', '5m']) {
+      const row = within(tray).getByRole('group', { name })
+      expect(within(row).getByRole('button', { name: 'Pause timer' })).toBeTruthy()
+      expect(within(row).getByRole('button', { name: 'Cancel timer' })).toBeTruthy()
+    }
+    // Each control keeps a meaningful name and the Cooking Mode title stays in the scroller only.
+    expect(tray.textContent).not.toContain('Slow braised')
+    expect(dialog.querySelector('.cook-scroll')!.textContent).toContain('Slow braised')
+  })
+  it('lets one timer pause, resume and dismiss without touching its siblings', () => {
+    vi.useFakeTimers()
+    renderMode([], ['Wait 10 seconds. Wait 20 seconds.'])
+    fireEvent.click(screen.getByRole('button', { name: 'Start 10s timer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start 20s timer' }))
+    const first = screen.getByRole('group', { name: '10s' })
+    fireEvent.click(within(first).getByRole('button', { name: 'Pause timer' }))
+    act(() => vi.advanceTimersByTime(4000))
+    expect(within(first).getByRole('timer').textContent).toBe('0:10')
+    expect(within(screen.getByRole('group', { name: '20s' })).getByRole('timer').textContent).toBe('0:16')
+    expect(within(first).getByRole('button', { name: 'Resume timer' })).toBeTruthy()
+    fireEvent.click(within(first).getByRole('button', { name: 'Cancel timer' }))
+    expect(screen.getAllByRole('timer')).toHaveLength(1)
+    expect(screen.getByRole('group', { name: 'Timers, 1' })).toBeTruthy()
+  })
+  it('announces nothing live for a ticking countdown', () => {
+    vi.useFakeTimers()
+    renderMode([], ['Wait 10 seconds.'])
+    fireEvent.click(screen.getByRole('button', { name: 'Start 10s timer' }))
+    const tray = screen.getByRole('group', { name: 'Timers, 1' })
+    expect(tray.closest('[aria-live]')).toBeNull()
+    expect(tray.querySelector('[aria-live]')).toBeNull()
   })
   it('returns keyboard focus to the checklist trigger and moves it to a direct step', () => {
     renderMode(['1 apple'], ['Cut.', 'Serve.'])

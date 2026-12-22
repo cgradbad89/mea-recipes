@@ -1240,6 +1240,10 @@ function RecipeDetail({ id, initial, intent, consume }: {
       if (!owner && occurrence.current === submitted) occurrence.current = event
       throw error
     }
+    // The write is acknowledged: the shared History provider cached its read
+    // at sign-in, so ask it to read the server again. Refresh failures are
+    // published by the provider and never turn a saved cook into a failed one.
+    void refetchCookingHistory()
     // Navigation can unmount the dialog before acknowledgement. The owner
     // closure and session ID prevent a late success from ending a newer cook.
     if (open.id) cooking?.end(open.id)
@@ -1893,7 +1897,7 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
   saving: boolean, error: string, refresh?: () => Promise<void>,
 }) {
   const { user } = useAuth()
-  const { metas, refetchMetas } = useAppData()
+  const { metas, refetchMetas, refetchCookingHistory } = useAppData()
   const live = useRef(false)
   const [ask, setAsk] = useState<{ button: HTMLButtonElement, step: number }>()
   const [writing, setWriting] = useState(false)
@@ -1939,6 +1943,10 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
         if (previous.version === 2 && previous.dishes[slot].occurredAt === occurredAt) previous.dishes[slot].saved = true
         return previous
       })
+      // Only an acknowledged dish reaches this point, so a partial session
+      // shows exactly the dishes the server confirmed. A failed or unconfirmed
+      // save threw above and leaves History untouched.
+      void refetchCookingHistory()
     }
     const pending = submit(user.uid)
     writes.set(key, pending)

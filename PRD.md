@@ -99,9 +99,10 @@ for the December 21, 2026 scheduling and save recovery refinements.
 `6387ad1`. R10-03 and R10-04 are resolved. Accepted limitations: an unrelated concurrent
 automatic grocery addition may survive a rebuild (see §6), and a transaction already
 dispatched cannot be recalled after navigation or session retirement. **R11 remains deferred.**
-**R13 is the current corrective assignment** (History freshness, cooking timer visibility and
-recovery actions, private editor accessibility). Not committed until owner acceptance.
-No release is authorized.
+**R13 was accepted locally by John on December 22, 2026** (History freshness, cooking timer
+visibility and recovery actions, private editor accessibility). R10-05, R10-06, R10-07 and R10-08
+are resolved. R10-01 and R10-02 remain open with R11. R14 and R15 are not begun. No release is
+authorized.
 The December 20, 2026 R01C HTML exception
 covers Discover, the local chooser and empty-search handoff. Figma is unchanged. Discover
 requires sign-in. The default For you view uses the three provider groups, returned reasons
@@ -129,7 +130,7 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
 | Favorites | `/favorites` | Done | Redirects to `/recipes?collection=favorites` with shared list preferences. |
-| History | `/history` (`app/history/page.tsx`) | Done | Cooking history: 52-week heatmap, streaks, recent cooked weeks |
+| History | `/history` (`app/history/page.tsx`) | Done, R13 accepted locally | Cooking history: 52-week heatmap, streaks, recent cooked weeks. Refreshes without a reload after each acknowledged cook from recipe detail or Serve together |
 | Insights | `/insights` (`app/insights/page.tsx`) | Done | Analytics: cooked totals, avg rating, cuisine breakdown, spreadsheet-safe CSV export |
 | Nutrition | `/nutrition` (`app/nutrition/page.tsx`) | Done | Two tabs: **Today** (six countdown goal rings w/ floor/ceiling colour logic, meal-grouped log w/ inline edit-servings + delete, **day navigation** — back/forward arrows + "Today" jump on a `viewedDate`; back unbounded, forward past today allowed; logging while viewing another day writes to THAT day (noon-anchored via `LogFoodSheet` `logDate`); pace markers apply only to the actual current day (past=fully elapsed, future=not started); unknown/missing `meal` renders in a distinct **Uncategorized** section, never filed under Dinner) and **Insights** (`components/InsightsTab.tsx` — range selector week/month/YTD/custom, compounding goal attainment pro-rated to elapsed days via reused `GoalRing`, recharts macro-composition donut + persistent six-nutrient list, **two independent multi-select filters** (`selectedMacros: Set<'protein_g'|'carbs_g'|'fat_g'|'fiber_g'|'sugar_g'>` via donut slice / nutrient row, `selectedMeals: Set<Meal>` via Breakfast/Lunch/Dinner/Snack chips; both reset on period change, cleared together by "Clear filters") — meal selection RECOMPUTES the donut, centre calories, grams and %-of-calories from matching entries only; macro selection is highlight-only there. **Sortable all-entries table** below the chart (Name/Meal/Date + six macros) HARD-FILTERS on both: meals OR'd within the set, macros AND'd across selections (row must carry every selected macro > 0g); default sort date-desc, or sum-of-selected-macros desc while any macro is selected; all selected macro columns highlight; distinct "no entries match the selected filters" state; inline row expand w/ recipe link, 50-row pages via Show more — derived from the already-fetched `entries`, no new query. Top-level goal rings stay on the FULL period regardless of filters. **Nutrient-trend stacked bar chart** between the composition tile and the table (recharts `BarChart`): sums from the meal-filtered entries — `selectedMacros` picks the SERIES, never the entries, so the macro AND-filter does NOT apply here (deliberately unlike the table); Mode A (no macro selected) stacks protein/carbs/fat as kcal, Mode B stacks only the selected macros as grams in canonical order; bucket size from the range's actual span (≤14d daily, 15–90d weekly Mon-start, >90d monthly), every bucket in range rendered including empty ones; separate `CHART_COLORS` map (fiber lime, sugar violet) kept out of `MACRO_COLORS` because that map doubles as the energy-macro test in the nutrient list. Empty/sparse states). Last imported MyFitnessPal diary date and a dismissible warning after three Eastern diary days without a new entry. Header hosts persistent "＋ Log food" (`LogFoodSheet`) + "Goals" (`GoalsModal`). Hand-built SVG rings (`components/GoalRing.tsx`); recharts powers the Insights donut |
 
@@ -2052,9 +2053,51 @@ retained as historical data and are not modified or deleted by this app.
     review and re-entry of servings. Ending stops timers and leaves submitted writes in flight.
     No new route, database schema, history writer, independent log, finish note or API contract.
 
+30. **R13 History freshness, cooking usability and editor labels (accepted locally, December 22, 2026).** R13 changes no route, collection, rule, index, dependency or persisted type.
+    - *History freshness (R10-05).* `AppDataProvider` reads `weekPlans` once per auth session. Plan
+      already called `refetchCookingHistory` after its own writes. Recipe detail now calls it after an
+      acknowledged `logCookEvent`: single-recipe `markCooked` and each Serve together dish in
+      `saveDish`, including a retry or a duplicate acknowledgement. A failed or unconfirmed save
+      throws first and never refreshes. A partial session therefore shows only dishes the server
+      confirmed. The refresh is not awaited and its failure is published by the provider; it never turns a
+      saved cook into a failed one. The existing session and request guards still discard a refresh
+      started under a retired account. A save already dispatched cannot be recalled and persists for
+      its owner only. Deterministic cook IDs keep repeats and retries from creating second entries.
+    - *Countdowns (R10-06).* Every timer renders in a `.cook-timers` tray between the step scroller and
+      the footer, so long titles and enlarged text cannot push a deadline off screen. Each row keeps its
+      full group name (`Dish N · title · label`), a clamped visible name, dish title and clock, plus
+      Pause or Resume and Cancel or Dismiss. The tray caps at the smaller of 38% of the viewport height
+      and 18rem and scrolls internally, in two columns from 600px. No timer feature, alarm or
+      background execution changed. Countdowns still carry no live-region announcement.
+    - *Finish and recovery sheets (R10-07).* In Dinner’s ready, `.cook-sheet-body` scrolls and
+      `.cook-actions` stays pinned. At heights of 420px or less the whole sheet scrolls and the action row
+      sticks to its bottom edge. Serve together
+      states one outcome once an attempt settles: both saved, one of two saved, or nothing saved. It is not
+      shown while saving. Each dish error and the single-dish error are tied to the servings field and
+      the retry action by `aria-describedby`. Focus returns to the retry or Done action after an attempt.
+      Retry still submits only unsaved dishes. Close, resume and ownership checks are unchanged.
+    - *Private editor labels (R10-08).* Every `RecipeEditModal` field has a native `label for` bound
+      through `useId`, so two instances never share IDs. Personal fields are described by the personal
+      scope line, and the shared default servings field by its own help text. A non-positive servings entry
+      shows a message tied to the field. Saving still ignores it. `RecipeDraftFields` is unchanged.
+    - *Verification.* Nine real-emulator tests (`tests/historyFreshnessPersistence.test.tsx`) cover single
+      and Serve together completion, failure, partial save, retry, Undo, duplicate clicks, account
+      isolation and a late dispatched save, with independent server readback. Connected Chromium and
+      Firefox runs against a disposable emulator checked detail to Cook to History, Serve together, partial
+      save, retry and History, long-title timers and the private editor at 320, 390, 768, 840, 841 and 1440
+      CSS pixels, two short landscape sizes and 200% root text. These are desktop engines at CSS widths, not
+      a physical device or a phone engine. At 568x320 with four timers the tray shows one row at a time and
+      scrolls; every timer stays reachable and the step controls stay on screen.
+
 ---
 
 ## Section 6 — Known Sharp Edges
+
+- **R13 History refresh is explicit.** The provider does not subscribe to `weekPlans`. Any new path that
+  changes cooked state must call `refetchCookingHistory` only after the write is acknowledged. A tab that
+  completes a cook elsewhere stays stale until its own refresh or reload. Four or more simultaneous
+  timers at 200% text scroll inside the tray rather than all appearing at once. The tray and pinned
+  actions were measured in desktop engines at CSS widths only, not on physical devices.
 
 - **R09/R09A partial schedules and saves.** A denied read or source change can block the pair. Keep
   progress for retry or explicit discard. Check equipment and hands-on overlap independently of the
@@ -3197,7 +3240,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | R10 comprehensive redesign audit | — | Completed locally | R10-03 and R10-04 resolved by R12. R10-05, R10-06, R10-08 and the cooking recovery visibility finding assigned to R13. R10-01 and R10-02 remain open with R11. No release authorization. |
 | R11 Nutrition isolation | — | Deferred by John | Current single-user assumption. R10-01 and R10-02 remain unresolved. |
 | R12 Plan and Grocery rebuild integrity | — | Accepted locally by John December 22, 2026 | Continuing R01C HTML exception. Shared review, lifecycle and transaction checks in §5.11. See §6 for collection membership and dispatch limits. Accepted limitations: unrelated concurrent automatic additions, and dispatched transactions cannot be recalled. No release. |
-| R13 History freshness, cooking usability and editor accessibility | — | In progress, unstaged for owner review | Continuing R01C HTML exception. R10-05, R10-06, cooking recovery visibility and R10-08. Not committed. R14 and R15 not begun; independent release audit remains scheduled for R15. |
+| R13 History freshness, cooking usability and editor accessibility | — | Accepted locally by John December 22, 2026 | Continuing R01C HTML exception. R10-05, R10-06, R10-07 (cooking recovery visibility) and R10-08 each addressed and verified as described in §5 item 30. Committed locally, not pushed. R14 and R15 not begun; independent release audit remains scheduled for R15. |
 | Grocery reconciliation decisions | — | Deferred | Decide selective per-recipe inclusion and per-change plan application separately from partial purchase tracking and purchase-preserving reconciliation. These require product rules and a persistence contract. |
 | R04 Add recipe, import and review queue | — | Accepted locally December 20, 2026 | R01C HTML exception December 20, 2026. Includes Generate handoff, private draft review and cleanup-only retry. No persistence or parser changes. |
 | Manual recipe creation | High | Done for approved supported-content contract | Third Add Recipe entry method, shared queue row editor, deterministic methods, content-loss publication gate, numeric servings forwarding and optional preparation fallback. Approved November 29, 2026; see `docs/design/manual-recipe-creation/implementation.md`. |

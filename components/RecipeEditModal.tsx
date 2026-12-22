@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useId, useState, useEffect, useMemo, useRef } from 'react'
 import { X, Save, RotateCcw, Loader2, Check } from 'lucide-react'
 import { saveRecipeMeta } from '@/lib/userdata'
 import { updateRecipeServings } from '@/lib/recipes'
@@ -28,6 +28,12 @@ interface Props {
 export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutritionSaved }: Props) {
   const { user } = useAuth()
   const overrides = meta?.overrides || {}
+  // Stable, instance-unique IDs bind each visible label, instruction and message to
+  // its control, so two editors (or a remount) can never cross-wire their fields.
+  const uid = useId()
+  const fieldId = (name: string) => `${uid}-${name}`
+  const titleId = fieldId('dialog-title')
+  const scopeId = fieldId('scope')
 
   // ─── Nutrition / servings ────────────────────────────────────────────────
   const nutrition = recipe.nutrition
@@ -39,6 +45,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   )
   const parsedServings = Number(servingsInput)
   const servingsValid = servingsInput.trim() !== '' && Number.isFinite(parsedServings) && parsedServings > 0
+  const servingsInvalid = servingsInput.trim() !== '' && !servingsValid
   // Live per-serving preview, recomputed from the durable whole-recipe total.
   const previewPerServing = hasTotal && servingsValid
     ? perServingFromTotal(nutrition!.total, parsedServings)
@@ -226,7 +233,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
 
   return (
     <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 bg-ink/80 backdrop-blur-sm animate-fade-in">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="edit-recipe-title" onKeyDown={e => {
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={scopeId} onKeyDown={e => {
         if (e.key === 'Escape') { e.preventDefault(); handleClose(); return }
         if (e.key !== 'Tab') return
         const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]'))
@@ -236,8 +243,8 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
       }} className="bg-surface border border-border rounded-2xl w-full max-w-2xl max-w-[calc(100vw-2rem)] max-h-[90vh] overflow-y-auto animate-slide-up">
         <div className="flex items-center justify-between p-5 border-b border-border">
           <div>
-            <h2 id="edit-recipe-title" className="font-display text-2xl text-cream font-light">Edit Recipe</h2>
-            <p className="text-faint text-xs font-body mt-0.5">
+            <h2 id={titleId} className="font-display text-2xl text-cream font-light">Edit Recipe</h2>
+            <p id={scopeId} className="text-faint text-xs font-body mt-0.5">
               Changes are personal — the shared recipe stays the same for other users
             </p>
           </div>
@@ -250,19 +257,19 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
           <fieldset disabled={saving || resetting || resetSaved || saveSuccess} className="space-y-4">
           {/* Title */}
           <div>
-            <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Title</label>
-            <input value={title} onChange={e => setTitle(e.target.value)} className="input-field" />
+            <label htmlFor={fieldId('title')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Title</label>
+            <input id={fieldId('title')} aria-describedby={scopeId} value={title} onChange={e => setTitle(e.target.value)} className="input-field" />
           </div>
 
           {/* Cuisine + Category */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cuisine</label>
-              <input value={cuisine} onChange={e => setCuisine(e.target.value.toLowerCase())} className="input-field" placeholder="e.g. italian" />
+              <label htmlFor={fieldId('cuisine')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cuisine</label>
+              <input id={fieldId('cuisine')} aria-describedby={scopeId} value={cuisine} onChange={e => setCuisine(e.target.value.toLowerCase())} className="input-field" placeholder="e.g. italian" />
             </div>
             <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Category</label>
-              <select value={category} onChange={e => setCategory(e.target.value)} className="input-field">
+              <label htmlFor={fieldId('category')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Category</label>
+              <select id={fieldId('category')} aria-describedby={scopeId} value={category} onChange={e => setCategory(e.target.value)} className="input-field">
                 <option value="" disabled>Select category</option>
                 {category && !categoryIsCanonical && (
                   <option value={category}>Legacy / unresolved: {category}</option>
@@ -274,8 +281,8 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
 
           {/* Image URL */}
           <div>
-            <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Image URL</label>
-            <input value={imageURL} onChange={e => setImageURL(e.target.value)} className="input-field" placeholder="https://..." />
+            <label htmlFor={fieldId('image')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Image URL</label>
+            <input id={fieldId('image')} aria-describedby={scopeId} value={imageURL} onChange={e => setImageURL(e.target.value)} className="input-field" placeholder="https://..." />
           </div>
           {imageURL && (
             <img src={imageURL} alt="" className="w-full aspect-video object-cover rounded-xl"
@@ -285,12 +292,12 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
           {/* Prep + Cook time */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Prep time</label>
-              <input value={prepTime} onChange={e => setPrepTime(e.target.value)} className="input-field" placeholder="e.g. 15 min" />
+              <label htmlFor={fieldId('prep')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Prep time</label>
+              <input id={fieldId('prep')} aria-describedby={scopeId} value={prepTime} onChange={e => setPrepTime(e.target.value)} className="input-field" placeholder="e.g. 15 min" />
             </div>
             <div>
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cook time</label>
-              <input value={cookTime} onChange={e => setCookTime(e.target.value)} className="input-field" placeholder="e.g. 30 min" />
+              <label htmlFor={fieldId('cook')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">Cook time</label>
+              <input id={fieldId('cook')} aria-describedby={scopeId} value={cookTime} onChange={e => setCookTime(e.target.value)} className="input-field" placeholder="e.g. 30 min" />
             </div>
           </div>
 
@@ -299,20 +306,24 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
               size" control on the detail page, which only affects this user. */}
           {hasNutrition && (
             <div className="border-t border-border pt-4">
-              <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">
+              <label htmlFor={fieldId('servings')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">
                 Recipe default servings · shared
               </label>
-              <p className="text-faint/80 text-[11px] font-body mb-2 -mt-0.5">
+              <p id={fieldId('servings-help')} className="text-faint/80 text-[11px] font-body mb-2 -mt-0.5">
                 Corrects the recipe&apos;s real default for everyone. To change just your
                 own per-serving view, use “Your nutrition yield” on the recipe page.
               </p>
               <div className="flex items-center gap-3">
                 <input
+                  id={fieldId('servings')}
                   type="number"
                   min={1}
                   step={1}
                   inputMode="numeric"
                   value={servingsInput}
+                  aria-describedby={[fieldId('servings-help'), servingsInvalid && fieldId('servings-error'),
+                    !hasTotal && fieldId('servings-total')].filter(Boolean).join(' ')}
+                  aria-invalid={servingsInvalid || undefined}
                   onChange={e => setServingsInput(e.target.value)}
                   className="input-field w-32"
                   placeholder="e.g. 4"
@@ -321,9 +332,14 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
                   <span className="text-faint text-xs font-body">{servingSizeLabel(parsedServings)}</span>
                 )}
               </div>
+              {servingsInvalid && (
+                <p id={fieldId('servings-error')} className="text-red-400 text-xs font-body mt-2">
+                  Enter a servings count above 0, or clear the field to leave it unchanged.
+                </p>
+              )}
 
               {!hasTotal && (
-                <p className="text-amber/70 text-xs font-body mt-2">
+                <p id={fieldId('servings-total')} className="text-amber/70 text-xs font-body mt-2">
                   No whole-recipe total stored — saving updates the servings count, but per-serving
                   values can&apos;t be recomputed.
                 </p>
@@ -354,10 +370,10 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
 
           {/* Content */}
           <div>
-            <label className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">
+            <label htmlFor={fieldId('content')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">
               Ingredients &amp; Instructions
             </label>
-            <textarea value={content} onChange={e => setContent(e.target.value)} rows={12} className="input-field resize-none text-xs leading-relaxed" />
+            <textarea id={fieldId('content')} aria-describedby={scopeId} value={content} onChange={e => setContent(e.target.value)} rows={12} className="input-field resize-none text-xs leading-relaxed" />
           </div>
 
           <CookingMethodPicker value={effectiveMethods} onChange={changeCookingMethods}

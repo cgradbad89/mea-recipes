@@ -471,6 +471,77 @@ it.each([0, 1])('locks successes and retries only failed slot %i after midnight'
   expect(stored().dishes.every(d => d.saved)).toBe(true)
 })
 
+it('states complete, partial and unsaved outcomes distinctly and keeps the actions beside them', async () => {
+  mock.mark.mockRejectedValue({ code: 'permission-denied' })
+  await launch()
+  click('Finish cooking')
+  const sheet = screen.getByRole('dialog', { name: 'Dinner’s ready' })
+  expect(sheet.querySelector('.cook-outcome')).toBeNull()
+  click('Mark cooked')
+  await screen.findByText('Nothing saved yet.')
+  expect(sheet.querySelector('.cook-outcome')!.getAttribute('data-outcome')).toBe('unsaved')
+  mock.mark.mockImplementation(async (_, input) => { if (input.recipeId === 'chicken') throw new Error('offline') })
+  click('Mark cooked')
+  await screen.findByText('1 of 2 dishes saved. The other is not saved yet.')
+  expect(sheet.querySelector('.cook-outcome')!.getAttribute('data-outcome')).toBe('partial')
+  const retry = button('Retry unsaved dish')
+  expect(sheet.querySelector('.cook-sheet-body')!.contains(retry)).toBe(false)
+  expect(sheet.querySelector('.cook-actions')!.contains(retry)).toBe(true)
+  expect(retry.getAttribute('aria-describedby')).toBe(sheet.querySelector('.cook-outcome')!.id)
+  mock.mark.mockResolvedValue(undefined)
+  click('Retry unsaved dish')
+  await screen.findByText('Both dishes saved.')
+  expect(sheet.querySelector('.cook-outcome')!.getAttribute('data-outcome')).toBe('complete')
+  expect(button('Done').getAttribute('aria-describedby')).toBe(sheet.querySelector('.cook-outcome')!.id)
+})
+it('ties each dish’s failure to its own servings field and returns focus to retry', async () => {
+  mock.mark.mockImplementation(async (_, input) => { if (input.recipeId === 'rice') throw { code: 'permission-denied' } })
+  await launch()
+  click('Finish cooking')
+  click('Mark cooked')
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toMatch(/Permission denied/)
+  const failed = screen.getByLabelText<HTMLInputElement>('Servings eaten · Jasmine Rice')
+  expect(failed.getAttribute('aria-describedby')).toBe(alert.id)
+  expect(failed.getAttribute('aria-invalid')).toBe('true')
+  expect(screen.queryByLabelText('Servings eaten · Thai Basil Chicken')).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(button('Retry unsaved dish')))
+  // The sheet stays open with recovery information until the cook chooses to leave.
+  expect(screen.getByRole('dialog', { name: 'Dinner’s ready' })).toBeTruthy()
+  expect(screen.getByText('Saved')).toBeTruthy()
+})
+it('keeps every dish’s countdown, name and controls in the tray while titles are long', async () => {
+  const original = recipes.map(row => ({ ...row }))
+  const long = ' with a very long descriptive title that keeps going and going'.repeat(3)
+  recipes[0] = { ...recipes[0], title: chicken.title + long } as Recipe
+  recipes[1] = { ...recipes[1], title: rice.title + long } as Recipe
+  try {
+    await launch()
+    click('Next step')
+    click('Start 20m timer')
+    click(recipes[0].title)
+    click('Step 3')
+    click('Start 6m timer')
+    const tray = mode().getByRole('group', { name: 'Timers, 2' })
+    expect(screen.getByRole('dialog', { name: 'Cooking mode' }).querySelector('.cook-scroll')!.contains(tray)).toBe(false)
+    const rows = within(tray).getAllByRole('group')
+    expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
+      expect.stringMatching(/^Dish 1 · Jasmine Rice with a very long.* · 20m$/),
+      expect.stringMatching(/^Dish 2 · Thai Basil Chicken with a very long.* · 6m$/),
+    ])
+    for (const row of rows) {
+      expect(within(row).getByRole('timer').textContent).toMatch(/^\d+:\d\d$/)
+      expect(within(row).getByRole('button', { name: 'Pause timer' })).toBeTruthy()
+      expect(within(row).getByRole('button', { name: 'Cancel timer' })).toBeTruthy()
+    }
+    expect(within(rows[0]).getByText('Dish 1 · 20m')).toBeTruthy()
+    expect(within(rows[1]).getByText('Dish 2 · 6m')).toBeTruthy()
+    // Dismissing one dish’s timer leaves the other dish’s identity and state intact.
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Cancel timer' }))
+    expect(stored().dishes.map(d => d.timers.length)).toEqual([0, 1])
+    expect(within(mode().getByRole('group', { name: 'Timers, 1' })).getByText('Dish 2 · 6m')).toBeTruthy()
+  } finally { recipes.splice(0, 2, ...original as Recipe[]) }
+})
 it('uses initial submission wording for a dish previously omitted from review', async () => {
   const instant = new Date(2026, 11, 21, 17).getTime()
   vi.spyOn(Date, 'now').mockReturnValue(instant)
@@ -719,7 +790,8 @@ describe('disposable Firestore transaction readback', () => {
       expect((await getDocsFromServer(logs)).empty).toBe(true)
       change('Servings eaten · Thai Basil Chicken', '2')
       click('Mark cooked')
-      await screen.findByText('Done')
+      // Two real emulator transactions: allow for load when the whole suite runs in parallel.
+      await screen.findByText('Done', undefined, { timeout: 8000 })
       expect(mock.mark).toHaveBeenCalledTimes(2)
       expect(await actual.logCookEvent('A', { ...mock.mark.mock.calls[0][1], servingsEaten: 5 })).toMatchObject({ duplicate: true })
       const entries = await getDocsFromServer(logs)
