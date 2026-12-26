@@ -16,7 +16,7 @@
 // track; unsupported ones simply don't render (iOS Safari often has none).
 // A read stops the camera and resolves via lookupBarcode (/api/barcode-lookup).
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import {
   X, Search, Star, Bookmark, Loader2, Check, ChefHat, PencilLine, ScanBarcode, CameraOff, SearchX,
   Flashlight, ZoomIn, ZoomOut,
@@ -178,9 +178,9 @@ function ServingLines({ ctx }: { ctx: ServingContext }) {
 
 function MacroGrid({ macros }: { macros: NutritionMacros }) {
   return (
-    <div className="grid grid-cols-3 gap-x-4 gap-y-1.5">
+    <div className="nutrition-macros grid gap-x-4 gap-y-1.5">
       {NUTRIENTS.map(n => (
-        <div key={n.key} className="flex items-baseline justify-between gap-2">
+        <div key={n.key} className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-faint text-[11px] font-body">{n.label}</span>
           <span className="text-cream text-xs font-body font-medium">
             {formatNutrient(n.key, macros[n.key])}{n.unit}
@@ -213,8 +213,31 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   onClose: () => void
   onLogged?: () => void
 }) {
-  const { user } = useAuth()
-  const dialogRef = useDialogFocus(onClose)
+  const { user, loading } = useAuth()
+  const [owner, setOwner] = useState(() => loading ? null : user?.uid)
+  if (owner && (loading || user?.uid !== owner)) setOwner(null)
+  if (!owner || loading || user?.uid !== owner) return null
+  return <LogFoodForm user={user} logDate={logDate} onClose={onClose} onLogged={onLogged} />
+}
+
+function LogFoodForm({ user, logDate, onClose, onLogged }: {
+  user: NonNullable<ReturnType<typeof useAuth>['user']>
+  logDate?: Date
+  onClose: () => void
+  onLogged?: () => void
+}) {
+  const { uid } = user
+  const active = useRef<symbol | null>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const close = () => {
+    if (!active.current) return
+    active.current = null
+    onClose()
+  }
+  const dialogRef = useDialogFocus(close)
+  // Token refresh can replace the user object without retiring this form.
+  const tokenOwner = useRef(user)
+  useLayoutEffect(() => { tokenOwner.current = user }, [user])
   const [mode, setMode] = useState<Mode>('saved')
 
   // shared entry fields — servings is the canonical multiplier; grams is an
@@ -271,6 +294,9 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
 
   // optional camera capabilities — feature-detected per track in
   // initTrackCapabilities; a missing capability means its control never renders
+  const probeTimer = useRef<number | undefined>(undefined)
+  const tapTimer = useRef<number | undefined>(undefined)
+  const focusTimer = useRef<number | undefined>(undefined)
   const [scanFlash, setScanFlash] = useState(false)    // brief green "got it" before lookup
   const [zoomCaps, setZoomCaps] = useState<ZoomRange | null>(null)
   const [zoomVal, setZoomVal] = useState(1)
@@ -290,39 +316,57 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   const [historyLoaded, setHistoryLoaded] = useState(false)   // gate so the empty state doesn't flash
   const [savedQuery, setSavedQuery] = useState('')            // Saved-tab filter over the merged history
 
-  useEffect(() => {
-    if (!user) return
+  const favoritesSeq = useRef(0)
+  useLayoutEffect(() => {
+    const instance = Symbol()
+    active.current = instance
+    const seq = ++favoritesSeq.current
     Promise.allSettled([
-      getRecents(user.uid, 30).then(setRecents),
-      getSavedFoods(user.uid).then(setFavorites),
-    ]).then(() => setHistoryLoaded(true))
-  }, [user])
+      getRecents(uid, 30).then(rows => {
+        if (active.current === instance) setRecents(rows)
+      }),
+      getSavedFoods(uid).then(rows => {
+        if (active.current === instance && seq === favoritesSeq.current) setFavorites(rows)
+      }),
+    ]).then(() => {
+      if (active.current === instance) setHistoryLoaded(true)
+    })
+    return () => {
+      active.current = null
+      window.clearTimeout(closeTimer.current)
+    }
+  }, [uid])
 
-
-
-  // debounced USDA lookup (mode 1)
-  useEffect(() => {
-    if (mode !== 'search' || !user) return
+  // Invalidate even when the next query is short, prefilled, or in another mode.
+  useLayoutEffect(() => {
+    const seq = ++lookupSeq.current
+    if (mode !== 'search' || !active.current) return
     if (skipNextLookup.current) { skipNextLookup.current = false; return }
     const q = query.trim()
     setResult(null); setLookupError(''); setStarred(false)
     if (q.length < 2) { setLookupLoading(false); return }
+    const request = new AbortController()
+    const instance = active.current
+    const current = () => active.current === instance && seq === lookupSeq.current && !request.signal.aborted
     setLookupLoading(true)
-    const seq = ++lookupSeq.current
     const t = setTimeout(async () => {
+      if (!current()) return
       try {
-        const token = await user.getIdToken()
+        const token = await tokenOwner.current.getIdToken()
+        if (!current()) return
         const res = await fetch('/api/nutrition-lookup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ type: 'food', name: q }),
+          signal: request.signal,
         })
-        if (seq !== lookupSeq.current) return   // stale response — a newer query is in flight
+        if (!current()) return
         if (!res.ok) {
           const d = await res.json().catch(() => ({}))
           throw new Error(d.error || 'Lookup failed')
         }
         const data = await res.json()
+        if (!current()) return
         setResult({
           name: data.name || q,
           nutrition: data.nutrition,
@@ -332,13 +376,16 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
           aiProvenance: data.aiProvenance,
         })
       } catch (e: any) {
-        if (seq === lookupSeq.current) setLookupError(e?.message || 'Lookup failed — try manual entry')
+        if (current()) setLookupError(e?.message || 'Lookup failed — try manual entry')
       } finally {
-        if (seq === lookupSeq.current) setLookupLoading(false)
+        if (current()) setLookupLoading(false)
       }
     }, 500)
-    return () => clearTimeout(t)
-  }, [query, mode, user])
+    return () => {
+      clearTimeout(t)
+      request.abort()
+    }
+  }, [query, mode])
 
   // ── scan mode: camera + decode lifecycle ──────────────────────────────────
 
@@ -348,6 +395,9 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   // decode-confirmation flash uses to hold the last frame on screen.
   const releaseCamera = (keepFrame = false) => {
     scanGen.current++
+    window.clearTimeout(probeTimer.current)
+    window.clearTimeout(tapTimer.current)
+    window.clearTimeout(focusTimer.current)
     if (scanLoopRef.current !== null) {
       window.clearInterval(scanLoopRef.current)
       scanLoopRef.current = null
@@ -371,13 +421,20 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   // Lookup half — shared by camera reads (after the confirmation flash) and
   // the typed-barcode fallback.
   const runBarcodeLookup = async (code: string) => {
+    const instance = active.current
+    if (!instance) return
+    const gen = scanGen.current
+    const current = () => active.current === instance && scanGen.current === gen
     if (videoRef.current) videoRef.current.srcObject = null   // drop the frozen flash frame
     setScanCode(code)
     setScanStatus('looking_up')
-    if (!user) return
+    setScanHit(null)
+    setScanStarred(false)
     try {
-      const token = await user.getIdToken()
+      const token = await tokenOwner.current.getIdToken()
+      if (!current()) return
       const data = await lookupBarcode(code, token)
+      if (!current()) return
       if (data.found) {
         setScanHit(data)
         setScanStatus('hit')
@@ -385,6 +442,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
         setScanStatus('miss')
       }
     } catch (e: any) {
+      if (!current()) return
       setScanMessage(e?.message || 'Lookup failed')
       setScanStatus('error')
     }
@@ -392,6 +450,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
 
   // Typed-barcode path — no camera necessarily involved; straight to lookup.
   const onBarcodeDetected = (code: string) => {
+    if (!active.current) return
     stopCamera()
     runBarcodeLookup(code)
   }
@@ -467,7 +526,9 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
     const next = !torchOn
     setTorchOn(next)
     try {
-      track.applyConstraints({ advanced: [{ torch: next }] }).catch(() => setTorchOn(!next))
+      track.applyConstraints({ advanced: [{ torch: next }] }).catch(() => {
+        if (trackRef.current === track) setTorchOn(!next)
+      })
     } catch { setTorchOn(!next) }
   }
 
@@ -478,7 +539,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
     const g = coverGeometry(video)
     if (!g) return
     setTapPoint({ x: ((clientX - g.rect.left) / g.rect.width) * 100, y: ((clientY - g.rect.top) / g.rect.height) * 100 })
-    window.setTimeout(() => setTapPoint(null), 700)
+    window.clearTimeout(tapTimer.current)
+    tapTimer.current = window.setTimeout(() => setTapPoint(null), 700)
     const advanced: any[] = []
     if (focusCapsRef.current.poi) {
       // tap → normalized frame coords (inverse of the object-cover crop)
@@ -492,7 +554,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
     if (focusCapsRef.current.single && focusCapsRef.current.continuous) {
       // settle back so the next reposition refocuses on its own
       const gen = scanGen.current
-      window.setTimeout(() => {
+      window.clearTimeout(focusTimer.current)
+      focusTimer.current = window.setTimeout(() => {
         if (gen !== scanGen.current) return
         try { (trackRef.current as any)?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}) } catch { /* fine */ }
       }, 2500)
@@ -562,6 +625,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
         audio: false,
       })
     } catch (e: any) {
+      if (gen !== scanGen.current) return
       setScanMessage(e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError'
         ? 'No camera found on this device.'
         : 'Camera access needed to scan.')
@@ -587,7 +651,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
     trackRef.current = track
     if (track) {
       initTrackCapabilities(track)
-      window.setTimeout(() => {
+      probeTimer.current = window.setTimeout(() => {
         if (gen === scanGen.current && trackRef.current) initTrackCapabilities(trackRef.current)
       }, 700)
     }
@@ -665,9 +729,9 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
 
   // Start on entering Scan (or on rescan bump); stop on mode switch, sheet
   // close (unmount), or session bump — the cleanup runs in all three.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (mode !== 'scan') return
-    startScanner()
+    void startScanner()
     return stopCamera
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, scanSession])
@@ -834,7 +898,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
   )
 
   const handleConfirm = async () => {
-    if (!user || !canConfirm || savingRef.current) return
+    const instance = active.current
+    if (!instance || !canConfirm || savingRef.current) return
     const entryId = entryIdRef.current ?? crypto.randomUUID()
     entryIdRef.current = entryId
     savingRef.current = true
@@ -847,7 +912,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
     const date = resolveEntryDate(logDate)
     try {
       if (mode === 'search' && result) {
-        await addLogEntry(user.uid, {
+        await addLogEntry(uid, {
           meal, type: 'quick_food', is_cook_event: false, recipe_id: null,
           name: result.name, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(result.nutrition, mult), source: result.source, date,
@@ -855,13 +920,13 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
         }, entryId)
       } else if (mode === 'recipes' && selectedRecipe && selectedRecipePer) {
         // leftover/eat-a-serving path: log only — plan & cooked state untouched
-        await addLogEntry(user.uid, {
+        await addLogEntry(uid, {
           meal, type: 'recipe', is_cook_event: false, recipe_id: selectedRecipe.id,
           name: selectedRecipe.title, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(selectedRecipePer, mult), source: 'recipe', date,
         }, entryId)
       } else if (mode === 'manual' && manualPerServing) {
-        await addLogEntry(user.uid, {
+        await addLogEntry(uid, {
           meal, type: 'manual', is_cook_event: false, recipe_id: null,
           name: manualName.trim(), servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(manualPerServing, mult), source: 'manual', date,
@@ -869,42 +934,51 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
       } else if (mode === 'scan' && scanHit) {
         // per_100g items scale by grams/100 (grams-only entry); per_serving by the
         // servings (or grams ÷ serving grams) multiplier — both land here as `mult`.
-        await addLogEntry(user.uid, {
+        await addLogEntry(uid, {
           meal, type: 'quick_food', is_cook_event: false, recipe_id: null,
           name: scanHit.name, servings_eaten: mult, amount_label: amount.label,
           nutrition: scaleMacros(scanHit.nutrition, mult), source: scanHit.source, date,
         }, entryId)
       }
+      if (active.current !== instance) return
       setLoggedOk(true)
+      closeTimer.current = window.setTimeout(close, 700)
       onLogged?.()
-      setTimeout(onClose, 700)
     } catch {
+      if (active.current !== instance) return
       setSaveError("Couldn't save the entry — try again.")
       savingRef.current = false
       setSaving(false)
     }
   }
 
-  const handleStar = async () => {
-    if (!user || !result || starred) return
-    try {
-      await saveFavorite(user.uid, {
-        name: result.name,
-        nutrition: result.nutrition,
-        source: result.source,
-        ...(result.aiProvenance ? { ai_provenance: result.aiProvenance } : {}),
-      })
-      setStarred(true)
-      getSavedFoods(user.uid).then(setFavorites).catch(() => {})
-    } catch { /* non-fatal */ }
-  }
+  // The star and its readback belong to this exact selection. An older
+  // readback also cannot replace the results of a newer favorite save.
+  const selection = mode === 'search' ? result : mode === 'scan' ? scanHit : null
+  const activeSelection = useRef<typeof selection>(null)
+  useLayoutEffect(() => {
+    activeSelection.current = selection
+    return () => { activeSelection.current = null }
+  }, [selection])
 
-  const handleScanStar = async () => {
-    if (!user || !scanHit || scanStarred) return
+  const handleStar = async () => {
+    const instance = active.current
+    if (!instance || !selection || activeSelection.current !== selection ||
+        (mode === 'scan' ? scanStarred : starred)) return
+    const current = () => active.current === instance && activeSelection.current === selection
     try {
-      await saveFavorite(user.uid, { name: scanHit.name, nutrition: scanHit.nutrition, source: scanHit.source })
-      setScanStarred(true)
-      getSavedFoods(user.uid).then(setFavorites).catch(() => {})
+      await saveFavorite(uid, {
+        name: selection.name,
+        nutrition: selection.nutrition,
+        source: selection.source,
+        ...('aiProvenance' in selection && selection.aiProvenance ? { ai_provenance: selection.aiProvenance } : {}),
+      })
+      if (!current()) return
+      if (mode === 'scan') setScanStarred(true)
+      else setStarred(true)
+      const seq = ++favoritesSeq.current
+      const rows = await getSavedFoods(uid)
+      if (active.current === instance && seq === favoritesSeq.current) setFavorites(rows)
     } catch { /* non-fatal */ }
   }
 
@@ -931,6 +1005,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
       })
       return
     }
+    setStarred(false)
     skipNextLookup.current = true
     setMode('search')
     setQuery(item.name)
@@ -966,13 +1041,13 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
 
   return (
     <div className="nutrition-dialog fixed inset-0 z-[95] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={onClose} />
+      <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={close} />
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="log-food-title" className="relative w-full max-w-2xl bg-surface border border-border rounded-3xl max-h-[88vh] flex flex-col overflow-hidden animate-fade-in">
         {/* header */}
         <div className="shrink-0 px-5 pt-4 pb-3 flex items-center justify-between border-b border-border">
           <h2 id="log-food-title" className="font-display text-2xl text-cream font-light">Log food</h2>
           <button
-            onClick={onClose}
+            onClick={close}
             aria-label="Close"
             className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
           >
@@ -983,7 +1058,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {/* mode pills — five tabs; the icon stacked over a small label keeps
               every column tappable and the labels legible on a narrow phone */}
-          <div className="flex gap-1 mb-4">
+          <div className="flex flex-wrap gap-1 mb-4">
             {([
               { m: 'saved' as Mode, label: 'Saved', icon: <Bookmark size={15} /> },
               { m: 'search' as Mode, label: 'Search', icon: <Search size={15} /> },
@@ -995,7 +1070,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                 key={m}
                 onClick={() => { setMode(m); setSaveError('') }}
                 aria-pressed={mode === m}
-                className={`flex-1 flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[10px] font-body font-medium transition-all ${
+                className={`grow basis-[46px] flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[10px] font-body font-medium transition-all ${
                   mode === m ? 'bg-amber text-ink' : 'bg-card border border-border text-muted hover:text-cream'
                 }`}
               >
@@ -1056,8 +1131,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
               )}
               {result && !lookupLoading && (
                 <div className="bg-card border border-border rounded-xl p-4 mb-1">
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+                    <div className="min-w-0 flex-1 basis-32">
                       <p className="text-cream text-sm font-body font-medium truncate">{result.name}</p>
                       <span className="inline-block mt-1 text-[10px] font-body px-2 py-0.5 rounded-md bg-amber/10 text-amber">
                         {sourceLabel(result.source)}{result.confidence ? ` · ${result.confidence}` : ''} · {amountModel.basisLabel}
@@ -1150,7 +1225,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                   className="input-field mt-1 text-sm"
                 />
               </label>
-              <div className="grid grid-cols-3 gap-2 mb-1">
+              <div className="nutrition-macros grid gap-2 mb-1">
                 {NUTRIENTS.map(n => (
                   <label key={n.key} className="block">
                     <span className="text-faint text-[10px] font-body uppercase tracking-widest">
@@ -1271,15 +1346,15 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
               {scanStatus === 'hit' && scanHit && (
                 <div>
                   <div className="bg-card border border-border rounded-xl p-4">
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                      <div className="min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+                      <div className="min-w-0 flex-1 basis-32">
                         <p className="text-cream text-sm font-body font-medium truncate">{scanHit.name}</p>
                         <span className="inline-block mt-1 text-[10px] font-body px-2 py-0.5 rounded-md bg-amber/10 text-amber">
                           {sourceLabel(scanHit.source)} · {scanHit.confidence} · {amountModel.basisLabel}
                         </span>
                       </div>
                       <button
-                        onClick={handleScanStar}
+                        onClick={handleStar}
                         aria-label="Save to favorites"
                         className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center border transition-all ${
                           scanStarred ? 'bg-amber/15 border-amber/40 text-amber' : 'bg-surface border-border text-faint hover:text-amber'
@@ -1308,7 +1383,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                     No match for {scanCode || 'that barcode'} — spirits and small store brands often
                     aren&apos;t in the databases. Try searching by name instead.
                   </p>
-                  <div className="flex items-center justify-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button onClick={switchToSearch} className="btn-primary text-xs flex items-center gap-1.5">
                       <Search size={13} /> Search by name
                     </button>
@@ -1328,7 +1403,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                   <p className="text-faint text-xs font-body mb-4">
                     Enable it in your browser settings, type the barcode digits below, or use Search instead.
                   </p>
-                  <div className="flex items-center justify-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button onClick={switchToSearch} className="btn-primary text-xs flex items-center gap-1.5">
                       <Search size={13} /> Use Search
                     </button>
@@ -1342,7 +1417,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
               {scanStatus === 'error' && (
                 <div className="bg-card border border-border rounded-xl p-5 text-center">
                   <p className="text-red-400 text-sm font-body mb-4">{scanMessage || 'Something went wrong.'}</p>
-                  <div className="flex items-center justify-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <button onClick={handleRescan} className="btn-primary text-xs flex items-center gap-1.5">
                       <ScanBarcode size={13} /> Scan again
                     </button>
@@ -1358,7 +1433,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                 <p className="text-faint text-[10px] font-body uppercase tracking-widest mb-2">
                   Or type the barcode digits
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     ref={manualInputRef}
                     type="text"
@@ -1367,7 +1442,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                     onKeyDown={e => { if (e.key === 'Enter') submitManualCode() }}
                     inputMode="numeric"
                     placeholder="e.g. 049000006346"
-                    className="input-field flex-1 text-sm"
+                    className="input-field grow basis-32 text-sm"
                     disabled={scanStatus === 'looking_up'}
                   />
                   <button
@@ -1390,8 +1465,8 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
               (per-100g items) per what the selected item supports. */}
           {mode !== 'saved' && (mode !== 'scan' || (scanStatus === 'hit' && !!scanHit)) && (
           <div className="mt-4 flex flex-wrap items-start gap-4">
-            <div>
-              <div className="flex items-center gap-2 mb-1 h-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 mb-1 min-h-4">
                 <span className="text-faint text-[10px] font-body uppercase tracking-widest">Amount</span>
                 {amountModel.kind === 'servings_or_grams' && (
                   <div className="flex gap-1">
@@ -1409,7 +1484,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="number"
                   min={gramsActive ? '0' : '0.25'}
@@ -1417,7 +1492,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
                   inputMode="decimal"
                   value={gramsActive ? gramsInput : servingsInput}
                   onChange={e => (gramsActive ? setGramsInput(e.target.value) : setServingsInput(e.target.value))}
-                  className="input-field w-24 text-sm"
+                  className="input-field w-24 max-w-full text-sm"
                 />
                 <span className="text-faint text-xs font-body">{gramsActive ? 'g' : 'servings'}</span>
               </div>
@@ -1428,7 +1503,7 @@ export default function LogFoodSheet({ logDate, onClose, onLogged }: {
             </div>
             <div>
               <span className="text-faint text-[10px] font-body uppercase tracking-widest">Meal</span>
-              <div className="flex gap-1.5 mt-1">
+              <div className="flex flex-wrap gap-1.5 mt-1">
                 {MEALS.map(m => (
                   <button
                     key={m}

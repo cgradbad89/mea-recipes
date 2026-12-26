@@ -2,7 +2,7 @@
 
 import SignInPrompt from '@/components/SignInPrompt'
 
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
@@ -33,8 +33,91 @@ function generateHeatmapWeeks(): string[] {
   return weeks
 }
 
+type HistoryHeatmapMemory = { uid: string; scrollLeft: number }
+
+function useHeatmapPosition(uid: string | undefined, visible: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const previousOwner = useRef(uid)
+  useLayoutEffect(() => {
+    // Loading a new account can take longer than the switch itself. Discard
+    // the old offset even if we return to that account before the read finishes.
+    if (previousOwner.current && previousOwner.current !== uid && location.pathname === '/history') {
+      try {
+        const state = { ...window.history.state }
+        if (state.historyHeatmap?.uid === previousOwner.current) {
+          delete state.historyHeatmap
+          window.history.replaceState(state, '')
+        }
+      } catch { /* The next initialization also validates ownership. */ }
+    }
+    previousOwner.current = uid
+    const port = ref.current
+    if (!uid || !visible || !port) return
+    let observer: ResizeObserver | undefined
+    let timer: number | undefined
+    let ready = false
+    const maximum = () => Math.max(0, port.scrollWidth - port.clientWidth)
+
+    const save = () => {
+      if (!ready || location.pathname !== '/history') return
+      try {
+        const state = window.history.state
+        const scrollLeft = Math.min(maximum(), Math.max(0, port.scrollLeft))
+        if (state?.historyHeatmap?.uid === uid && state.historyHeatmap.scrollLeft === scrollLeft) return
+        const historyHeatmap: HistoryHeatmapMemory = { uid, scrollLeft }
+        window.history.replaceState({ ...state, historyHeatmap }, '')
+      } catch { /* History access is optional. */ }
+    }
+
+    const initialize = () => {
+      if (!port.clientWidth) return
+      observer?.disconnect()
+      const max = maximum()
+      let left = max
+      try {
+        const saved = window.history.state?.historyHeatmap
+        if (saved?.uid === uid && Number.isFinite(saved.scrollLeft) && saved.scrollLeft >= 0) {
+          left = Math.min(saved.scrollLeft, max)
+        }
+      } catch { /* Treat blocked history as a fresh entry. */ }
+      port.scrollLeft = left
+      ready = true
+      save()
+    }
+
+    // Persist the first and final offsets of a burst. Flush before Next changes
+    // the entry, never from an unmount that may already be on a different URL.
+    function moved() {
+      if (timer !== undefined) return
+      save()
+      timer = window.setTimeout(() => { timer = undefined; save() }, 120)
+    }
+    function beforeLink(event: MouseEvent) {
+      if (event.target instanceof Element && event.target.closest('a[href]')) save()
+    }
+    if (!port.clientWidth && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(initialize)
+      observer.observe(port)
+    } else initialize()
+    port.addEventListener('scroll', moved)
+    port.addEventListener('scrollend', save)
+    document.addEventListener('click', beforeLink, true)
+    window.addEventListener('pagehide', save)
+    return () => {
+      ready = false
+      observer?.disconnect()
+      window.clearTimeout(timer)
+      port.removeEventListener('scroll', moved)
+      port.removeEventListener('scrollend', save)
+      document.removeEventListener('click', beforeLink, true)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [uid, visible])
+  return ref
+}
+
 export default function HistoryPage() {
-  const { user } = useAuth()
+  const { user, loading: authLoading } = useAuth()
   const { cookingHistory: weeks, cookingHistoryLoading: loading, cookingHistoryError, refetchCookingHistory, metas, metasError, refetchMetas, recipes: allRecipes, recipesError, refetchRecipes } = useAppData()
   
   const recipes = useMemo(() => {
@@ -60,6 +143,9 @@ export default function HistoryPage() {
   }, [weeks])
 
   const heatmapWeeks = useMemo(() => generateHeatmapWeeks(), [])
+
+  const ready = !authLoading && !loading && !cookingHistoryError && !recipesError && !metasError
+  const heatmap = useHeatmapPosition(authLoading ? undefined : user?.uid, ready)
 
   if (!user) {
     return <SignInPrompt title="History" message="Sign in to see your cooking history" />
@@ -125,7 +211,7 @@ export default function HistoryPage() {
       {/* Heatmap */}
       <div className="bg-surface border border-border rounded-2xl p-5 mb-10">
         <h2 className="font-display text-xl text-cream font-light mb-4">Cooking activity</h2>
-        <div className="overflow-x-auto">
+        <div ref={heatmap} className="overflow-x-auto">
           <div className="flex gap-1 min-w-max">
             {heatmapWeeks.map(week => {
               const count = heatmapData[week] || 0

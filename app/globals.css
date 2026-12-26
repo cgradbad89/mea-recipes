@@ -1571,3 +1571,16 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 .nutrition-dialog .btn-primary:hover { background: #0b3a20; }
 .nutrition-dialog .btn-ghost { border-radius: 10px; }
 .nutrition-dialog [role=dialog] button[aria-label="Close"] { width: 44px; height: 44px; }
+
+/* Nutrition sheets at narrow widths and enlarged text. Keep the form scrollable
+   between the pinned heading and action on short landscape screens. */
+.nutrition-dialog [role=dialog] :is(input, button) { min-height: 44px; }
+.nutrition-dialog [role=dialog] button { min-width: 44px; }
+.nutrition-dialog [role=dialog] .overflow-y-auto { overflow-wrap: anywhere; }
+.nutrition-dialog .nutrition-macros {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(6rem, 27%)), 1fr));
+}
+@media (max-height: 420px) {
+  .nutrition-dialog [role=dialog] > .shrink-0 { padding-block: 6px; }
+  .nutrition-dialog [role=dialog] > .shrink-0 .btn-primary { padding-block: 4px; }
+}

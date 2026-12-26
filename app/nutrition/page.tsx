@@ -29,6 +29,7 @@ import type { ConsumptionEntry, NutritionGoals, Meal } from '@/types/nutrition'
 import type { NutritionMacros } from '@/types/recipe'
 
 type Tab = 'today' | 'insights'
+type Dialog = Readonly<{ uid: string; instanceId: number; kind: 'goals' | 'log' }>
 
 const MEAL_ORDER: Meal[] = ['breakfast', 'lunch', 'snack', 'dinner']
 
@@ -79,8 +80,8 @@ function localISODate(d: Date): string {
 export default function NutritionPage() {
   const { user, loading: authLoading } = useAuth()
   const [tab, setTab] = useState<Tab>('today')
-  const [showLogFood, setShowLogFood] = useState(false)
-  const [showGoals, setShowGoals] = useState(false)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const nextDialog = useRef(0)
 
   // The calendar day the Today tab shows (midnight-anchored, local time).
   // Back has no lower bound; forward deliberately goes past today (empty
@@ -104,6 +105,15 @@ export default function NutritionPage() {
     setNutritionActionError('')
     return () => { activeView.current = null }
   }, [view])
+
+  // Retire the open instance on the first render of an identity change.
+  // A return to this UID must require another explicit open.
+  if (dialog && dialog.uid !== uid) setDialog(null)
+  const openDialog = (kind: Dialog['kind']) => {
+    if (!uid || activeView.current !== view) return
+    setDialog({ uid, kind, instanceId: ++nextDialog.current })
+  }
+  const closeDialog = () => setDialog(current => current === dialog ? null : current)
 
   const [mfpRevision, setMfpRevision] = useState(0)
   const fetchSeq = useRef(0)
@@ -206,7 +216,7 @@ export default function NutritionPage() {
   const dayLabel = isToday ? 'Today' : viewedDayLabel(viewedDate)
 
   // Mask the previous snapshot on the very first render of a different view.
-  const showLoading = loading || loadedView !== view
+  const showLoading = !uid || loading || loadedView !== view
 
   // ── Auth / loading gates ────────────────────────────────────────────────
   if (!authLoading && !user) {
@@ -227,11 +237,11 @@ export default function NutritionPage() {
                 : `What you ate on ${dayLabel}, against your goals`}
           </p>
         </div>
-        <div className="secondary-actions">
-          <button onClick={() => setShowGoals(true)} className="btn-ghost flex items-center gap-2 text-sm">
+        <div key={uid} className="secondary-actions">
+          <button disabled={!uid} onClick={() => openDialog('goals')} className="btn-ghost flex items-center gap-2 text-sm">
             <Target size={15} /> Goals
           </button>
-          <button onClick={() => setShowLogFood(true)} className="btn-primary flex items-center gap-2 text-sm">
+          <button disabled={!uid} onClick={() => openDialog('log')} className="btn-primary flex items-center gap-2 text-sm">
             <Plus size={16} /> Log food
           </button>
         </div>
@@ -243,7 +253,7 @@ export default function NutritionPage() {
         </p>
       )}
 
-      {user && <MfpDiaryStatus key={user.uid} uid={user.uid} revision={mfpRevision} />}
+      {uid && <MfpDiaryStatus key={uid} uid={uid} revision={mfpRevision} />}
 
       {/* Tabs + day navigation (Today tab only) */}
       <div className="secondary-tabs flex items-center justify-between gap-2 mb-8 border-b border-border flex-wrap">
@@ -303,8 +313,8 @@ export default function NutritionPage() {
         errorPrefix={`Couldn’t load nutrition for ${dayLabel}.`}
         className="min-h-[40vh]"
       >
-        {tab === 'insights' ? (
-          <InsightsTab userId={user!.uid} goals={goals} />
+        {tab === 'insights' && uid ? (
+          <InsightsTab userId={uid} goals={goals} />
         ) : (
           <TodayTab
             goalsSet={goalsSet}
@@ -318,16 +328,18 @@ export default function NutritionPage() {
             hasEntries={entries.length > 0}
             isToday={isToday}
             dayLabel={dayLabel}
-            onSetGoals={() => setShowGoals(true)}
-            onLogFood={() => setShowLogFood(true)}
+            onSetGoals={() => openDialog('goals')}
+            onLogFood={() => openDialog('log')}
             onDelete={handleDelete}
             onUpdateServings={handleUpdateServings}
           />
         )}
       </LoadingErrorRetry>
 
-      {showLogFood && <LogFoodSheet logDate={viewedDate} onClose={() => setShowLogFood(false)} onLogged={refresh} />}
-      {showGoals && <GoalsModal onClose={() => setShowGoals(false)} onSaved={refresh} />}
+      {dialog && dialog.uid === uid && (dialog.kind === 'log'
+        ? <LogFoodSheet key={dialog.instanceId} logDate={viewedDate} onClose={closeDialog} onLogged={refresh} />
+        : <GoalsModal key={dialog.instanceId} onClose={closeDialog} onSaved={refresh} />
+      )}
     </div>
   )
 }

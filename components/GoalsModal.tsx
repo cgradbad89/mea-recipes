@@ -4,7 +4,7 @@
 // Loads via getGoals, persists via saveGoals. Includes the user-entered
 // natural-burn baseline used alongside Apple Health active calories.
 
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { X, Check, Loader2, Target } from 'lucide-react'
 import { useAuth } from '@/lib/AuthContext'
 import { useDialogFocus } from '@/hooks/useDialogFocus'
@@ -17,8 +17,25 @@ const EMPTY: Record<string, string> = {
 }
 
 export default function GoalsModal({ onClose, onSaved }: { onClose: () => void; onSaved?: () => void }) {
-  const { user } = useAuth()
-  const dialogRef = useDialogFocus(onClose)
+  const { user, loading } = useAuth()
+  const [owner, setOwner] = useState(() => loading ? null : user?.uid)
+  if (owner && (loading || user?.uid !== owner)) setOwner(null)
+  if (!owner || loading || user?.uid !== owner) return null
+  return <GoalsForm uid={owner} onClose={onClose} onSaved={onSaved} />
+}
+
+function GoalsForm({ uid, onClose, onSaved }: {
+  uid: string; onClose: () => void; onSaved?: () => void
+}) {
+  const active = useRef<symbol | null>(null)
+  const submitting = useRef(false)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const close = () => {
+    if (!active.current) return
+    active.current = null
+    onClose()
+  }
+  const dialogRef = useDialogFocus(close)
   const [values, setValues] = useState<Record<string, string>>(EMPTY)
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -26,25 +43,33 @@ export default function GoalsModal({ onClose, onSaved }: { onClose: () => void; 
   const [savedOk, setSavedOk] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (!user) return
-    getGoals(user.uid)
+  useLayoutEffect(() => {
+    const instance = Symbol()
+    active.current = instance
+    getGoals(uid)
       .then(g => {
-        if (g) {
-          setValues({
-            calories: g.calories ? String(g.calories) : '',
-            calorie_baseline: g.calorie_baseline ? String(g.calorie_baseline) : '',
-            protein_g: g.protein_g ? String(g.protein_g) : '',
-            carbs_g: g.carbs_g ? String(g.carbs_g) : '',
-            fat_g: g.fat_g ? String(g.fat_g) : '',
-            fiber_g: g.fiber_g ? String(g.fiber_g) : '',
-            sugar_g: g.sugar_g ? String(g.sugar_g) : '',
-          })
-        }
+        if (active.current !== instance) return
+        setValues(g ? {
+          calories: g.calories ? String(g.calories) : '',
+          calorie_baseline: g.calorie_baseline ? String(g.calorie_baseline) : '',
+          protein_g: g.protein_g ? String(g.protein_g) : '',
+          carbs_g: g.carbs_g ? String(g.carbs_g) : '',
+          fat_g: g.fat_g ? String(g.fat_g) : '',
+          fiber_g: g.fiber_g ? String(g.fiber_g) : '',
+          sugar_g: g.sugar_g ? String(g.sugar_g) : '',
+        } : EMPTY)
+        setLoading(false)
+      }, () => {
+        if (active.current !== instance) return
+        setLoadFailed(true)
+        setError("Couldn’t load your goals. Close and reopen to try again.")
+        setLoading(false)
       })
-      .catch(() => { setLoadFailed(true); setError("Couldn’t load your goals. Close and reopen to try again.") })
-      .finally(() => setLoading(false))
-  }, [user])
+    return () => {
+      active.current = null
+      window.clearTimeout(closeTimer.current)
+    }
+  }, [uid])
 
   const parsed: (NutritionGoals & { calorie_baseline: number }) | null = (() => {
     const num = (k: string) => {
@@ -63,15 +88,20 @@ export default function GoalsModal({ onClose, onSaved }: { onClose: () => void; 
   })()
 
   const handleSave = async () => {
-    if (!user || !parsed || loadFailed) return
+    const instance = active.current
+    if (!instance || !parsed || loading || loadFailed || submitting.current) return
+    submitting.current = true
     setSaving(true)
     setError('')
     try {
-      await saveGoals(user.uid, parsed)
+      await saveGoals(uid, parsed)
+      if (active.current !== instance) return
       setSavedOk(true)
+      closeTimer.current = window.setTimeout(close, 600)
       onSaved?.()
-      setTimeout(onClose, 600)
     } catch {
+      if (active.current !== instance) return
+      submitting.current = false
       setError("Couldn't save your goals — try again.")
       setSaving(false)
     }
@@ -79,14 +109,14 @@ export default function GoalsModal({ onClose, onSaved }: { onClose: () => void; 
 
   return (
     <div className="nutrition-dialog fixed inset-0 z-[95]">
-      <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={onClose} />
+      <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={close} />
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="daily-goals-title" className="absolute bottom-0 left-0 right-0 max-w-lg mx-auto bg-surface border border-border rounded-t-3xl max-h-[88vh] flex flex-col animate-fade-in md:bottom-auto md:top-1/2 md:left-1/2 md:right-auto md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-3xl md:w-full">
         <div className="shrink-0 px-5 pt-4 pb-3 flex items-center justify-between border-b border-border">
           <h2 id="daily-goals-title" className="font-display text-2xl text-cream font-light flex items-center gap-2">
             <Target size={18} className="text-amber" /> Daily goals
           </h2>
           <button
-            onClick={onClose}
+            onClick={close}
             aria-label="Close"
             className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
           >

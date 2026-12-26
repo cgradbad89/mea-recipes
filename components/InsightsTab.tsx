@@ -29,6 +29,7 @@ import { getHealthMetricsForRange, type HealthMetric } from '@/lib/healthMetrics
 import { NUTRIENTS, formatNutrient } from '@/lib/nutrition'
 import GoalRing, { type RingKind } from '@/components/GoalRing'
 import CalorieBalance from '@/components/CalorieBalance'
+import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import type { ConsumptionEntry, Meal, NutritionGoals } from '@/types/nutrition'
 import type { NutritionMacros } from '@/types/recipe'
 
@@ -261,6 +262,14 @@ function resolveRange(kind: RangeKind, now: Date, customStart: string, customEnd
 
 const ZERO: NutritionMacros = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0 }
 
+type RangeRequest = { userId: string; range: ResolvedRange; attempt: number }
+type RangeResult =
+  | { request: RangeRequest; status: 'error' }
+  | { request: RangeRequest; status: 'success'; entries: ConsumptionEntry[]; healthMetrics: HealthMetric[] }
+
+const NO_ENTRIES: ConsumptionEntry[] = []
+const NO_METRICS: HealthMetric[] = []
+
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function InsightsTab({ userId, goals }: { userId: string; goals: NutritionGoals | null }) {
@@ -282,9 +291,8 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
   /** Column/cell highlight test — `calories` is never selectable. */
   const isMacroSelected = (k: keyof NutritionMacros) => isSelectableMacro(k) && selectedMacros.has(k)
 
-  const [entries, setEntries] = useState<ConsumptionEntry[]>([])
-  const [healthMetrics, setHealthMetrics] = useState<HealthMetric[]>([])
-  const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<RangeResult | null>(null)
 
   // Entries table (below the macro chart). Default sort: most recent first.
   // Selecting macros re-defaults the sort to their summed grams descending so
@@ -298,24 +306,27 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
     [kind, now, customStart, customEnd],
   )
 
+  // A new identity masks the old snapshot during render, even on A → B → A.
+  // A valid request without its own result is loading.
+  const request = useMemo(() => ({ userId, range, attempt }), [userId, range, attempt])
+  const current = result?.request === request ? result : null
+  const entries = current?.status === 'success' ? current.entries : NO_ENTRIES
+  const healthMetrics = current?.status === 'success' ? current.healthMetrics : NO_METRICS
+
   useEffect(() => {
-    if (!range.valid) { setEntries([]); setHealthMetrics([]); setLoading(false); return }
-    let cancelled = false
-    setLoading(true)
+    const { userId, range } = request
+    if (!range.valid) return
+    let retired = false
     Promise.all([
       getEntriesForRange(userId, range.start, range.end),
       getHealthMetricsForRange(userId, range.start, range.end),
-    ])
-      .then(([e, metrics]) => {
-        if (!cancelled) {
-          setEntries(e)
-          setHealthMetrics(metrics)
-        }
-      })
-      .catch(() => { if (!cancelled) { setEntries([]); setHealthMetrics([]) } })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [userId, range.valid, range.start, range.end])
+    ]).then(([entries, healthMetrics]) => {
+      if (!retired) setResult({ request, status: 'success', entries, healthMetrics })
+    }, () => {
+      if (!retired) setResult({ request, status: 'error' })
+    })
+    return () => { retired = true }
+  }, [request])
 
   // A new period is a new question — drop macro/meal selection so the section
   // never reads as filtered-but-not-obviously-so after a range switch.
@@ -556,32 +567,36 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
         )}
 
         {kind === 'custom' && (
-          <div className="flex items-center gap-2 ml-1">
-            <Calendar size={14} className="text-faint" />
-            <input
-              type="date"
-              value={customStart}
-              max={customEnd || undefined}
-              onChange={e => setCustomStart(e.target.value)}
-              className="input-field py-1.5 px-2.5 text-sm w-auto [color-scheme:dark]"
-              aria-label="Start date"
-            />
-            <span className="text-faint text-sm">–</span>
-            <input
-              type="date"
-              value={customEnd}
-              min={customStart || undefined}
-              onChange={e => setCustomEnd(e.target.value)}
-              className="input-field py-1.5 px-2.5 text-sm w-auto [color-scheme:dark]"
-              aria-label="End date"
-            />
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <label className="flex items-center gap-2 min-w-0">
+              <Calendar size={14} className="text-faint" />
+              <input
+                type="date"
+                value={customStart}
+                max={customEnd || undefined}
+                onChange={e => setCustomStart(e.target.value)}
+                className="input-field min-h-[44px] max-w-full py-1.5 px-2.5 text-sm w-auto [color-scheme:dark]"
+                aria-label="Start date"
+              />
+            </label>
+            <label className="flex items-center gap-2 min-w-0">
+              <span className="text-faint text-sm">–</span>
+              <input
+                type="date"
+                value={customEnd}
+                min={customStart || undefined}
+                onChange={e => setCustomEnd(e.target.value)}
+                className="input-field min-h-[44px] max-w-full py-1.5 px-2.5 text-sm w-auto [color-scheme:dark]"
+                aria-label="End date"
+              />
+            </label>
           </div>
         )}
       </div>
 
       <div className="flex items-baseline justify-between gap-3 flex-wrap">
         <h2 className="font-display text-2xl text-cream font-light">{range.label}</h2>
-        {range.valid && (
+        {range.valid && (kind !== 'ytd' || current?.status === 'success') && (
           <span className="text-faint text-xs font-body">
             {kind === 'ytd' ? `${goalDays} logged days` : range.elapsedDays < range.totalDays
               ? `${range.elapsedDays} of ${range.totalDays} days elapsed`
@@ -595,10 +610,17 @@ export default function InsightsTab({ userId, goals }: { userId: string; goals: 
           title="Pick a valid date range"
           body="Choose a start date on or before the end date to see your totals."
         />
-      ) : loading ? (
-        <div className="flex items-center justify-center min-h-[30vh]">
+      ) : !current ? (
+        <div role="status" aria-label="Loading nutrition" className="flex items-center justify-center min-h-[30vh]">
           <Loader2 className="animate-spin text-amber" size={28} />
         </div>
+      ) : current.status === 'error' ? (
+        <LoadingErrorRetry
+          loading={false}
+          errorPrefix="Couldn’t load nutrition for this range."
+          error="Please try again."
+          retry={() => setAttempt(attempt + 1)}
+        >{null}</LoadingErrorRetry>
       ) : !hasEntries ? (
         <EmptyState
           title="No food logged in this range yet"
@@ -1231,7 +1253,7 @@ function SortTh({
     >
       <button
         onClick={() => onSort(k)}
-        className={`inline-flex items-center gap-0.5 text-xs font-body transition-colors ${
+        className={`inline-flex min-w-[44px] items-center gap-0.5 text-xs font-body transition-colors ${
           highlighted ? 'text-amber' : active ? 'text-cream' : 'text-faint hover:text-cream'
         }`}
       >
@@ -1246,7 +1268,7 @@ function SortTh({
 
 function EmptyState({ title, body }: { title: string; body: string }) {
   return (
-    <div className="bg-surface border border-border rounded-2xl p-12 text-center">
+    <div className="bg-surface border border-border rounded-2xl py-12 px-[min(3rem,8vw)] text-center">
       <BarChart2 size={36} className="text-faint mx-auto mb-4" />
       <p className="font-display text-2xl text-cream font-light mb-2">{title}</p>
       <p className="text-faint text-sm font-body max-w-md mx-auto">{body}</p>
