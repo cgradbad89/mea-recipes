@@ -791,3 +791,41 @@ describe('Recipes first-use guidance', () => {
     expect(screen.queryByRole('button', { name: 'Add your first recipe' })).toBeNull()
   })
 })
+
+describe('listing history and preference boundaries', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it.each([
+    [21, 23, true],
+    [22, 0, false],
+  ] as const)('uses the local date for the 28-day cutoff on Dec %i at %i:30', async (day, hour, included) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, day, hour, 30))
+    mocks.user = { uid: 'test-user' }
+    mocks.getPlans.mockResolvedValueOnce([
+      { weekStartISO: '2026-11-23', cookedRecipeIDs: ['soup'] },
+      { weekStartISO: '2026-11-30', cookedRecipeIDs: ['noodles'] },
+    ])
+    localStorage.setItem('mea_recipes_history', 'cookedRecently')
+    render(<RecipesPage />)
+    await screen.findByRole('link', { name: /Noodles/ })
+    expect(!!screen.queryByRole('link', { name: /Black Bean Soup/ })).toBe(included)
+  })
+
+  it('persists each search change without rewriting unrelated preferences', () => {
+    render(<RecipesPage />)
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    const input = screen.getByLabelText('Search recipes and ingredients')
+    fireEvent.change(input, { target: { value: 'b' } })
+    fireEvent.change(input, { target: { value: 'be' } })
+    expect(write.mock.calls).toEqual([['mea_recipes_search', 'b'], ['mea_recipes_search', 'be']])
+  })
+
+  it('changing sort cannot overwrite a newer search saved in another tab', () => {
+    render(<RecipesPage />)
+    localStorage.setItem('mea_recipes_search', 'other tab')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort recipes' }), { target: { value: 'az' } })
+    expect(localStorage.getItem('mea_recipes_sort')).toBe('az')
+    expect(localStorage.getItem('mea_recipes_search')).toBe('other tab')
+  })
+})

@@ -8,7 +8,7 @@ import SignInPrompt from '@/components/SignInPrompt'
 // "＋ Log food" (opens the existing LogFoodSheet) and "Goals" (GoalsModal) —
 // available from both tabs. See nutrition-tracker-spec.md, Surface 4 + UI Shell.
 
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
   Apple, Plus, Target, Trash2, Pencil, Check, X, ChefHat, Loader2,
   ChevronLeft, ChevronRight,
@@ -93,50 +93,54 @@ export default function NutritionPage() {
   const [loading, setLoading] = useState(true)
   const [refreshError, setRefreshError] = useState('')
   const [nutritionActionError, setNutritionActionError] = useState('')
-  // The local-midnight key of the day `entries`/`goals` currently represent
-  // (null before the first fetch). viewedDate flips synchronously on an arrow
-  // click, but entries only update after the async fetch resolves — comparing
-  // this to viewedDate tells us, on that same click render, that the data on
-  // screen is for a different day and must be gated behind the loader.
-  const [loadedDate, setLoadedDate] = useState<number | null>(null)
+  // A return to the same account or day starts a new view. An older failed
+  // mutation must not launch a fresh read after its view has been retired.
+  const uid = authLoading ? null : user?.uid
+  const view = useMemo(() => ({ uid, date: viewedDate }), [uid, viewedDate])
+  const activeView = useRef<typeof view | null>(null)
+  const [loadedView, setLoadedView] = useState<typeof view | null>(null)
+  useLayoutEffect(() => {
+    activeView.current = view
+    setNutritionActionError('')
+    return () => { activeView.current = null }
+  }, [view])
 
   const [mfpRevision, setMfpRevision] = useState(0)
-
-  // Guards rapid day-switching: only the most recent fetch may write state.
   const fetchSeq = useRef(0)
 
   const refresh = useCallback(async () => {
-    if (!user) return
+    if (!view.uid || activeView.current !== view) return
     const seq = ++fetchSeq.current
+    const isCurrent = () => activeView.current === view && seq === fetchSeq.current
     setRefreshError('')
-    const { start, end } = dayBounds(viewedDate)
+    const { start, end } = dayBounds(view.date)
     try {
       const [all, g, act] = await Promise.all([
-        getEntriesForRange(user.uid, start, end),
-        getGoals(user.uid),
-        getHealthMetricsForRange(user.uid, start, end),
+        getEntriesForRange(view.uid, start, end),
+        getGoals(view.uid),
+        getHealthMetricsForRange(view.uid, start, end),
       ])
-      if (seq !== fetchSeq.current) return
+      if (!isCurrent()) return
       setEntries(all)
       setHealthMetrics(act)
       setGoals(g)
-      // Stamp which day this data is for (only for the winning fetch, inside the
-      // seq guard) so the render can tell it matches the currently viewed day.
-      setLoadedDate(start.getTime())
     } catch (err) {
+      if (!isCurrent()) return
       console.error('Failed to refresh nutrition data:', err)
-      if (seq !== fetchSeq.current) return
-      setLoadedDate(start.getTime())
+      // Insights ranges load separately and must never inherit a prior owner's goals.
+      setEntries([])
+      setHealthMetrics([])
+      setGoals(null)
       setRefreshError(err instanceof Error ? err.message : 'Failed to load nutrition data')
+    } finally {
+      if (isCurrent()) {
+        setLoadedView(view)
+        setLoading(false)
+      }
     }
-  }, [user, viewedDate])
+  }, [view])
 
-  useEffect(() => {
-    if (authLoading) return
-    if (!user) { setLoading(false); return }
-    setLoading(true)
-    refresh().catch(() => {}).finally(() => setLoading(false))
-  }, [user, authLoading, refresh])
+  useEffect(() => { void refresh() }, [refresh])
 
   const totals = useMemo(() => {
     const t: NutritionMacros = { ...ZERO }
@@ -172,7 +176,7 @@ export default function NutritionPage() {
     setEntries(prev => prev.filter(e => e.id !== id))   // optimistic — rings update at once
     try {
       await deleteLogEntry(user.uid, id)
-      if (id.startsWith('mfp-')) setMfpRevision(value => value + 1)
+      if (activeView.current === view && id.startsWith('mfp-')) setMfpRevision(value => value + 1)
     } catch { refresh() }
   }
 
@@ -181,8 +185,10 @@ export default function NutritionPage() {
     setNutritionActionError('')
     try {
       const nutrition = await updateLogEntryServings(user.uid, entry, newServings)
+      if (activeView.current !== view) return
       setEntries(prev => prev.map(e => e.id === entry.id ? { ...e, servings_eaten: newServings, nutrition } : e))
     } catch (error) {
+      if (activeView.current !== view) return
       setNutritionActionError(`Couldn’t update servings for “${entry.name}” — try again.`)
       throw error
     }
@@ -199,16 +205,8 @@ export default function NutritionPage() {
   const elapsed = dayDelta < 0 ? 1 : isFuture ? 0 : dayElapsedFraction()
   const dayLabel = isToday ? 'Today' : viewedDayLabel(viewedDate)
 
-  // Gate the Today content on the loaded data actually being for the viewed day.
-  // viewedDate updates synchronously on an arrow click while `entries` lag until
-  // the fetch resolves, so without this the previous day's list/totals paint for
-  // a frame or more under the new day's label. Reuses the existing full-tab
-  // loader (below). `loading` still covers initial mount and the goals fetch;
-  // this is additive. Scoped to the Today tab — Insights owns its own range and
-  // viewedDate can't change while it's open. (loadedDate is stamped with the
-  // same local-midnight key viewedDate carries, so equality means same day.)
-  const dayDataStale = loadedDate !== viewedDate.getTime()
-  const showLoading = loading || (tab === 'today' && dayDataStale)
+  // Mask the previous snapshot on the very first render of a different view.
+  const showLoading = loading || loadedView !== view
 
   // ── Auth / loading gates ────────────────────────────────────────────────
   if (!authLoading && !user) {
@@ -299,7 +297,7 @@ export default function NutritionPage() {
         error={tab === 'today' ? refreshError : null}
         retry={() => {
           setLoading(true)
-          void refresh().finally(() => setLoading(false))
+          void refresh()
         }}
         loadingLabel="Loading nutrition…"
         errorPrefix={`Couldn’t load nutrition for ${dayLabel}.`}
@@ -484,8 +482,8 @@ function LogEntryRow({
   }
 
   return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <div className="flex-1 min-w-0">
+    <div className="flex flex-wrap items-start gap-3 px-4 py-3">
+      <div className="min-w-0 flex-auto basis-32">
         <div className="flex items-center gap-2 flex-wrap">
           <p className="text-cream text-sm font-body font-medium truncate">{entry.name}</p>
           {entry.is_cook_event && (
@@ -498,33 +496,37 @@ function LogEntryRow({
 
         {editing ? (
           <>
-          <div className="flex items-center gap-2 mt-1.5">
-            <input
-              type="number"
-              min="0.25"
-              step="0.25"
-              inputMode="decimal"
-              value={servingsInput}
-              onChange={e => setServingsInput(e.target.value)}
-              className="input-field w-20 py-1.5 text-sm"
-              autoFocus
-            />
-            <span className="text-faint text-xs font-body">servings</span>
-            <button
-              onClick={save}
-              disabled={saving}
-              aria-label="Save servings"
-              className="w-11 h-11 rounded-lg flex items-center justify-center bg-amber/15 text-amber hover:bg-amber/25 transition-all disabled:opacity-40"
-            >
-              {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={14} />}
-            </button>
-            <button
-              onClick={() => setEditing(false)}
-              aria-label="Cancel"
-              className="w-11 h-11 rounded-lg flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
-            >
-              <X size={14} />
-            </button>
+          <div className="flex flex-wrap items-center gap-2 mt-1.5">
+            <label className="flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                min="0.25"
+                step="0.25"
+                inputMode="decimal"
+                value={servingsInput}
+                onChange={e => setServingsInput(e.target.value)}
+                className="input-field w-20 min-h-11 py-1.5 text-sm"
+                autoFocus
+              />
+              <span className="text-faint text-xs font-body">servings</span>
+            </label>
+            <div className="flex gap-2">
+              <button
+                onClick={save}
+                disabled={saving}
+                aria-label="Save servings"
+                className="w-11 h-11 rounded-lg flex items-center justify-center bg-amber/15 text-amber hover:bg-amber/25 transition-all disabled:opacity-40"
+              >
+                {saving ? <Loader2 size={13} className="animate-spin" /> : <Check size={14} />}
+              </button>
+              <button
+                onClick={() => setEditing(false)}
+                aria-label="Cancel"
+                className="w-11 h-11 rounded-lg flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
           {saveError && <p role="alert" className="text-red-400 text-[11px] font-body mt-1.5">{saveError}</p>}
           </>
@@ -535,7 +537,7 @@ function LogEntryRow({
         )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 max-w-full ml-auto">
         <span className="font-display text-lg text-cream font-light leading-none">
           {Math.round(macros.calories)}
           <span className="text-faint text-[10px] font-body ml-0.5">cal</span>

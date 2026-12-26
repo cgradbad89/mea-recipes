@@ -181,6 +181,7 @@
 .mea-brand { font-size: 29px; gap: 11px; font-weight: 600; white-space: nowrap; }
 .mea-brand svg { width: 35px; height: 35px; }
 .mea-bar nav { align-self: stretch; gap: clamp(12px,2.4vw,36px); margin-right: 6vw; }
+.mea-bar nav > * { min-width: 44px; }
 .mea-bar nav > *, .listing-collections button {
   align-self: stretch; justify-content: center; padding: 0 5px; font-weight: 550;
   margin-bottom: -1px; border-bottom: 3px solid transparent;
@@ -237,7 +238,7 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .listing-search { grid-column: 1/-1; gap: 16px; margin-bottom: 14px; }
 .listing-search > div { background: var(--pantry-surface); border: 1px solid #b4b9ae; border-radius: 11px; min-width: 0; flex: 1; height: 50px; padding: 0 17px; gap: 12px; }
 .listing-search > div:focus-within { box-shadow: 0 0 0 2px var(--pantry-green); }
-.listing-search input { min-width: 0; flex: 1; background: transparent; min-height: 40px; }
+.listing-search input { min-width: 0; flex: 1; background: transparent; min-height: 44px; }
 .listing-search input:focus { outline: none; }
 .listing-search input::placeholder { color: #646962; }
 .listing-collections { gap: 26px; min-height: 55px; }
@@ -1442,7 +1443,6 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   .mea-account summary { width: 44px; height: 44px; font-size: 17px; }
   .listing-add, .listing-filter-toggle { min-height: 44px; }
   .listing-search > div { height: 48px; }
-  .listing-search input { min-height: 44px; }
 }
 /* The star row may wrap beside enlarged text instead of widening the card. */
 .recipe-card-rating > div { max-width: 100%; }
@@ -1509,6 +1509,8 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 }
 @media (max-width: 370px) { .secondary-page { width: calc(100% - 22px); } }
 /* Enlarged text: grid cells, stat labels and action rows wrap instead of widening the document. */
+.secondary-page [aria-label="MyFitnessPal diary"] > .flex { flex-wrap: wrap; }
+.secondary-page [aria-label="MyFitnessPal diary"] > .flex p { flex: 1 1 12rem; overflow-wrap: anywhere; }
 .secondary-page .grid > * { min-width: 0; }
 .secondary-page .grid p { overflow-wrap: anywhere; }
 @media (max-width: 650px) {

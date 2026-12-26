@@ -555,7 +555,13 @@ export default function CookingMode({
       </div>
     </div>
     {!!timers.length && <div className="cook-timers" role="group"
-      aria-label={`Timers, ${timers.length}`}>
+      aria-label={`Timers, ${timers.length}`}
+      onFocus={event => {
+        // Firefox can leave part of a tabbed-to button outside the scrolling tray.
+        if (event.target.matches('button:focus-visible')) {
+          event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }
+      }}>
       {timers.map(t => {
         const slot = paired?.dishes[1].timers.includes(t) ? 1 : 0
         const label = pair ? 'Dish ' + (slot + 1) + ' · ' + pair.recipes[slot].title + ' · ' + t.label : t.label

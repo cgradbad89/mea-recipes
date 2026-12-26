@@ -239,6 +239,35 @@ it('keeps guests local through Ask, timer and finish', async () => {
   expect(mock.mark).not.toHaveBeenCalled()
   expect(stored()).toBeNull()
 })
+it.each(['cook', 'resume', 'invalid resume'])('handles a %s fragment on an already mounted detail', async action => {
+  const old = action === 'resume' ? await seed() : null
+  render(tree())
+  const trigger = old ? 'Resume cooking' : 'Start cooking'
+  await waitFor(() => expect(button(trigger).disabled).toBe(false))
+
+  route('/recipes/rice?from=plan#ingredients')
+  fireEvent(window, new HashChangeEvent('hashchange'))
+  expect(location.hash).toBe('#ingredients')
+  route('/recipes/rice?from=plan#' + (action === 'cook' ? 'cook' : 'resume'))
+  fireEvent(window, new HashChangeEvent('hashchange'))
+  expect(location.hash).toBe('')
+  expect(location.search).toBe('?from=plan')
+  expect(history.state).toEqual({ retained: true })
+  if (action === 'invalid resume') {
+    expect(await screen.findByText(/can’t be resumed/)).toBeTruthy()
+    expect(stored()).toBeNull()
+  } else {
+    const close = await screen.findByLabelText('Close cooking mode')
+    if (old) expect(stored()).toEqual(old)
+    else expect(stored().recipeId).toBe('rice')
+    escape(close)
+    fireEvent(window, new HashChangeEvent('hashchange'))
+  }
+  expect(screen.queryByLabelText('Close cooking mode')).toBeNull()
+  expect(mock.mark).not.toHaveBeenCalled()
+  expect(mock.fetch).not.toHaveBeenCalled()
+})
+
 it('rejects an invalid Resume without starting and consumes the fragment once', async () => {
   route('/recipes/rice#resume')
   render(tree())

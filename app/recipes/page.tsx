@@ -6,6 +6,7 @@ import Fuse from 'fuse.js'
 import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
+import { localDateISO } from '@/lib/weekDates'
 import { getAllWeekPlans } from '@/lib/userdata'
 import Tonight from '@/components/Tonight'
 import RecipeCard from '@/components/RecipeCard'
@@ -167,10 +168,13 @@ function RecipesContent() {
   const [cookedRecentlyError, setCookedRecentlyError] = useState('')
   const [cookedLoadAttempt, setCookedLoadAttempt] = useState(0)
 
-  // Persist filters to localStorage
+  // Typing changes only search. Keep the other preferences independent.
+  useEffect(() => {
+    try { localStorage.setItem('mea_recipes_search', search) } catch {}
+  }, [search])
+
   useEffect(() => {
     try {
-      localStorage.setItem('mea_recipes_search', search)
       localStorage.setItem('mea_recipes_cuisine', JSON.stringify(cuisine))
       localStorage.setItem('mea_recipes_category', category)
       localStorage.setItem('mea_recipes_minRating', String(minRating))
@@ -181,7 +185,7 @@ function RecipesContent() {
       localStorage.setItem('mea_recipes_timeFilter', String(timeFilter))
       localStorage.setItem('mea_recipes_cookingMethods', JSON.stringify(cookingMethods))
     } catch {}
-  }, [search, cuisine, category, minRating, source, sort, filter, history, timeFilter, cookingMethods])
+  }, [cuisine, category, minRating, source, sort, filter, history, timeFilter, cookingMethods])
 
   useEffect(() => {
     if (!search.trim()) {
@@ -208,7 +212,7 @@ function RecipesContent() {
         if (!active) return
         const fourWeeksAgo = new Date()
         fourWeeksAgo.setDate(fourWeeksAgo.getDate() - 28)
-        const cutoff = fourWeeksAgo.toISOString().split('T')[0]
+        const cutoff = localDateISO(fourWeeksAgo)
         const ids = new Set<string>()
         plans
           .filter(p => p.weekStartISO >= cutoff)

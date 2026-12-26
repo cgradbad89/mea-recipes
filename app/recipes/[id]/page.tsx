@@ -575,13 +575,19 @@ function RecipeLoader({ id }: { id: string }) {
   const arrival = useRef(user?.uid)
   useLayoutEffect(() => {
     if (authLoading || cooking?.ready === false) return
-    const intended = location.hash === '#cook' || location.hash === '#resume'
-    if (!intended || location.pathname !== `/recipes/${encodeURIComponent(id)}`) return
-    const resume = location.hash === '#resume'
-    history.replaceState(history.state, '', location.pathname + location.search)
-    if (user && (!arrival.current || arrival.current === user.uid)) {
-      setIntent({ owner: user.uid, resume, expected: cooking?.session?.sessionId ?? null })
+    function readIntent() {
+      const intended = location.hash === '#cook' || location.hash === '#resume'
+      if (!intended || location.pathname !== `/recipes/${encodeURIComponent(id)}`) return
+      const resume = location.hash === '#resume'
+      history.replaceState(history.state, '', location.pathname + location.search)
+      if (user && (!arrival.current || arrival.current === user.uid)) {
+        setIntent({ owner: user.uid, resume, expected: cooking?.session?.sessionId ?? null })
+      }
     }
+    readIntent()
+    // Fragment-only navigation can leave the current recipe mounted.
+    window.addEventListener('hashchange', readIntent)
+    return () => window.removeEventListener('hashchange', readIntent)
   }, [authLoading, user, cooking, id])
   useLayoutEffect(() => {
     if (!authLoading && intent && (user?.uid !== intent.owner || (cooking?.session?.sessionId ?? null) !== intent.expected)) {
