@@ -1,5 +1,5 @@
 // Pure content-parsing helpers shared by client code (lib/recipes.ts) and
-// server code (lib/nutritionEngine.ts). This module must stay free of any
+// server code. This module must stay free of any
 // firebase import — the client SDK must not leak into server routes and the
 // admin SDK must not leak into the browser bundle.
 
@@ -143,7 +143,7 @@ function isRecipeMetadataLine(line: string): boolean {
 /**
  * Apply the same conservative controls to both ingredient extraction paths.
  * Subheaders deliberately remain in this presentation-oriented array; shared
- * downstream guards keep them out of grocery and nutrition processing.
+ * downstream guards keep them out of grocery processing.
  */
 function filterIngredientSpan(span: string[]): string[] {
   const ratingIndex = span.findIndex(line => /^rating$/i.test(line))

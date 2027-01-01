@@ -80,8 +80,7 @@ field behavior only. No new Figma source was used. The prototype supplies no pro
 components, yield, rating, collections and private editor. Start cooking opens existing Cooking Mode.
 Plan retains the five-week picker and requires an explicit Add. Ask AI opens the same conversation
 from the hero or below the steps. Ingredients, Steps and Notes move focus without adding a history
-entry. The desktop columns stack at narrow widths. Cook Notes, private source comments, My Notes
-and nutrition remain separate. Shared role changes apply to future additions. Shared deletion
+entry. The desktop columns stack at narrow widths. Cook Notes, private source comments and My Notes remain separate. Shared role changes apply to future additions. Shared deletion
 requires verified administrator access and confirmation.
 
 **R04 accepted December 20, 2026.** My recipes and More open the same Add recipe dialog. Link and
@@ -133,21 +132,21 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | Recipe detail | `/recipes/[id]` (`app/recipes/[id]/page.tsx`) | Released R03, R08 and R09–R09D | Serve together setup and schedule, one-use `#cook` and verified `#resume`. Photo hero, transient portions, ingredient checks, contextual assistant, parsed ingredients and instructions, effective cooking method labels, private editing, notes and rating, **Favorites**, **Want to Try**, meal-plan default role, bulk grocery addition, and full-screen Cooking Mode with timers and validated ingredient mappings |
 | Discover | `/discover` (`app/discover/page.tsx`) | R06 released | For you, New ideas, Finish week and Generate at `#for-you`, `#new-ideas`, `#finish-week` and `#generate`. Queue link and `#choose` for local ingredient and time lookup. |
 | Grocery | `/grocery` (`app/grocery/page.tsx`) | Released R07/R07B and R12 | Current-week grocery replacement (§5.11). One live account list. Remaining and All, quick entry and saved items, Usually on hand, cleanup preview, Review plan and separate current-week rebuild. Used In column from 1024px and disclosure inside More on smaller screens. |
-| Plan | `/plan` (`app/plan/page.tsx`) | Released R06 and R12 | Selected-week grocery replacement (§5.11). Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove, servings and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
+| Plan | `/plan` (`app/plan/page.tsx`) | Released R06 and R12 | Selected-week grocery replacement (§5.11). Monday–Sunday agenda and Unscheduled, main-day progress, role and cooked state, day picker, drag, move, remove and rating. Add meal opens a validated destination. Finish my week carries the selected Monday to Discover. Review groceries opens the general list. Explicit grocery, sharing, friends and idempotent Calendar actions remain separate. |
 | Queue | `/queue` (`app/queue/page.tsx`) | R04 released | Private drafts in queue order, Review, Save draft, confirmed Discard, explicit Publish to collection, cleanup retry, Add recipe and browser bookmarklet setup |
 | Mapping Review (queue) | `/mapping-review` (`app/mapping-review/page.tsx`) | Done | **Admin-only** (recipe-admin identity gate). Recipe-level queue for the Cooking Mode human mapping-review workflow — one card per recipe with a persisted mapping proposal, showing derived status (**Needs review / In progress / Ready for final approval / Approved / Stale / Blocked**) and `{resolved}/{total}` progress. Reads cursor pages via `loadMappingReviewQueuePage` in `lib/cookingModeMappingReviewQueue.ts` behind the admin-gated `GET /api/mapping-review/queue` route. Nav entry in `components/Navigation is provided by the admin Account menu. |
 | Mapping Review (recipe detail) | `/mapping-review/[recipeId]` (`app/mapping-review/[recipeId]/page.tsx`) | Done | **Admin-only.** Implements the approved hybrid step-centric review design (`docs/design/cooking-mode-mapping-review-experience-2026-08-28.md`): step-by-step Include/Exclude review of `REVIEW_REQUIRED` candidates (reviewer-vote display, human-readable risk chips from `lib/mappingReviewRiskCopy.ts`, decision correction, on-demand history), an explicit "review complete" milestone (never an implicit auto-advance), a completeness-review screen (`MappingCompletenessPreview` — every accepted relationship incl. `AUTO_ACCEPT`, organized by step, optional desktop grid view), a human-added-missing-relationship picker (`MappingAddRelationshipPicker` — existing ingredient/step rows only, no free text), mandatory map-level completeness attestation, and map approval. All mutations go through admin-verified API routes (below); the page never talks to Firestore directly. Approval alone does not alter Cooking Mode: a separate trusted selective-promotion operation must materialize that exact current approved map into `cookingStepIngredientMap`. |
 | Favorites | `/favorites` | Done | Redirects to `/recipes?collection=favorites` with shared list preferences. |
 | History | `/history` (`app/history/page.tsx`) | R13/R14 released, R18 local | Cooking history: 52-week heatmap, streaks, recent cooked weeks. R18 opens an overflowing heatmap at the newest week and restores manual scrolling on return (§5.32). Refreshes without a reload after each acknowledged cook from recipe detail or Serve together |
 | Insights | `/insights` (`app/insights/page.tsx`) | Done; R14 shared page frame | Analytics: cooked totals, avg rating, cuisine breakdown, spreadsheet-safe CSV export |
-| Nutrition | `/nutrition` (`app/nutrition/page.tsx`) | R18 local refinements | Goals and Log food retire on account change. Failed Insights loads offer Retry for the same range (§5.32). Two tabs: **Today** (six countdown goal rings w/ floor/ceiling colour logic, meal-grouped log w/ inline edit-servings + delete, **day navigation** — back/forward arrows + "Today" jump on a `viewedDate`; back unbounded, forward past today allowed; logging while viewing another day writes to THAT day (noon-anchored via `LogFoodSheet` `logDate`); pace markers apply only to the actual current day (past=fully elapsed, future=not started); unknown/missing `meal` renders in a distinct **Uncategorized** section, never filed under Dinner) and **Insights** (`components/InsightsTab.tsx` — range selector week/month/YTD/custom, compounding goal attainment pro-rated to elapsed days via reused `GoalRing`, recharts macro-composition donut + persistent six-nutrient list, **two independent multi-select filters** (`selectedMacros: Set<'protein_g'|'carbs_g'|'fat_g'|'fiber_g'|'sugar_g'>` via donut slice / nutrient row, `selectedMeals: Set<Meal>` via Breakfast/Lunch/Dinner/Snack chips; both reset on period change, cleared together by "Clear filters") — meal selection RECOMPUTES the donut, centre calories, grams and %-of-calories from matching entries only; macro selection is highlight-only there. **Sortable all-entries table** below the chart (Name/Meal/Date + six macros) HARD-FILTERS on both: meals OR'd within the set, macros AND'd across selections (row must carry every selected macro > 0g); default sort date-desc, or sum-of-selected-macros desc while any macro is selected; all selected macro columns highlight; distinct "no entries match the selected filters" state; inline row expand w/ recipe link, 50-row pages via Show more — derived from the already-fetched `entries`, no new query. Top-level goal rings stay on the FULL period regardless of filters. **Nutrient-trend stacked bar chart** between the composition tile and the table (recharts `BarChart`): sums from the meal-filtered entries — `selectedMacros` picks the SERIES, never the entries, so the macro AND-filter does NOT apply here (deliberately unlike the table); Mode A (no macro selected) stacks protein/carbs/fat as kcal, Mode B stacks only the selected macros as grams in canonical order; bucket size from the range's actual span (≤14d daily, 15–90d weekly Mon-start, >90d monthly), every bucket in range rendered including empty ones; separate `CHART_COLORS` map (fiber lime, sugar violet) kept out of `MACRO_COLORS` because that map doubles as the energy-macro test in the nutrient list. Empty/sparse states). Last imported MyFitnessPal diary date and a dismissible warning after three Eastern diary days without a new entry. Header hosts persistent "＋ Log food" (`LogFoodSheet`) + "Goals" (`GoalsModal`). Hand-built SVG rings (`components/GoalRing.tsx`); recharts powers the Insights donut |
+| Legacy bookmark | `/nutrition` | Retired | Permanently redirects to `/recipes`. |
 
 ### API Routes (`app/api/`)
 
 | Route | Method | Auth | Summary |
 |---|---|---|---|
 | `/api/hub/summary` | GET | Firebase Bearer token (required) | Read-only Recipes hub summary for the verified caller's current Monday–Sunday week in `America/New_York`. Admin reads `users/{uid}/pantry/root/weekPlans/{monday}` and batches distinct recipe document reads. Includes cooked meals and unscheduled legacy entries; omits out-of-week or missing/untitled recipes with counts-only logging. All responses use `Cache-Control: no-store`; no CORS headers. Pure helpers shared with the UI preserve existing planner behavior. |
-| `/api/ai-ingest` | POST | Bearer token (required) | Parse a recipe from exactly one of URL/HTML/text, **or** generate a full recipe from a dish name (`generate` mode). HTML/browser-capture imports carry separate `sourceURL` attribution without re-fetching. Before script removal, one unambiguous Recipe JSON-LD entity supplies complete, ordered ingredient/method arrays that override AI output; image and complete publisher nutrition retain their existing precedence. Complete recipe-relevant model evidence is capped at 64,000 characters with explicit rejection, never prefix slicing. The route validates known fields, caps the raw JSON body at 2,000,000 bytes, applies per-mode text/metadata bounds, and returns sanitized failures. URL imports still use the shared SSRF-safe fetch boundary (public HTTP(S), per-hop DNS/IP validation, 3 redirects, 8s deadline, 2 MB fetched-content cap). Calls the centrally configured Vercel AI Gateway model only for recipe parsing. |
+| `/api/ai-ingest` | POST | Bearer token (required) | Parse a recipe from exactly one of URL/HTML/text, **or** generate a full recipe from a dish name (`generate` mode). HTML/browser-capture imports carry separate `sourceURL` attribution without re-fetching. Before script removal, one unambiguous Recipe JSON-LD entity supplies complete, ordered ingredient/method arrays that override AI output; source image and recipe yield take precedence. Complete recipe-relevant model evidence is capped at 64,000 characters with explicit rejection, never prefix slicing. The route validates known fields, caps the raw JSON body at 2,000,000 bytes, applies per-mode text/metadata bounds, and returns sanitized failures. URL imports still use the shared SSRF-safe fetch boundary (public HTTP(S), per-hop DNS/IP validation, 3 redirects, 8s deadline, 2 MB fetched-content cap). Calls the centrally configured Vercel AI Gateway model only for recipe parsing. |
 | `/api/fetch-recipe` | GET | Bearer token (required) | Server-side fetch of a page's raw HTML + `<title>` (CORS workaround for URL import), restricted to authenticated users and the shared SSRF-safe public-URL boundary. |
 | `/api/grocery-cleanup` | POST | Bearer token (required) | AI dedup/normalize/categorize a grocery list, plus the existing manual-add `parse-line` fallback. The raw body is capped at 256 KB; each cleanup request has ≤100 bounded items and `parse-line` is ≤1,000 characters. The client reviews only unchecked items in sequential requests, then reconciles duplicates globally before preview/apply; oversized requests and unsafe responses receive actionable sanitized errors. Confirmed whole-list filtering returns a fixed HTTP 422 error; filtered manual parsing retains the original trimmed-line fallback. |
 | `/api/calendar/push` | POST | Bearer token (required) | **Google Calendar push executor (Batch 6).** Body carries a **client-obtained** Google OAuth access token (`calendar.events` scope), `weekID`, and explicit per-day `create`/`update`/`delete` operations. It is restricted to the user's **primary** calendar and one validated operation per in-week day (maximum seven), has no list/search capability, and never stores the token. New creates receive an opaque SHA-256 application ID derived server-side from verified uid + week + day; a 409 reconciles by PATCHing that exact ID. |
@@ -156,10 +155,7 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | `/api/plan-suggestions` | POST | Bearer token (required) | Schema v2 accepts structured ingredient evidence for up to 21 planned and 40 candidate recipes plus up to 500 catalog titles in 256,000 UTF-8 bytes. Returns up to three exact-ID picks and three new ideas using FlavorGraph and one centralized generation call when needed. |
 | `/api/recommendations` | POST | Bearer token (required) | AI 3-bucket recommendations from validated recipe, cook-count, rating, and favorite collections. Raw JSON is capped at 256,000 bytes; each collection/map is capped at 500 entries and client recipe text at 2,000 characters; scoring/bucket semantics are unchanged and internal failures are sanitized. |
 | `/api/recipe-assistant` | POST | Bearer token (required) | Conversational cooking assistant for a validated single-recipe context (substitutions, scaling, dietary swaps, technique). Stateless; conversation history is passed per request and capped at 40 messages, 8,000 characters/message, and 64,000 aggregate characters; recipe context is capped at 16,000 characters and raw JSON at 256,000 bytes. Calls the centrally configured Vercel AI Gateway model and returns sanitized failures. |
-| `/api/nutrition-lookup` | POST | Bearer token (required) | Shared nutrition engine (`lib/nutritionEngine.ts`). `{type:"recipe",recipeId}` computes a full `nutrition` object from the recipe's ingredients (parser → **canonical staples table (Batch 4)** → USDA with match validation → AI Gateway fallback); `{type:"food",name}` resolves a bounded food name via USDA/AI. Read-only. |
-| `/api/nutrition-revalidate` | POST | Bearer token (required; admin for apply) | Re-validate low-confidence recipe nutrition by re-running the shared engine (`computeRecipeNutrition`). **DRY-RUN by default** — diffs old vs proposed per-serving/total macros, matched tier, new confidence, **without** writing; `?apply=true` requires `verifyAdminToken` and persists. Filters recipes whose estimate is low-confidence / AI-derived / assumed-servings (`servingsAssumed` OR source contains `ai`). Apply persists **only** recomputes that are no longer `low` confidence (still-low → left untouched). Bounded batches: `?limit` (default 25, max 50) + `?offset`. Engine-reuse only — no parallel estimator. |
-| `/api/nutrition-canonical-dryrun` | POST | Bearer token (required; admin for apply) | Canonical-staples recompute is dry-run by default, not dry-run-only. Explicit `?apply=true` requires `verifyAdminToken` and uses the conservative canonical-hit/material-change/no-confidence-downgrade write gate, preserving `nutrition_prev`; this apply path was used for the documented Batch 4 apply. `?scope=low` restricts to `confidence==='low'`; `?recipeId=<id>` targets one; bounded `?limit`(≤50)/`?offset`. |
-| `/api/mapping/generate` | POST | Bearer token (**admin required**, `verifyAdminToken`) | **Implementation 6.** Trusted Cooking Mode mapping-generation trigger — `{recipeId, expectedRecipeRevision?}`. Loads the recipe, optionally 409s if `expectedRecipeRevision` no longer matches the live revision, then calls `generateAndPersistCookingModeMappingProposal` (`lib/cookingModeMappingIngestion.ts`) and returns its sanitized outcome (`GENERATED`\|`REUSED_EXISTING`\|`BLOCKED`\|`FAILED`, revision/proposal ids, candidate/routing counts) as HTTP 200 — ordinary mapping failure/blocked outcomes remain best-effort, while centralized quota/concurrency denial is preserved as the stable 429. `export const maxDuration = 280` (reviewer execution can run substantially longer than ordinary persistence). Called after all three create-only publication paths via `triggerCookingModeMappingGeneration` (`lib/recipes.ts`), concurrently with nutrition, never blocking publish. |
+| `/api/mapping/generate` | POST | Bearer token (**admin required**, `verifyAdminToken`) | **Implementation 6.** Trusted Cooking Mode mapping-generation trigger — `{recipeId, expectedRecipeRevision?}`. Loads the recipe, optionally 409s if `expectedRecipeRevision` no longer matches the live revision, then calls `generateAndPersistCookingModeMappingProposal` (`lib/cookingModeMappingIngestion.ts`) and returns its sanitized outcome (`GENERATED`\|`REUSED_EXISTING`\|`BLOCKED`\|`FAILED`, revision/proposal ids, candidate/routing counts) as HTTP 200 — ordinary mapping failure/blocked outcomes remain best-effort, while centralized quota/concurrency denial is preserved as the stable 429. `export const maxDuration = 280` (reviewer execution can run substantially longer than ordinary persistence). Called after all three create-only publication paths via `triggerCookingModeMappingGeneration` (`lib/recipes.ts`), never blocking publish. |
 | `/api/mapping-review/queue` | GET | Bearer token (**admin required**, `verifyAdminToken`) | Recipe-level mapping-review queue (`loadMappingReviewQueue`). |
 | `/api/mapping-review/[recipeId]` | GET | Bearer token (admin required) | Joined mapping-review state for one recipe (`loadMappingReviewRecipe`) — live revision, current/stale proposal, full candidate population, completion, attestation status, approved-map pointer. |
 | `/api/mapping-review/[recipeId]/decisions` | POST | Bearer token (admin required) | Include/Exclude (and correction) for one candidate. `decidedBy` is always the server-verified admin uid — never a client-supplied field. Wraps `appendMappingReviewDecision`. |
@@ -167,9 +163,8 @@ shared recipe. Adding it to the selected week is a separate unscheduled action.
 | `/api/mapping-review/[recipeId]/candidates/[candidateId]/history` | GET | Bearer token (admin required) | On-demand decision history for one candidate (`getMappingReviewHistory`) — default-hidden in the UI, fetched only when a reviewer opens the disclosure. |
 | `/api/mapping-review/[recipeId]/attestation` | POST | Bearer token (admin required) | Map-level completeness attestation (`recordMappingCompletenessAttestation`) — a distinct, explicit act; never inferred from the last candidate decision. |
 | `/api/mapping-review/[recipeId]/approve` | POST | Bearer token (admin required) | Map approval. Revalidates the caller-supplied `proposalId`/`recipeRevision` against the live server state before building (a stale browser can't approve an outdated map), then `buildApprovedMapping` → `persistApprovedMapping` → `updateCurrentApprovedMappingPointer`. No AI re-run, no candidate recomputation. |
-| `/api/barcode-lookup` | POST | Bearer token (required) | Packaged-product nutrition by barcode. `{barcode:"<UPC/EAN>"}` → cascade Open Food Facts (`source:"openfoodfacts"`, confidence medium\|low) → USDA branded by GTIN (`source:"usda_branded"`, confidence medium) → miss. Hit returns `{found,name,nutrition,serving_size,serving_grams?,servings_per_container?,source,confidence,basis}` where `basis` is `per_serving`\|`per_100g` (OFF often gives per-100g). `serving_grams?` (numeric grams in one declared serving) and `servings_per_container?` (≈ servings/pack, derived from OFF `product_quantity`/`serving_quantity` or USDA `packageWeight`) are present when derivable — they drive the servings/grams toggle and the serving-context lines in Scan. Server-side fetch sets OFF's courtesy User-Agent. Read-only. Fed by the **Scan** mode in `LogFoodSheet.tsx` (camera → BarcodeDetector or zxing fallback). |
 
-Every active route that can reach the paid AI Gateway—directly or through nutrition or
+Every active route that can reach the paid AI Gateway—directly or through
 Cooking Mode helpers—derives the uid from its verified Firebase token and passes it to
 `lib/ai.ts`. That helper acquires a distributed quota/concurrency lease before provider
 invocation, applies finite retry/deadline/output bounds, and releases the lease in `finally`.
@@ -187,7 +182,7 @@ shared this Firestore project, but MEA Recipes web now owns the supported data b
 ### `recipes/{id}` — shared recipe catalog (`lib/recipes.ts`)
 Doc ID = slugified title. Fields (see `types/recipe.ts` → `Recipe`):
 `recipeID, title, content, cookNotes?, category, cuisine, imageURL, sourceURL, sourceFile, labels,
-hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingMethods?, cookingStepIngredientMap?, servings?, nutrition?, nutritionStatus?, defaultRole?`.
+hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingMethods?, cookingStepIngredientMap?, servings?, defaultRole?`.
 - Existing document IDs and `/recipes/[id]` URLs remain title slugs for backward compatibility.
   New-recipe creation uses `createRecipe` and a Firestore transaction that requires the slug ID to
   be absent; a normalized-title collision returns an explicit conflict and cannot replace the
@@ -239,15 +234,7 @@ hasImage, created, modified, addedBy?, prepTime?, cookTime?, cookingMethods?, co
   `defaultRole ?? deriveRoleFromCategory(category)`. `docToRecipe` whitelists it (else it would be
   dropped). Editing it never rewrites existing plan entries (§5.20).
 - Read with an in-memory module cache (`_recipesCache`), invalidated on save/delete.
-- `nutrition` (written by the nutrition backfill; see `nutrition-tracker-spec.md`) is an embedded
-  object: per-serving macros `calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g`, plus
-  `serving_size, servings, total{…}, source, confidence, computed_at`. `total` (whole-recipe) is
-  the durable basis; per-serving = `total / servings`. Editing the **shared default** servings
-  re-derives per-serving via `updateRecipeServings` (`lib/recipes.ts`) — a **deep-merge** write
-  that never alters `total`. A **per-user** servings override (`meta.overrides.servings`) instead
-  derives per-serving live at render as `total ÷ effectiveServings` (`effectiveServings` =
-  override ?? `nutrition.servings`) **without** writing the shared doc (§5.17). `docToRecipe` must
-  explicitly pass `nutrition`/`servings` through (it whitelists fields).
+- `servings` is the shared recipe yield used for ingredient previews. Historical nutrition fields remain unused.
 
 ### `recipes/{recipeId}/mappingProposals/{proposalId}` — Cooking Mode mapping proposals (generation/review live; selectively promotable)
 Added 2026-08-28 (Implementation 3) as the durable-persistence layer for the AI-at-ingestion
@@ -339,20 +326,16 @@ state syncs through Firestore; signed-out use is retained only in browser localS
 ### `users/{uid}/recipes/root/meta/{recipeID}` — notes, ratings, overrides (`RecipeMeta`)
 Fields: `recipeID, note?, rating?, updatedAt?, overrides?`. `overrides` may contain
 `title, cuisine, category, content, imageURL, prepTime, cookTime` (strings) and
-`servings` (number), and `cookingMethods` (optional canonical array) — per-user edits that shadow the shared catalog recipe without
-mutating it. Doc ID is sanitized (`/`→`_`, spaces→`-`). **`overrides.servings`** is the
-per-user servings override (Batch 3): when set, this user's per-serving macros derive from
-the shared `nutrition.total ÷ servings`; written/cleared by `setServingsOverride` via a
-deep-merge that touches only that nested field (other overrides + the shared doc untouched).
-See §5.17.
+`cookingMethods` (optional canonical array) — per-user edits that shadow the shared catalog recipe without
+mutating it. Legacy `overrides.servings` has no effect on the edited badge or scaling. Doc IDs are sanitized (`/` and spaces become `_`).
 **Private metadata patch contract:** `saveRecipeMeta` atomically merges only supplied
 fields in this document. Omitted `note`, `rating`, or `overrides` preserve stored values.
 A supplied nonempty override object patches only its own fields; an own nested
 `undefined` value explicitly deletes that field via Firestore `deleteField()`, preserving
-all omitted siblings, including unknown stored fields and personal servings. An empty
+all omitted siblings, including unknown stored fields. An empty
 patch or `overrides: {}` is non-destructive; no empty override map or raw undefined value
 is sent to Firestore. An own top-level `overrides: undefined` (or legacy runtime `null`)
-explicitly removes the entire override map, **including personal servings**, while
+explicitly removes the entire override map while
 preserving notes and ratings. Null is reset intent only, never a persisted override type.
 Valid falsy values remain values. Every write derives `recipeID` from the function
 argument and `updatedAt` from `serverTimestamp()`, regardless of caller snapshots.
@@ -360,8 +343,7 @@ The helper resolves only after write completion and rejects on write failure.
 Ordinary editor saves patch only changed string controls; returning one to its shared
 value clears it individually. They never replay snapshot notes, ratings, or servings.
 The separate `onSaved` object is clean metadata without persistence sentinels. Full
-reset sends only whole-map removal intent. Shared-default servings remain a separate
-explicit operation; private string changes never write to the shared catalog.
+reset sends only whole-map removal intent. Private string changes never write to the shared catalog.
 **Metadata state and completion:** Provider data, loading, and errors are bound to
 the authenticated uid. Only the latest active request may publish; superseded,
 previous-owner, signed-out, and retired-instance reads cannot restore metadata.
@@ -369,9 +351,6 @@ Imperative metadata refresh rejects failed or obsolete readback, while passive
 loads expose an error/retry state. Detail/Plan and editor success requires the
 requested readback to complete. A persisted edit or reset followed by failed
 readback remains saved and can retry the read without repeating the write.
-Private metadata and shared-default servings are separate completion boundaries:
-if shared servings fails after private edits persist, show partial completion and
-retry the unfinished boundary, sending only any newly intended private deltas.
 The private Cooking Method editor writes the changed nested field. An explicit
 empty array suppresses inheritance. Its field-level reset removes only that field.
 Explicit selections survive instruction edits, with a prompt to review them when
@@ -404,7 +383,7 @@ from category> }`. Old docs keep loading; each entry upgrades to the object form
 touches *that* recipe (untouched elements are left exactly as stored). **Writers are read-modify-write**
 (`arrayUnion`/`arrayRemove` no longer work on object elements): `addRecipeToWeekPlan(uid,week,recipeID,role?)`,
 `removeRecipeFromWeekPlan`, `moveRecipeToWeek(...,fallbackRole?)` (resets `day→null` in the target week),
-`markRecipeCooked` (touches only `cookedRecipeIDs[]`), plus new `assignRecipeToDay(uid,week,recipeID,day,fallbackRole?)`
+`logCookEvent`, `undoCookEvent` and `assignRecipeToDay(uid,week,recipeID,day,fallbackRole?)`
 and `setPlannedRecipeRole(uid,week,recipeID,role)`. `cookedRecipeIDs[]` stays a plain `string[]` (cooked
 items need neither day nor role).
 **`calendarEventIds?` (Batch 6):** optional `{ [dayISO: string]: googleEventId }` map — the Google
@@ -447,41 +426,10 @@ backfill is required. New writes use only the current 11-category contract. Lega
 `Canned / Jarred / Sauces` defaults normalize from the saved item name on read and are not
 automatically migrated in Firestore.
 
-### `users/{uid}/nutrition/root/log/{entryId}` — consumption log (`ConsumptionEntry`, `lib/consumptionLog.ts`)
-One doc per consumed item (ordinary food logs use auto-IDs; cook events use deterministic
-`cook-{localDate}-{recipeId}` IDs; MFP-synced docs retain deterministic
-`mfp-{date}-{foodEntryId}` IDs). Fields: `date (Timestamp eaten), meal('breakfast'|'lunch'|'snack'|'dinner'), type('recipe'|'quick_food'|'manual'), is_cook_event, cook_event_key?, cook_event_week_id?, recipe_id|null, name, servings_eaten, amount_label?, nutrition{6 macros — SNAPSHOT totals = per-serving × servings_eaten}, source('recipe'|'usda'|'ai_estimate'|'manual'|'openfoodfacts'|'usda_branded'|'mfp'), created_at, userId`.
-`servings_eaten` is always the multiplier on the per-basis nutrition (per serving, or per 100 g for grams-entered items); `amount_label?` (optional) records the human-readable amount as entered — e.g. `"45 g"` or `"1.5 servings"` — for the Today view. The recursive console rule `users/{uid}/nutrition/{document=**}` already covers it (no rules change).
-Snapshot semantics: editing a recipe later never rewrites past entries. `is_cook_event: true`
-entries (written only via `logCookEvent` — Cooking Mode finish or plan checkmark) are the only
-ones tied to the plan. `logCookEvent` transactionally updates the plan and creates the deterministic
-log document, so retries converge and a failed commit cannot expose only one side. Missing nutrition
-fails before either write instead of storing zero macros. Plan Undo atomically unmarks cooked state
-and deletes the associated deterministic/legacy cook-event documents it can resolve. A manual log dialog uses one document ID per submission and retry. Opening a new dialog creates a separate entry even for the same food. Leftover/quick
-logs are `false` and never touch the plan.
-Note: the spec drafted this as a top-level `consumption_log` collection; implementation follows
-the existing `users/{uid}/{area}/root/*` convention instead.
-
-### `users/{uid}/nutrition/root/goals/daily` — daily nutrition goals (`NutritionGoals`)
-Single doc: the six macro targets, optional user-entered `calorie_baseline` (natural
-calories burned per day before active movement), and `updated_at`. (Spec drafted
-`goals/{userId}`; same convention-following relocation as the log.)
-
-### `users/{uid}/healthMetrics/{YYYY-MM-DD}` — Apple Health daily metrics (`HealthMetric`)
-Read by the nutrition app and written by the Training app/iOS sync. The nutrition app
-uses the optional `move_calories` field as user-owned active calories burned; `date` is
-the local-calendar `YYYY-MM-DD` key and `syncedAt` records the source sync time. The
-nutrition app treats missing `move_calories` as unavailable rather than as confirmed
-zero and does not write this collection.
-
-### `users/{uid}/nutrition/root/savedFoods/{foodId}` — starred quick-foods (`SavedFood`)
-Doc ID = sanitized lowercased name. Fields: `id, name, nutrition{6 macros per serving},
-source('usda'|'ai_estimate'|'manual'), created_at`.
-
 ### `users/{uid}/recipeQueue/{id}` — recipe review queue (`QueuedRecipe`, `lib/queue.ts`)
 Staging area for manual and AI-parsed/generated recipes before publishing into `recipes`. Fields:
 `title, cuisine, category, ingredients[], instructions[], imageURL, sourceURL, description, cookNotes?,
-servings, prepTime, cookTime, sourceNutrition?, cookingMethods?, suggestedCookingMethods?,
+servings, prepTime, cookTime, cookingMethods?, suggestedCookingMethods?,
 status('pending'|'published'), publishedRecipeId?, publishedAt?, createdAt?`.
 `suggestedCookingMethods` holds `{method, stepIndex}` evidence, with zero-based
 indices in the final instruction array. Queue writes recompute evidence when the
@@ -497,9 +445,6 @@ to a servings label and use the low end of ranges. Fractions and dozens are supp
 arrays supply the first parseable entry. Unparseable imports stage with a blank yield. Typed values
 must be blank or resolve to a positive count. Queue publishes the same count in `Serves:` and numeric
 `Recipe.servings`. The shared write boundary rejects nonfinite and nonpositive numeric counts.
-Publisher-provided nutrition remains authoritative; otherwise the existing engine uses recipe-level
-servings before existing nutrition/default behavior. Publisher nutrition still requires a trusted
-scalar yield to derive totals. Ranges and yield arrays are ineligible.
 Queue category strings intentionally remain tolerant (`blank`/legacy/invalid) because this is
 the review boundary, but publishing to `recipes/{id}` requires an explicit canonical category.
 **`createdAt` must be a real Firestore Timestamp** (`serverTimestamp()`): `getQueue` reads with
@@ -528,16 +473,9 @@ never the raw uid. Fields: `version, dayKey, totalDailyCount, classes{className:
 Only Firebase Admin code reads or writes this root collection; it is never exposed through a client
 API and no request body can select its uid. Firestore transactions serialize quota acquisition
 across server instances. Completed leases are removed; crash-or-timeout leases are ignored after
-their deadline plus a 30-second grace period. The document stays constant-size (five classes and
+their deadline plus a 30-second grace period. Valid legacy nutrition leases and counters are discarded on read without refunding daily usage. The document stays constant-size (four classes and
 only bounded active leases), resets counters logically at the next UTC day/window, and needs no
 TTL migration or composite index. This repository does not deploy Firestore rules or indexes.
-
-### `stravaActivities/{id}` — historical/legacy synced Strava activities
-One doc per Strava activity, historically synced by an external process/webhook.
-Fields: `id, name, type, start_date_local (Timestamp), calories, moving_time_s`.
-This root collection is not queried by active MEA Recipes code. Nutrition Today and Insights use
-owner-scoped `users/{uid}/healthMetrics/{YYYY-MM-DD}.move_calories`; legacy production documents are
-retained as historical data and are not modified or deleted by this app.
 
 ---
 
@@ -548,9 +486,8 @@ retained as historical data and are not modified or deleted by this app.
    `verifyAdminToken` enforces that policy on Admin-SDK global writes; the recipe-detail delete
    affordance mirrors it client-side. `HubBanner` reuses the same email constant for navigation.
 2. **API authentication required.** Every normal application API route requires a valid Firebase
-   Bearer token before meaningful work. Nutrition dry-runs require ordinary auth; their `apply=true`
-   global-write paths require `verifyAdminToken`. Cron routes require their exact non-empty
-   `CRON_SECRET`. Client Firestore writes always pass `user.uid` from `useAuth()`.
+   Bearer token before meaningful work. Mapping review and generation require administrator access.
+   Client Firestore writes always pass `user.uid` from `useAuth()`.
 3. **Shared recipe writes require a manual Console rule.** Firestore rules are managed manually in
    the shared `malignant-metro` Firebase Console (never deployed from this repo). The required
    `recipes/{recipeId}` rule restricts writes to the verified admin email; see **Firestore rules**
@@ -564,16 +501,13 @@ retained as historical data and are not modified or deleted by this app.
    (the sole cross-user surface is the opt-in `sharedWeekPlans`).
 6. **Shared catalog, private edits.** Recipe documents in `recipes` are shared/global; a user's
    personal changes live in `meta.overrides` and shadow the catalog at render time — the catalog
-   doc is never mutated by an override. As of Batch 3 this includes **servings**: the recipe-detail
-   "Your serving size" control writes `meta.overrides.servings` (per-user), while the edit modal's
-   "Recipe default servings · shared" still corrects the shared `recipes/{id}.nutrition` for
-   everyone (the only servings write that crosses users — kept deliberate + clearly labelled).
+   doc is never mutated by an override. Personal recipe edits cannot change shared yield.
 7. **Password login is account LINKING, never a second account (Batch 7).** A user signs in with
    Google first; "Set up password login" (`PasswordLoginSettings`, in the `AuthButton` account area)
    calls `linkWithCredential` with an `EmailAuthProvider` credential built from the user's **own
    existing email** — attaching password sign-in to the **same uid**. There is **no**
    `createUserWithEmailAndPassword` anywhere and no signup screen, so a password can only ever exist
-   on an already-authorized Google account; all per-uid data (nutrition, plans, meta, favorites,
+   on an already-authorized Google account; all per-uid data (plans, meta, favorites,
    `addedBy`, `calendarEventIds`) is preserved untouched. The login screen's email/password form does
    `signInWithEmailAndPassword` only. The "already linked" check is `user.providerData` containing the
    `'password'` provider (surfaced as `AuthContext.hasPassword`). `auth/requires-recent-login` on
@@ -599,11 +533,10 @@ retained as historical data and are not modified or deleted by this app.
     for URL compatibility, but `createRecipe` transactionally requires that ID to be absent. A title
     collision is explicit and recoverable; it cannot become an update. Existing shared-recipe
     mutations receive the intended document ID and use dedicated merge/update/delete helpers.
-11. **Cooked capture is one atomic logical action.** One recipe on one local calendar day maps to a
-    deterministic cook-log ID. `logCookEvent` writes the plan membership/cooked flag and nutrition
-    snapshot in one transaction; retry is idempotent, a later local day remains a distinct cook,
-    and missing nutrition cannot be zero-filled. The Plan Undo action transactionally reconciles the
-    cooked flag and associated log rather than silently changing only one side.
+11. **Cooked capture is transactional.** Plan and Cooking Mode use `lib/cookEvents.ts`.
+    A mark adds a missing recipe to the selected or local Monday-start week and records its ID
+    once in `cookedRecipeIDs`. Undo removes only that ID. Replays preserve placements and roles.
+    History and Insights read these weeks. Historical food logs, goals and saved foods stay untouched.
 12. **Recipe grocery contributions are complete and isolated.** All legitimate ingredient lines
     within one recipe request aggregate by normalized identity before persisted source idempotency
     is applied. A repeated Add does not double an already-contributed identity; a missing identity
@@ -613,9 +546,9 @@ retained as historical data and are not modified or deleted by this app.
     Recipe-derived writes never merge into or overwrite persisted manual grocery documents.
 13. **Private metadata state and save completion are explicit.** RecipeMeta results
     render only for their current authenticated owner and latest valid request.
-    Required readback failure and a separate shared-servings write failure must not
+    Required readback failure must not
     appear as complete success or erase already-persisted private edits. Retrying an
-    unfinished read/write preserves fresh notes, ratings, personal servings, and
+    unfinished read/write preserves fresh notes, ratings and
     sibling overrides rather than replaying a stale metadata snapshot.
 
 ---
@@ -658,7 +591,7 @@ retained as historical data and are not modified or deleted by this app.
    category fields use a Zod enum derived from that same tuple. Noncanonical output fails the
    route's existing safe validation/error path; it is never replaced with the first category.
    A title collision keeps the generated draft visible for correction, reports that the title
-   already exists, and does not start nutrition or mapping-proposal enrichment against the existing
+   already exists, and does not start mapping-proposal enrichment against the existing
    catalog document.
    Both Discover direct-save surfaces show deterministic suggestions and allow review
    before saving. Discover's new-suggestion queue path stages evidence for review.
@@ -688,8 +621,8 @@ retained as historical data and are not modified or deleted by this app.
    their code must be replaced. Capture failure never downgrades to server URL fetching.
 
    After MEA authentication, Queue sends `{html: capturedHtml, sourceURL, imageURL?, prepTime?,
-   cookTime?, cookNotes?}` to the existing route. Nutrition travels in allowlisted Recipe JSON-LD (optional
-   complete nutrition metadata is also validated). `sourceURL` is attribution only in HTML/text
+   cookTime?, cookNotes?}` to the existing route. Older clients may send `sourceNutrition`.
+   Ingest and queue publication ignore that field. `sourceURL` is attribution only in HTML/text
    mode, never a fetch instruction. The 2,000,000-byte raw request cap remains unchanged.
 
    The bookmarklet separately captures Cook Notes from a labeled Notes or Tips section inside one
@@ -733,13 +666,7 @@ retained as historical data and are not modified or deleted by this app.
    recipes/captures reject whole inputs with no silent tail slicing. Image precedence remains
    valid client metadata → Recipe JSON-LD → recipe microdata → Open Graph → valid AI image.
    Time precedence is supplied browser metadata → single structured Recipe prep/cook → AI.
-   Complete supplied publisher nutrition precedes extracted publisher nutrition and carries
-   `source:'source_site'` plus durable totals through the existing queue/publication pipeline;
-   incomplete/ambiguous nutrition retains the unchanged engine fallback. No Firestore schema,
-   parser, renderer, rules, or collections change is required. Historical imports predating
-   this repair are not automatically classified as correct or incorrect.
-   The Add Recipe staging handler forwards validated publisher nutrition from the
-   route, consistent with Bookmarklet Queue staging. `suggestCookingMethods` runs
+   `suggestCookingMethods` runs
    on the final validated instructions after source precedence and grounding, with
    zero extra AI calls. A cooking instruction for the dish or a defining component
    supports a suggestion. Actionable authored alternatives may qualify. Appliance
@@ -749,9 +676,9 @@ retained as historical data and are not modified or deleted by this app.
    explicit sets, and flag those sets for review when the instructions change.
    **Manual authoring (approved November 29, 2026; implemented November 30):** Recipes →
    Add Recipe → **Manual** opens an empty editor alongside URL and Paste Text. All three entry
-   modes retain separate mounted drafts, method confirmations, import nutrition and errors. Manual
-   initializes with one blank ingredient/step, no category/time/servings defaults, no source nutrition,
-   and makes zero parsing, classification, mapping or nutrition calls while authoring/staging.
+   modes retain separate mounted drafts, method confirmations, and errors. Manual
+   initializes with one blank ingredient/step, no category/time/servings defaults,
+   and makes zero parsing, classification or mapping calls while authoring/staging.
    The shared `RecipeDraftFields` editor is reused in Queue. Ingredient lines may be previewed and
    explicitly appended (CRLF normalized; blank lines omitted, duplicates/bullets preserved), with
    Undo. Bulk instructions remain deferred; one complete step belongs in each row. Row removal
@@ -821,7 +748,7 @@ retained as historical data and are not modified or deleted by this app.
    headings, multiline step splitting, footer/metadata-like rows and short/multiline description
    display mismatch may stage intact with a warning, but **cannot publish** until explicitly revised.
    No text is silently truncated or rewritten. Existing supported ingredient headings remain structural
-   for groceries/nutrition; standalone instruction headings must be combined with their actionable
+   for groceries; standalone instruction headings must be combined with their actionable
    alternative. All eight original discovery probes retain byte-identical parser behavior.
 7. **Ingredient sub-header detection** — `isIngredientSubheader(line): boolean` in the pure,
    Firebase-free `lib/recipeContent.ts` module is authoritative for ingredient-group identity. It
@@ -829,9 +756,8 @@ retained as historical data and are not modified or deleted by this app.
    exact audited labels, including the evidence-backed `Green Chile Sauce!` effective-override
    variant, covering the 39 formerly missed corpus occurrences. `detectIngredientHeader`
    remains a compatibility wrapper for recipe detail/Cooking Mode presentation; subheaders remain
-   in the presentation-oriented ingredient array so grouping is preserved. Grocery addition and
-   nutrition parsing use the same predicate and skip recognized subheaders, so all 94 audited true
-   corpus subheaders are structural labels rather than purchase or nutrition inputs. Broad short-line,
+   in the presentation-oriented ingredient array so grouping is preserved. Grocery additions use the same predicate and skip recognized subheaders, so all 94 audited true
+   corpus subheaders are structural labels rather than purchase inputs. Broad short-line,
    capitalization, missing-quantity, and generic `for` heuristics are intentionally excluded.
 8. **Cook/prep time normalization** — `parseTimeToMinutes` parses ISO-8601 (`PT30M`), `1 hr 15 min`,
    `1h30m`, and bare numbers into minutes; `formatMinutes` renders back; `getTotalTime` sums
@@ -989,23 +915,6 @@ retained as historical data and are not modified or deleted by this app.
     when current is empty and next is populated; a pending automatic decision cannot supersede
     explicit week navigation. Owner/week changes hide prior subscription data immediately and
     show the existing loading treatment until the first snapshot, rather than a false empty plan.
-15. **Auto-nutrition on publish** — `computeAndStoreNutrition(recipeId, token, timeoutMs)`
-    (`lib/recipes.ts`) runs only after create-only publication succeeds at every recipe-create site (queue
-    publish + Discover direct-save). It POSTs `{type:"recipe",recipeId}` to `/api/nutrition-lookup`,
-    then merges the returned `nutrition` (stamping a fresh `computed_at` Timestamp) onto the doc and
-    sets `nutritionStatus:'computed'`. The call is wrapped in `AbortSignal.timeout` (~20s at publish,
-    45s for the manual retry) and **never throws** — on slowness/error it flags
-    `nutritionStatus:'needs_calc'` and returns null so the recipe still saves. A newly imported
-    recipe with complete, validated publisher nutrition instead persists that nutrition directly
-    (`source:'source_site'`, `confidence:'high'`, source per-serving values × published serving
-    count as `total`) and skips this fallback call; incomplete or ambiguous source nutrition always
-    invokes this unchanged engine path. Servings defaulting
-    (→4, `+default_servings`, low confidence, durable `total`) happens inside the engine. The
-    detail-page empty state offers a "Calculate nutrition" retry for flagged/uncomputed recipes.
-    **(Implementation 6, 2026-08-29)** All three sites now also fire `triggerCookingModeMappingGeneration(recipeId, token)`
-    (same file) concurrently with this call via `Promise.allSettled` — see item 22 below. The two
-    enrichments are fully independent: either can fail without affecting the other or the recipe's
-    own already-completed save.
 16. **Unit-aware grocery ingredient parsing & add-merge** — `lib/ingredientParser.ts` is the
     pure, deterministic, firebase-free **single source** of measurement/unit vocabulary and the
     parser used at the grocery-ADD boundary (recipe storage is untouched). `parseIngredient(line)`
@@ -1092,36 +1001,6 @@ retained as historical data and are not modified or deleted by this app.
     merges. Manual documents and unrelated colliding identities are never recipe destinations.
     Existing checked state, category, and Need This Trip fields survive quantity-only merge patches;
     no new collection, schema, or migration is required.
-17. **Per-user servings override & effective-servings derivation** (Batch 3) — each viewer can set
-    their own serving size on the recipe detail page (`NutritionSection` stepper/input), stored at
-    `meta.overrides.servings` via `setServingsOverride` (`lib/userdata.ts`). Per-serving macros are
-    **recomputed live** as shared `nutrition.total ÷ effectiveServings`, where
-    `effectiveServings = override ?? nutrition.servings` (`effectiveServings`/`perServingForViewer`
-    in `lib/nutrition.ts`). The shared `nutrition.total`/`servings` are **never** mutated by an
-    override — it is pure render-time derivation. The "servings were assumed" caveat is suppressed
-    once a viewer sets their own count. Override-aware cooked-capture: both `logCookEvent` call
-    sites (recipe detail Cooking Mode + plan-page checkmark) snapshot `perServingForViewer(...)` so
-    a logged cook reflects the macros the user actually saw. Missing nutrition blocks the combined
-    log-and-mark action; the separate “Just mark cooked” control remains an explicit plan-only choice.
-    The **edit modal** keeps a separate
-    "Recipe default servings · shared" control that writes the shared doc via `updateRecipeServings`
-    (correcting a genuinely-wrong default for everyone) and preserves `overrides.servings` on save.
-18. **Low-confidence macro gating (display-only)** (Batch 3) — `nutrition.confidence` is
-    **per-recipe** (`high|medium|low`), not per-field, so gating is section-level: when
-    `confidence === 'low'` **and** the viewer has not set a personal servings override,
-    `NutritionSection` dims the whole macro grid (`opacity-50`) and shows one caution caption
-    ("Low-confidence estimate — may be inaccurate."). Values are never hidden or replaced with "—".
-    For recipe nutrition, `low` is produced by the engine **only** when servings were defaulted, so
-    a viewer-supplied serving count clears the dim. Reuses the existing `trustBadge`/`servingsAssumed`
-    helpers — no parallel confidence concept. Display-only: stored nutrition + engine are untouched.
-19. **Low-confidence nutrition re-validation** (Batch 3) — `/api/nutrition-revalidate` re-runs the
-    shared engine on the low-confidence population to repair bad estimates. **Dry-run by default**
-    (diff only); `?apply=true` persists, and only for recompiles that are no longer `low`
-    confidence. Servings are recovered from the stored `nutrition.servings` on re-run, so
-    assumed-servings recipes lift `low → medium/high` legitimately. Caveat (see §6): the engine's
-    confidence reflects servings + AI usage + kcal-band validation, **not** macro plausibility, so a
-    USDA semantic mis-match (e.g. Easy Spaghetti's high sugar) lifts in confidence without the macro
-    changing — review the dry-run diff before applying.
 20. **Day-based meal plan + main/side role** (Batch 5) — planned recipes carry a `day` (ISO date in
     the week, or `null` = Unscheduled) and a `role` (`main`/`side`). **Role defaulting** is auto-derived
     from the recipe's category via `deriveRoleFromCategory` (`lib/userdata.ts`), after read-time
@@ -1129,7 +1008,7 @@ retained as historical data and are not modified or deleted by this app.
     category (including Breakfast, Snacks, and Drinks) → `main`; unknown/empty → `main` (a missing
     side is less wrong than a missing main). Recipe-specific legacy compatibility is used when the
     recipe ID is already available. Cook-event adds pass the caller's already-resolved role; the
-    cook transaction reads only the target plan and deterministic log documents.
+    cook transaction reads only the target week plan.
     The role used on `addRecipeToWeekPlan` is `resolveRecipeRole(recipe)` at every add site (recipe
     detail, RecipeCard, Discover, Friends' "add to my plan"). A user can override per entry via the
     card's Main/Side toggle (`setPlannedRecipeRole`); the override is **persisted on the entry**, so the
@@ -1167,7 +1046,7 @@ retained as historical data and are not modified or deleted by this app.
     thumbnail + name and whose body holds every action that used to be inline, each calling its existing
     writer: **View recipe** (link, first), **Assign to day** (`assignRecipeToDay`, closes), **Main/Side**
     (`setPlannedRecipeRole`, stays open), **Add to grocery** (`addRecipeIngredientsToGrocery`, stays open
-    w/ feedback), **Mark cooked** (closes → `handleMarkCooked` servings/rating flow), **Move to week**
+    w/ feedback), **Mark cooked** (closes → `handleMarkCooked` and optional rating prompt), **Move to week**
     (`moveRecipeToWeek`, closes), **Remove** (de-emphasized red, separated; closes → reuses the existing
     confirm-remove modal). **Tap vs drag:** the tile is both `onClick` (→ sheet) and HTML5 `draggable`
     (→ `assignRecipeToDay` via agenda drop); the browser suppresses `click` after a drag and HTML5
@@ -1201,72 +1080,8 @@ retained as historical data and are not modified or deleted by this app.
     search-and-delete; partial failures keep prior truth (failed create never recorded, failed update/delete
     keeps its old id) and report the failed days. The route rejects malformed IDs, duplicate/out-of-week
     days, invalid time ranges/time zones, oversized text/body, and more than seven operations before
-    provider work. Day/role/cooked semantics, grocery, and nutrition are
+    provider work. Day/role/cooked semantics, and groceries are
     untouched. Requires the Calendar API enabled + the scope on the OAuth consent screen (see §6).
-22. **Canonical staples ingredient resolution** (Batch 4) — a curated, **live-verified** lookup
-    (`lib/canonicalStaples.ts`, 122 entries) maps common cooking staples → the exact correct USDA
-    FoodData Central entry (fdcId + description + dataType + per-100g macros, SR Legacy/Foundation
-    plain base forms; generated + verified by `scripts/verify-canonical-staples.js`). It is the **new
-    first tier** of ingredient resolution in `computeRecipeNutrition`: **canonical table → existing
-    USDA search+validation → AI estimate**. On a canonical hit the engine uses the verified per-100g
-    macros directly and skips the fuzzy matcher (the kcal-band check still runs as a *signal* — logged,
-    not rejected). On no hit it falls through to the **existing matcher, unchanged** for non-staples.
-    **USDA operational observability (M-07):** search and selected-food detail failures emit structured
-    server logs with the stable `[nutrition-usda]` prefix, an operation, and a bounded failure code
-    (`http_error`, `network_error`, `timeout`, `invalid_json`, or `invalid_response`) plus safe context such
-    as status, data type, a ≤120-character query preview, or fdcId. A missing server key is distinguished as
-    `invalid_response` with `MissingUsdaApiKey`. Logs never contain the USDA key, a credential-bearing URL,
-    response body, bearer token, complete recipe, or ingredient array. A valid zero-result response and a
-    semantic candidate rejection remain normal no-match outcomes and produce no failure event. Resolution
-    order, retry behavior, confidence, and canonical → USDA → AI fallback semantics are unchanged.
-    **Matching rule (conservative, in `matchCanonicalStaple`):** tokenize the name with `keyTokens`;
-    an entry matches when one of its aliases' tokens are a subset of the ingredient's tokens; the
-    most-specific (most-tokens) entry wins; **ties between different entries → no match (fall through)**;
-    per-entry `guard` regexes veto homographs (e.g. "butter beans"/"butternut" never → dairy butter,
-    "sugar snap peas" never → granulated sugar). A *missed* canonical match is just status-quo; a
-    *wrong* one is the thing avoided. Recipes resolved via the table carry a `+canonical` source suffix
-    (still `startsWith('usda')`, so `sourceLabel`/`servingsAssumed`/revalidation predicates are
-    unaffected). **Recompute tool:** `/api/nutrition-canonical-dryrun` — **DRY-RUN by default**;
-    `?apply=true` persists (auth-gated, batched). The Batch-4 dry-run (`batch4-canonical-dryrun.md`)
-    was reviewed before any write; **Batch 4-apply has now written the corrections** (see below).
-    **Batch 4-fix (matcher hardening):** an independent re-audit (`batch4-canonical-reaudit.md`) found
-    the table data sound but the alias layer had a systemic flaw — aliases/guards whose distinguishing
-    word is a stripped `DESCRIPTOR_WORD` (e.g. "minced beef"→`{beef}`, "half and half"→`{half}`,
-    "whole peeled tomatoes"→`{tomato}`; guards on `fresh`/`whole`) collapse to a bare catch-all and
-    hijacked ~16 recipes (whole beef/pork cuts → ground meat; "…cut in half" → cream; cream-of-mushroom
-    soup → raw mushroom). Fix: dropped the degenerate aliases, removed the `half and half` entry,
-    re-based guards on **surviving** tokens (`wheat` not `whole wheat`; added `mushroom`/`oats`/`banana`
-    guards), and added a **generator lint** in `scripts/verify-canonical-staples.js` that fails on any
-    alias collapsing to a bare token or any guard term that is a `DESCRIPTOR_WORD`. Re-verified by a v2
-    dry-run (`batch4-canonical-dryrun-v2.md`): all 16 regressions gone, **zero new regressions**, Easy
-    Spaghetti preserved.
-    **Batch 4-apply (data WRITTEN):** ran `?apply=true` on Vercel (full three-tier engine, **AI on**) so
-    the persisted values are real, not the local AI-off dry-run numbers. **136 recipes written**, under a
-    conservative gate: write only when the change is **attributable to the canonical table** (proposed vs
-    canonical-off baseline is material — not mere engine drift), the result differs from stored, confidence
-    is **not downgraded** (`rank(new) ≥ rank(old)`), and the recompute is valid. Skipped: 49 would-downgrade
-    (kept as-is), 15 parse-error, 7 no-canonical-effect, 3 no-canonical. Easy Spaghetti stored sugar
-    **73.2→14.8 g** total (per-serving 18.3→3.7), confidence low→high. **Revert:** every written doc has a
-    `nutrition_prev` field = its exact pre-apply nutrition (read-only to the app — `docToRecipe` drops it),
-    plus a backup manifest `batch4-apply-revert-manifest.json` (136 entries). See `batch4-apply-report.md`.
-    **M-04 remediation (partial; engine fix required before nutrition apply):** the narrow heading-recognition repair is
-    complete. Prompt 4B repaired 10 data-defective recipes (9 in-place updates plus one canonical-ID
-    migration) with exact backups and read-back validation, then completed a non-persistent nutrition
-    dry-run for those 10 plus the three code-only recoveries. `maple-roasted-candied-pecans` remains
-    blocked because its stored body is only `Source:` and no attributable source exists. The legacy
-    `smoothies` composite also remains: its three named ingredient lists contain no instructions, and the
-    current product-owner decision is to leave that record as-is—do not split, replace, or delete it.
-    Prompt 4C traced all 13 eligible recipes ingredient-by-ingredient and classified **1 ready / 1 review /
-    11 blocked**. Prompt 4D fixed broad parser/query/canonical defects. Prompt 4D.1 fixed four residual
-    defects: USDA candidates must contain every food-identity token (with known contradiction guards),
-    dried chickpeas cannot use the canned canonical record, quantity qualifiers before units are parsed,
-    and comma-separated seasoning clauses cannot replace the food noun. The exact 13-recipe read-only
-    rerun classified **5 ready / 0 review / 8 blocked**. Prompt 4E then backed up the exact five-ID
-    allowlist and safely applied two recipes with read-back verification; three were skipped when fresh
-    pre-write gates exposed new material unresolved ingredients or a material macro change. M-04 is
-    resolved for the safely remediable population; source/data-deficient recipes are explicitly deferred.
-    See `docs/audits/m04-final-nutrition-apply-2026-08-22.md`.
-
 23. **Usually On Hand grocery preference (Phase 1)** — `SavedGroceryItem.usuallyOnHand?` is a
     durable, owner-scoped preference for one exact `normalizeNoun` grocery identity. It is
     independent of category: an active preferred item renders in the separate derived
@@ -1374,8 +1189,8 @@ retained as historical data and are not modified or deleted by this app.
     distinguish local/request/HTTP/invalid-response failures; no raw source/provider bodies/tokens are
     logged. Non-OK filtered/limited responses are not read or retried. An available deterministic map
     remains the fallback. This catch does not cover the mandatory authenticated publication transaction,
-    validation, duplicate conflicts or data integrity failures. Postcommit nutrition and mapping proposal
-    generation retain their independent best-effort workflows. Prompt 2 changes new-recipe persistence only: it does not backfill existing recipes.
+    validation, duplicate conflicts or data integrity failures. Postcommit mapping proposal
+    generation remains best effort. Prompt 2 changes new-recipe persistence only: it does not backfill existing recipes.
 
     **Local whole-recipe completeness v6 candidate (2026-08-27; not release-authorized):** A dedicated
     server-only completeness layer and independently versioned prompt `v1` were implemented in the
@@ -1830,9 +1645,8 @@ retained as historical data and are not modified or deleted by this app.
     Wired behind the trusted `POST /api/mapping/generate` route (admin-only, `verifyAdminToken`) and
     called from all three successful creation sites (Queue publish, Discover generate-and-save, Discover
     plan-suggestion save) via `triggerCookingModeMappingGeneration` (`lib/recipes.ts`) — a
-    never-throwing, `AbortSignal.timeout`-bounded client helper mirroring item 15's
-    `computeAndStoreNutrition` exactly, run concurrently with it via `Promise.allSettled` so neither
-    blocks the other or delays the recipe's own already-completed save. See §3
+    never-throwing, `AbortSignal.timeout`-bounded client helper.
+    See §3
     `mappingProposals`, §6, and §7 Feature Backlog for the full picture, including the current
     absence of any production recipe-edit UI that would exercise the edit branch of this wiring.
 
@@ -1944,7 +1758,7 @@ retained as historical data and are not modified or deleted by this app.
     - inputs are never mutated
 
     **Overlap is not availability:** the engine does not compute remaining quantities, package
-    use, cost savings, pantry availability, expiration, nutrition or culinary fit. Matching is
+    use, cost savings, pantry availability, expiration or culinary fit. Matching is
     exact-identity only: no fuzzy or substring matching, substitution or AI identity. Conservative
     false negatives are preferred (see §6).
 
@@ -2023,9 +1837,8 @@ retained as historical data and are not modified or deleted by this app.
     recipe assistant with a visible step number and count in the user turn. Only an explicit send or
     retry makes a request. All existing recipe, message and UTF-8 body limits include context. No
     automatic notes or action, model-based mapping, or conversation persistence. Finish opens review.
-    Only explicit Mark cooked with positive finite servings calls `logCookEvent`, using the viewer's
-    effective macros, role and local occurrence date. Retry uses the same occurrence in the live
-    session. Finish without saving makes no plan or nutrition change. No automatic retry on reload.
+    Only explicit Mark cooked calls `logCookEvent` with the role and local confirmation date.
+    Retry uses the same occurrence in the live session. Finish without saving leaves the plan unchanged. No automatic retry on reload.
 
 29. **R09–R09D Serve together (released).** Choose two distinct accessible recipes
     with instructions. Resolve local Serve at to a future instant, reject skipped times and keep the
@@ -2047,18 +1860,17 @@ retained as historical data and are not modified or deleted by this app.
     hash, step, checklist indices, absolute or paused timers, minutes and origins, occurrence instant
     or null, and a saved flag. Validate both effective documents and overrides before Resume.
     Limits per dish are 500 steps, 1,000 checklist positions and 64 timers. No automatic midnight
-    expiry. Same-tab recovery excludes recipes, notes, assistant content and reviewed serving inputs.
+    expiry. Same-tab recovery excludes recipes, notes and assistant content.
     Guests and unverifiable new pairs last until close. Ask AI and explicit private note append
     use the displayed dish. No assistant scheduling or mapping request.
 
     Mark cooked submits selected dishes sequentially. Each uses the existing logCookEvent transaction
-    with its own role, viewer nutrition, positive finite servings and original confirmation instant.
-    Preserve local Monday plans, existing placements, recipe/day deduplication, legacy checks,
-    existing servings and server timestamps. Each dish has a separate outcome. Lock known successes and
+    with its own role and original confirmation instant.
+    Preserve local Monday plans, existing placements, recipe/week deduplication, legacy entries and server timestamps. Each dish has a separate outcome. Lock known successes and
     offer Retry unsaved dish when the only selected unresolved dish already has an attempt or recovery
     record. A previously omitted dish uses Mark cooked. Done is available once both saves are confirmed.
     An occurrence without acknowledgement after reopening shows its original timestamp and requires
-    review and re-entry of servings. Ending stops timers and leaves submitted writes in flight.
+    explicit review. Ending stops timers and leaves submitted writes in flight.
     No new route, database schema, history writer, independent log, finish note or API contract.
 
 30. **R13 History freshness, cooking usability and editor labels (released December 22, 2026).** R13 changes no route, collection, rule, index, dependency or persisted type.
@@ -2070,7 +1882,7 @@ retained as historical data and are not modified or deleted by this app.
       confirmed. The refresh is not awaited and its failure is published by the provider; it never turns a
       saved cook into a failed one. The existing session and request guards still discard a refresh
       started under a retired account. A save already dispatched cannot be recalled and persists for
-      its owner only. Deterministic cook IDs keep repeats and retries from creating second entries.
+      its owner only. Week membership prevents duplicate marks on retries.
     - *Countdowns (R10-06).* Every timer renders in a `.cook-timers` tray between the step scroller and
       the footer, so long titles and enlarged text cannot push a deadline off screen. Each row keeps its
       full group name (`Dish N · title · label`), a clamped visible name, dish title and clock, plus
@@ -2081,13 +1893,12 @@ retained as historical data and are not modified or deleted by this app.
       `.cook-actions` stays pinned. At heights of 420px or less the whole sheet scrolls and the action row
       sticks to its bottom edge. Serve together
       states one outcome once an attempt settles: both saved, one of two saved, or nothing saved. It is not
-      shown while saving. Each dish error and the single-dish error are tied to the servings field and
+      shown while saving. Pair errors describe the affected checkboxes. Single-dish errors describe
       the retry action by `aria-describedby`. Focus returns to the retry or Done action after an attempt.
       Retry still submits only unsaved dishes. Close, resume and ownership checks are unchanged.
     - *Private editor labels (R10-08).* Every `RecipeEditModal` field has a native `label for` bound
       through `useId`, so two instances never share IDs. Personal fields are described by the personal
-      scope line, and the shared default servings field by its own help text. A non-positive servings entry
-      shows a message tied to the field. Saving still ignores it. `RecipeDraftFields` is unchanged.
+      scope line. `RecipeDraftFields` is unchanged.
     - *Verification.* Nine real-emulator tests (`tests/historyFreshnessPersistence.test.tsx`) cover single
       and Serve together completion, failure, partial save, retry, Undo, duplicate clicks, account
       isolation and a late dispatched save, with independent server readback. Connected Chromium and
@@ -2097,7 +1908,7 @@ retained as historical data and are not modified or deleted by this app.
       a physical device or a phone engine. At 568x320 with four timers the tray shows one row at a time and
       scrolls; every timer stays reachable and the step controls stay on screen.
 
-31. **R14 final design and usability refinements (released December 22, 2026).** R14 changes no route, collection, rule, index, dependency or persisted type, and no Nutrition account handling, logging, calculation or goal behavior (Nutrition edits are presentational only).
+31. **R14 final design and usability refinements (released December 22, 2026).**
     - *Chart containment (R10-09).* `.recharts-wrapper` is `max-width:100%; overflow:hidden`, and
       `.recharts-responsive-container` has `min-width:0`. A tooltip wrapper left translated far to the
       right by a desktop hover can no longer widen the document after the window narrows. Tooltips still
@@ -2116,19 +1927,19 @@ retained as historical data and are not modified or deleted by this app.
       both, with the caret after the text. Opening the chooser fresh starts blank at "Under 30 min". It
       shows "Showing N of M saved recipes for …" and a Clear filters action, and the no-match message
       suggests a different ingredient or a longer limit. No new storage key, field or database write.
-    - *Consistency (R10-12).* History, Insights and Nutrition share a `.secondary-page` frame (pantry
+    - *Consistency (R10-12).* History and Insights share a `.secondary-page` frame (pantry
       serif h1, subtitle, pantry-green buttons and tabs, 17px cards, lining numerals). The private recipe
       editor is a pantry sheet like Add recipe: light surface, a single max width of 42rem (the earlier
       two competing `max-w` classes made it full width on desktop), a pinned header and a pinned footer
       holding the discard warning, any save error, Save and Cancel, and a bottom sheet under 650px. Only
       the fields scroll, so Save stays visible at 390x844 and in 844x390 landscape. Field labels and
-      semantics are unchanged. Nutrition goals and Log food dialogs are re-themed with CSS only.
+      semantics are unchanged.
     - *Accessibility (R10-13).* The first Tab stop is a "Skip to main content" link that focuses the
       `main` landmark without changing the URL hash (Discover uses the hash). Brand, Account, Add recipe,
-      Filters, Discover, cuisine chips, search and Nutrition row actions are at least 44px in their touch
+      Filters, Discover, cuisine chips and search are at least 44px in their touch
       layouts. The rating row wraps, so 200% root text at 320px has no horizontal overflow on My recipes.
-      Wrapping rules also remove the document overflow of History, Insights and Nutrition at 390px and 200%
-      text. The R14 release retained a 2px overflow on Nutrition at 320px and 200% (see §6).
+      Wrapping rules also remove the document overflow of History and Insights at 390px and 200%
+      text.
     - *Serve together discovery (R10-14).* On a recipe with steps, **Serve together** now sits beside
       **Start cooking** (same row, same visual weight tier) with a one-line hint that explains the
       difference, linked by `aria-describedby`. The hint is hidden while that recipe is being cooked. When
@@ -2141,19 +1952,7 @@ retained as historical data and are not modified or deleted by this app.
       size at 320, 390, 768, 840, 841 and 1440 CSS pixels, short landscape and 200% root text. These are
       desktop engines at CSS widths, not a physical device or a phone engine.
 
-32. **R18 Nutrition and History (December 26, 2026, local).**
-    - **R11, R10-01/02 and R17-01/02.** Only a resolved, signed-in user can open Goals or Log food.
-      Each opening gets a new instance. A change of UID, sign-out, unresolved auth or route exit closes
-      it and discards drafts, selections and private results. A same-UID token refresh preserves edits.
-      A missing goals document opens blank. A pending or denied read blocks Save. Log food retains all
-      five modes and one ID per submission and retry. Another day uses local noon. Only a live instance
-      can start a lookup, write or follow-up read, report success, close or refresh the owning diary view.
-      Retirement releases the camera, including tracks returned after a permission delay.
-    - **R17-10.** Week, Month, YTD and Custom stay available while loading or after failure. A denied
-      food query displays “Couldn’t load nutrition for this range. Please try again.” Retry reloads that
-      exact owner and range once. Only the current successful attempt supplies totals, logged days,
-      filters, charts and rows. A valid empty result retains the no-food message. Invalid dates request
-      nothing. Missing or denied supplemental activity remains unavailable and does not hide food.
+32. **R18 History (December 26, 2026, local).**
     - **R17-12.** Once the 52-week strip has measurable width, a fresh History entry opens at its
       right edge if it overflows. A fitting strip stays at zero. Preserve native scrolling, chronology,
       focus and vertical position. Preserve manual positions across refresh, resize and Back/Forward
@@ -2182,15 +1981,6 @@ retained as historical data and are not modified or deleted by this app.
   already open detail page using the same owner, query and source checks as first arrival.
   Hiding Cooking Mode and navigating Back must not replay a consumed fragment.
   Within the timer tray, R17 also scrolls a partially clipped keyboard control into view.
-- **Nutrition isolation.** The released diary could refresh a retired user's data after a late
-  failure and use stale daily targets in Insights. R17 locally scopes day results and mutation
-  callbacks to the current owner and date. R18 also retires both dialogs. A dispatched write
-  may finish under the initiating UID. Check that account before repeating an uncertain save.
-  These local checks do not establish deployed isolation. R16 still has the known account-switch risks.
-- **Nutrition presentation.** At 320px and 200% root text the R14 MyFitnessPal warning's
-  Dismiss button widened the page by 2px. R17 locally wraps the warning and diary controls
-  and labels the serving count. R18 separates range failures from empty results and wraps date
-  fields and sheet controls at narrow widths. A failed supplemental read still yields no activity rows.
 - **History entry memory.** The offset belongs to one browser entry. Blocked history access can
   prevent restoration. Opening a fresh route or changing users starts at the newest week (§5.32).
 - **R16 popup sign-in.** The production smoke test logged two Cross-Origin-Opener-Policy
@@ -2233,8 +2023,8 @@ retained as historical data and are not modified or deleted by this app.
   reset them and the preview. Only a positive integer catalog yield within 1–20 and unambiguous
   leading amounts enable Cook for. Recompute from original lines using exact fractions. For
   ranges, package sizes, unquantified items and unsupported notation keep the entire original
-  batch and point to Scale the servings. Never infer portions from nutrition. The preview changes
-  no grocery lines, Cooking Mode input, nutrition divisor, consumed servings or persisted data.
+  batch and point to Scale the servings. Use only the top-level catalog yield. The preview changes
+  no grocery lines, Cooking Mode input, or persisted data.
   Presentation headings do not change the parser, mapping indices or assistant arrays.
 
 - **R03 assistant.** Only explicit questions call the existing authenticated endpoint. The in-memory
@@ -2243,7 +2033,7 @@ retained as historical data and are not modified or deleted by this app.
   notes, source comments and identity out of the body. Explain limits without clipping input.
   Failed turns remain editable. Save to my notes explicitly appends the reply through the existing
   private note and rating save, including the current draft. Retry a failed readback without another
-  append. Advice never initiates recipe, nutrition, planning or grocery changes.
+  append. Advice never initiates recipe, planning or grocery changes.
 
 - **R05 Discover.** My recipes offers Generate from this search only for a settled nonblank
   zero-result query. A client navigation carries trimmed text once in memory for the same
@@ -2304,7 +2094,7 @@ retained as historical data and are not modified or deleted by this app.
   Cook Notes publish with the recipe. Source comments stay private. A title conflict
   leaves the draft pending until the owner corrects and explicitly retries it. After
   a confirmed publication, Retry cleanup removes only the queue entry. No second
-  publication, mapping, nutrition or catalog refresh runs during that retry.
+  publication, mapping or catalog refresh runs during that retry.
 
 - **Manual drafts preserve the historical flat-content limits.** Queue arrays can retain text that
   the runtime parser cannot faithfully display. Publication preview blocks that loss rather than
@@ -2382,7 +2172,7 @@ retained as historical data and are not modified or deleted by this app.
   `{error:"The AI provider blocked this recipe generation request. No recipe was generated."}`.
   The existing Add Recipe error state displays this message; Bookmarklet Queue
   rejects the non-success response before staging. Filtered output cannot reach
-  grounding, method suggestions, nutrition enrichment, persistence or publication.
+  grounding, method suggestions, persistence or publication.
   Missing, unknown or inaccessible normalized reasons retain existing handling;
   provider messages and raw fields never establish filtering.
 
@@ -2476,7 +2266,7 @@ retained as historical data and are not modified or deleted by this app.
   The editor also stripped nested undefined values, so Firestore deep merge retained
   reverted personal fields. The writer now preserves omission, translates explicit
   nested clears, and omits empty maps; the editor sends only intended changes and an
-  explicit whole-map reset. Ordinary saves preserve personal servings; full reset
+  explicit whole-map reset. Ordinary saves preserve legacy overrides; full reset
   intentionally removes them while preserving notes/ratings. Synthetic emulator
   regressions cover actual SDK persistence and actual detail/Plan handler payloads.
   This prevents future destructive patches; it does not recover previously deleted
@@ -2512,11 +2302,10 @@ retained as historical data and are not modified or deleted by this app.
   explicitly provision Storage before execution; Storage remains unprovisioned.
 
 - **Firestore rules are console-only — do not version them here.** A `firestore.rules` file was
-  briefly committed with the auto-nutrition-on-publish work and then removed: the `malignant-metro`
+  briefly committed and then removed: the `malignant-metro`
   database is **shared across multiple apps**, so a `firebase deploy` of rules from this repo would
   overwrite the other apps' rulesets. The authoritative ruleset lives exclusively in the Firebase
-  console for `malignant-metro` (it includes the `users/{uid}/nutrition/{document=**}` rule added
-  after the earlier silent-write incident). See **Firestore rules** below; when adding a collection,
+  console for `malignant-metro`. See **Firestore rules** below. When adding a collection,
   update the rule in the console, not in this repo.
 - **`weekPlans.plannedRecipeIDs[]` holds mixed shapes — always normalize, never `arrayUnion`.**
   After Batch 5 elements are `PlannedEntry` objects, but legacy docs still hold bare `string`s until a
@@ -2533,12 +2322,12 @@ retained as historical data and are not modified or deleted by this app.
   Both use Vercel AI Gateway exclusively; callers cannot select a provider or model.
   Repository-wide `tests/aiBoundaryCoverage.test.ts` enforcement covers routes/helpers/scripts,
   direct-provider dependencies/endpoints/credentials and the photo-script regression.
-  The separate existing 11-route `tests/aiAbuseCoverage.test.ts` inventory still protects
+  The separate existing eight-route `tests/aiAbuseCoverage.test.ts` inventory still protects
   production auth/uid/limiter propagation. Before each authenticated provider call,
   `lib/aiAbuseControl.ts` transactionally acquires a
   per-verified-uid Firestore lease in `_internalAiUsage`, with short-window, daily, global-daily,
   concurrency, deadline, retry, and output ceilings. A denied acquisition throws the stable
-  `AIAbuseControlError`; nested nutrition/mapping fallbacks must rethrow it so the route returns
+  `AIAbuseControlError`; nested mapping fallbacks must rethrow it so the route returns
   sanitized HTTP 429 rather than hiding it as an optional-AI failure. Leases expire after the class
   deadline + 30 seconds, preventing crash-created permanent lockout. Production uses Vercel AI
   Gateway authentication (`AI_GATEWAY_API_KEY`, with Vercel OIDC supported by the provider).
@@ -2561,25 +2350,6 @@ retained as historical data and are not modified or deleted by this app.
   generated state. Do not reintroduce external scratch artifacts into `npm test`.
 - **Firebase web config is hardcoded** in `lib/firebase.ts` (apiKey, project, appId). This is
   normal for Firebase web apps but means the client config is committed, not env-driven.
-- **MFP nutrition sync is HTML scraping, not an API — validate before wiping.** `app/api/cron/sync-nutrition`
-  fetches the classic diary page and parses it with `cheerio`; food rows are selected by
-  `a[data-food-entry-id]`, nutrients by **header name, never position**: MFP's diary columns are
-  **user-configurable** (the stock default has Sodium where this account shows Fiber), so the route
-  reads the first `tr.meal_header` row's label cells and maps columns to the six macro fields by
-  case-insensitive name (`resolveColumnMapping`). A macro whose column is absent writes **0** (values
-  are never shifted sideways); an unrecognisable header row **hard-aborts the sync** (502, no
-  positional fallback, nothing written); the resolved per-date mapping is echoed in the response
-  (`columnMapping`) so a manual trigger shows what matched. It is inherently fragile to MFP markup
-  changes. Guard rail: an expired session redirects to login (a page with **no `tr.meal_header`**),
-  so the route treats "zero meal_header rows" as a hard error and returns **before** the Firestore
-  wipe-and-replace — a broken fetch must never look like an empty day. Both target dates are fetched +
-  validated before any delete. The old v2-JSON-API path and `MFP_CSRF_TOKEN`/`mfp-client-id` header
-  were the wrong endpoint (registered-partner OAuth API) and are gone. Client-side status uses the automatic single-field index on
-  `id`, which both importer generations populate with `mfp-YYYY-MM-DD-…`. A descending, owner-scoped
-  limit-one lookup costs one read per Nutrition mount, retry, or deletion of an imported entry.
-  The page displays the latest diary date and warns after three Eastern calendar days without
-  another entry. Day navigation reads only the selected day. Errors, empty history and a stale
-  date have distinct states. No composite index is required.
 - **Password login needs the Email/Password provider enabled in the Firebase console (Batch 7).**
   The linking flow, the login-screen email/password sign-in, and password reset all throw
   `auth/operation-not-allowed` until **Authentication → Sign-in method → Email/Password** is enabled
@@ -2605,7 +2375,7 @@ retained as historical data and are not modified or deleted by this app.
   Historical corpus auditing and repair of the existing recipe remain separate, deferred work.
 - **Ingredient source-contamination cleanup is only at Phase 1.** The content parser now removes
   the evidence-backed metadata/control/boundary classes and shared subheaders cannot become grocery
-  or nutrition inputs, while all 173 reviewed legitimate occurrences remain. The read-only Phase 1
+  inputs, while all 173 reviewed legitimate occurrences remain. The read-only Phase 1
   corpus still contains 23 ingredient-parser artifacts plus the explicitly deferred `sasy-notes`,
   `mole-poblano`, and `chipotle-tahini-bowls` source-data defects. Authenticated bookmarklet evidence capture and import grounding now protect new imports;
   broader semantic quarantine and historical corpus repair remain separate; parser defenses reduce downstream
@@ -2632,47 +2402,8 @@ retained as historical data and are not modified or deleted by this app.
   Commons/Openverse search alone had a high false-positive rate, e.g. matching tandoori chicken for a
   Lebanese chicken recipe or an unrelated museum-artifact photo for "beans, greens and grains").
 - **`docToRecipe` whitelists fields.** `lib/recipes.ts` maps an explicit field list — any new
-  recipe-doc field (e.g. `nutrition`, `servings`) is silently dropped on read until added to the
+  recipe-doc field (e.g. `servings`) is silently dropped on read until added to the
   mapper. Backfilled data won't reach the UI otherwise.
-- **Two servings controls — know which writes where (Batch 3).** The recipe-detail "Your serving
-  size" stepper (`NutritionSection`) writes the **per-user** `meta.overrides.servings` and only
-  changes that viewer's per-serving derivation (`total ÷ effectiveServings`, computed live — §5.17).
-  The edit modal's "Recipe default servings · shared" input still mutates the **shared**
-  `recipes/{id}.nutrition` for everyone via `updateRecipeServings` (it corrects a genuinely-wrong
-  stored default; `nutrition.total` only lives on the shared doc). This shared write is the **one**
-  servings path that crosses users — keep its label explicit. The edit modal preserves
-  `overrides.servings` when saving other edits so a personal serving size isn't clobbered.
-- **Confidence ≠ macro plausibility (re-validation gotcha, Batch 3).** The engine's
-  `nutrition.confidence` is driven by servings-defaulting, AI-tier usage, and kcal-band validation —
-  **not** by whether a macro is realistic. A USDA match that passes the kcal band but is
-  semantically wrong (e.g. a sweet sauce inflating "Easy Spaghetti" sugar) reads as `medium`/`high`.
-  `/api/nutrition-revalidate` re-running the same engine recovers servings and can lift such a
-  recipe `low → high` **without** changing the bad macro — so always review the dry-run diff (it
-  shows confidence jumping while the macro is unchanged) before `?apply=true`. A real fix is an
-  engine-level ingredient-resolution correction (canonical staples), not the re-run tool — **Batch 4
-  builds exactly that** (§5 #22, `lib/canonicalStaples.ts`). Its DRY-RUN diff
-  (`batch4-canonical-dryrun.md`) showed the true root cause of Easy Spaghetti: the line "spaghetti,
-  pappardelle or other long pasta" was fuzzy-matched to **"Frozen yogurts, flavors other than
-  chocolate"** (19.9 g sugar/100 g); the canonical table routes it to "Pasta, dry, enriched", dropping
-  per-serving sugar **18.3 → 3.7 g**. Those corrected macros were **applied** in Batch 4-apply (136
-  recipes written on Vercel with the full AI-on engine; revert via each doc's `nutrition_prev` field
-  + `batch4-apply-revert-manifest.json`). Easy Spaghetti is now stored at per-serving sugar 3.7 g.
-- **Canonical staples table is AUTO-GENERATED — don't hand-edit (Batch 4).** `lib/canonicalStaples.ts`
-  is emitted by `scripts/verify-canonical-staples.js` (curated seeds → live USDA search → detail-endpoint
-  per-100g macros → kcal-band check). To change/add an entry, edit the **seed list in the script** and
-  re-run it (it re-verifies every entry live and overwrites the file), not the `.ts` directly. The
-  generated entries are SR Legacy/Foundation only; `rice vinegar` is intentionally **excluded** (no plain
-  USDA entry) and falls through to the fuzzy matcher. The script also runs a **lint** (Batch 4-fix) that
-  fails generation if any alias collapses to a bare single token (a catch-all — the "minced beef"→`{beef}`
-  / "half and half"→`{half}` class) or any `guard` term is itself a `DESCRIPTOR_WORD` (stripped before the
-  guard runs → defanged). When adding a seed: never let an alias's only distinguishing word be a descriptor
-  (`minced`, `fresh`, `whole`, `and`, `peeled`…), and guard on a token that survives `keyTokens`. The dry-run tool runs locally **without
-  AI Gateway authentication**, so it computes baseline (canonical-off) and proposed (canonical-on) in the same
-  AI-less runtime — the `canonicalΔ` is exact, but absolute totals for AI-dependent recipes read lower
-  than the stored `old`, and the high/medium confidence split is a local lower bound. **The locally generated
-  Batch-4 diff is review-only and performs no writes. The route's explicit authenticated/admin-gated
-  `?apply=true` path is the separate apply step; it conservatively writes only canonical-attributable,
-  material, non-confidence-downgrade results and was used for the documented Batch 4 apply.**
 - **Legacy recipe category compatibility is now defensive historical support.** The 2026-08-25
   exact-manifest transaction normalized 66 shared categories and removed 24 redundant/legacy
   `overrides.category` fields; post-apply verification found 236/236 shared values canonical and
@@ -3148,8 +2879,8 @@ retained as historical data and are not modified or deleted by this app.
   the three new-recipe finalization call sites (Queue publish, Discover "Generate a recipe" save, Discover "Save to my collection"
   from a plan suggestion) — **there is no current UI path that mutates an already-published shared
   recipe's `content`.** `RecipeEditModal.tsx`'s "Save changes" writes only `meta.overrides` (a
-  per-user shadow of the shared recipe, §4 domain invariant 6) and the shared `nutrition`/servings
-  fields; it never touches the shared `content` field the mapping source is parsed from. The new
+  per-user shadow of the shared recipe, §4 domain invariant 6);
+  it never touches the shared `content` field the mapping source is parsed from. The new
   ingestion trigger (`generateAndPersistCookingModeMappingProposal`,
   `lib/cookingModeMappingIngestion.ts`) is therefore exercised today only by the three new-recipe
   sites — its edit-safety (Phase 9-11 of the task: same-revision no-op, different-revision new
@@ -3158,20 +2889,13 @@ retained as historical data and are not modified or deleted by this app.
   edit surface, call the same trigger after that save — do not build a second orchestration path.
   Do not add an edit UI/route as part of resolving this note; it is documentation, not a backlog item.
   See §3 `mappingProposals`, §7 Feature Backlog, and architecture-contract §27.
-- **Mapping generation runs concurrently with nutrition on publish, not sequentially, and neither
-  blocks the other or the recipe save.** All three new-recipe call sites now fire
-  `computeAndStoreNutrition` and the new `triggerCookingModeMappingGeneration` (`lib/recipes.ts`)
-  via `Promise.allSettled` right after create-only publication succeeds. Both helpers already never throw
-  (nutrition flags `needs_calc`; mapping returns `null` and logs) — publish completion never waits
-  on mapping generation succeeding, and a slow/failed mapping call never delays or fails nutrition
-  or the recipe's own already-completed save. The mapping call uses a 90s client-side timeout
+- **Mapping generation follows publication.** Its failure cannot undo the saved recipe.
+  The mapping call uses a 90s client-side timeout
   (`MAPPING_GENERATION_TIMEOUT_MS`) — shorter than the route's own `maxDuration = 280` on
   `/api/mapping/generate` — so the publish flow gives up waiting well before the platform would;
   because Vercel serverless functions are not killed by a client disconnect, the server-side
   generation still runs to completion and persists the proposal even if the browser stopped
-  waiting for it, so a later `/mapping-review` visit can still discover it. No new UI state was
-  added — the existing "Computing nutrition…" publish-stage indicator simply covers a slightly
-  longer window when mapping happens to be the slower of the two.
+  waiting for it, so a later `/mapping-review` visit can still discover it.
 - **`/api/mapping/generate` reuses `verifyAdminToken`, matching every other Cooking-Mode-mapping-
   writing route.** This is a stricter boundary than ordinary recipe publication (`createRecipe` itself
   has no admin check) — deliberate per the task brief, since mapping generation performs paid AI
@@ -3252,41 +2976,6 @@ retained as historical data and are not modified or deleted by this app.
   via the exact manifest SHA `eb804ad43b50c42c72f02ab54136ef8d2a5f10a1c84301e4ab7d34a86c512a26`;
   rollback remains exact and hash-guarded. Prepared components remain deferred/separate. See
   `docs/audits/cooking-mode-mapping-remediation-closeout-2026-08-29.md`.
-- **USDA search API rejects parenthesized dataType values.** Sending
-  `dataType=Survey (FNDDS)` in the querystring intermittently returns nginx HTTP 400
-  (~60% observed, load-balancer dependent). `lib/nutritionEngine.ts` therefore never sends a
-  parenthesized dataType: ingredient lookups use `SR Legacy,Foundation`; food-name lookups omit
-  the param and post-filter results by dataType. Don't "simplify" this back.
-- **USDA ingredient search has an intermittent HTML-404 edge response, and malformed ingredient names can
-  trigger nginx 400s (M-04 Prompt 4C).** Repeating an identical valid `foods/search` GET can alternate
-  between an HTML app-shell 404 and JSON 200; the engine's single retry sometimes recovers, so a 404 is not
-  evidence of a stale FDC record. Separately, flat parenthetical removal can leave an unmatched `)` from a
-  nested ingredient alternative; those malformed names returned 400 whenever they reached the API backend.
-  Fix/sanitize the ingredient name before retrying deterministic 400s. The same investigation confirmed
-  that weak token overlap and alias-subset matching can accept nutritionally material semantic mismatches
-  (plant-based beef → real beef, edamame/orzo → teff, marinara → cheese ravioli). Do not apply affected
-  recomputes merely because confidence is medium or fallback produced a number; see
-  `docs/audits/m04-nutrition-apply-readiness-2026-08-22.md`.
-- **USDA candidate semantic validation is identity-complete.** Token overlap alone is unsafe: validated
-  candidates must contain all non-qualifier food identity tokens, and known contradictions (e.g. chocolate
-  for almond milk, teff for orzo, emu/beet greens for chili/green chiles) are rejected. Dried ingredients
-  must not use a canned/drained canonical record. Quantity qualifiers before units and comma-separated prep
-  clauses are normalized so they do not hide the core noun.
-- **Barcode results carry a `basis`; never treat per-100g as a serving.** `/api/barcode-lookup`
-  (`lib/nutritionEngine.ts` `lookupFoodByBarcode`) returns `basis: "per_serving" | "per_100g"`.
-  Open Food Facts frequently provides only per-100g `nutriments`, and USDA branded `foodNutrients`
-  are always per-100g — both come back tagged `per_100g`. The amount entry in `LogFoodSheet.tsx`
-  now switches on basis: `per_100g` items take **grams directly** (macros × grams/100), labelled
-  "Macros shown per 100 g" — this retired the old ⚠ "1 serving = 100 g" footgun. `per_serving`
-  items with a numeric serving size (`serving_grams`, or grams parsed from the `serving_size`
-  string) get a **Servings ⇄ Grams** toggle; without one they stay servings-only. The same model
-  applies to USDA name search via its `servingGrams` (a fresh `usda` lookup with `servingGrams:null`
-  is per-100g; an AI estimate or a re-logged favorite stays per-serving — `null` vs `undefined`
-  distinguishes them).
-- **No composite Firestore indexes — keep log queries single-field.** `lib/consumptionLog.ts`
-  range-filters and orders on the same field (`date`) and does recipe/cook-event filtering
-  client-side. A `where(recipe_id)+where(date>=)` query would demand a composite index, which
-  this repo doesn't manage (no firestore.indexes.json).
 - **Firestore rules block non-Google-auth writes — even admin-minted custom tokens.** Writes to
   `users/{uid}/**` fail PERMISSION_DENIED for custom-token sessions (with or without email
   claims), so client-SDK smoke tests of user-data writes can't run headless. Verify those flows
@@ -3319,7 +3008,7 @@ retained as historical data and are not modified or deleted by this app.
   root export no longer provides. `getAdmin()` now initialises via the modular subpaths
   (`firebase-admin/app`, `firebase-admin/firestore`, `firebase-admin/auth`) — same as
   `scripts/write-sides-batch.js` already did — and returns an object exposing `.firestore()`/`.auth()`,
-  preserving the call shape every caller (`_verify-apply.js`, `run-canonical-{apply,dryrun}.js`) already
+  preserving the call shape existing scripts already
   used, so no consumer needed changes. `loadEnv()` was unaffected throughout. New scripts should still
   prefer the modular subpaths directly rather than the legacy `require('firebase-admin')` root.
 
@@ -3340,11 +3029,10 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | R08 Single-recipe Cooking Mode | — | Released 2026-12-22 | `3e7394c81264ab4244784f3792fc01ed8b31f82a`. Steps, checks, contextual assistant, independent timers, same-tab recovery and explicit coupled completion. |
 | R09–R09D Serve together | — | Released 2026-12-22 | R01C HTML exception. Two-dish schedule with missing and waiting steps, compact local times, switching, timers, Resume and explicit retry. Keep native mobile keyboard behavior, physical Firefox, wake locks, background timer alarms, physical device checks open. Independent logging and finish notes remain deferred. |
 | R10 comprehensive redesign audit | — | Completed locally | R10-03 and R10-04 resolved by R12. R13 resolved R10-05 through R10-08. R14 closed R10-09 through R10-14 within approved scope. R18 closes R10-01 and R10-02 locally. |
-| R11 Nutrition isolation | — | Done locally in R18 | Reopened December 26. Both account-bound dialogs verified with synthetic users. The R16 production restriction remains. |
 | R12 Plan and Grocery rebuild integrity | — | Released 2026-12-22 | Continuing R01C HTML exception. Shared review, lifecycle and transaction checks in §5.11. See §6 for collection membership and dispatch limits. Accepted limitations: unrelated concurrent automatic additions, and dispatched transactions cannot be recalled. |
 | R13 History freshness, cooking usability and editor accessibility | — | Released 2026-12-22 | Continuing R01C HTML exception. R10-05, R10-06, R10-07 (cooking recovery visibility) and R10-08 each addressed and verified as described in §5 item 30. |
 | R14 Final design and usability refinements | — | Released 2026-12-22 | Continuing R01C HTML exception. R10-09, R10-10, R10-11, R10-12, R10-13 and R10-14 addressed as described in §5 item 31. The Plan shortcut remains deferred. Physical device checks remain open. R11 was deferred at release. |
-| R15 Independent release audit | — | Completed 2026-12-22 | Verified 12 closures and reproduced both deferred Nutrition defects. |
+| R15 Independent release audit | — | Completed 2026-12-22 | Verified 12 closures. |
 | R16 Production release | — | Released 2026-12-22 | `6cc6665` verified in production for single-user use. Physical iPhone checks pending. |
 | R17 Post-release audit | — | Local candidate only | Diary isolation and day recovery, narrow layouts, recent cooking cutoff, search writes and same-page cooking links. [Audit and decisions](docs/audits/mea-post-release-audit-r17.md). |
 | R18 Final remediation | — | Verified local candidate | R17-01, 02, 10 and 12 closed locally. See [verification and release checks](docs/audits/mea-r18-final-remediation.md). R19 release requires a separate decision. |
@@ -3361,7 +3049,7 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Grocery 11-category store taxonomy | Medium | Done | Phase 2: exact 11-category store taxonomy, classifier mappings, all-category manual picker, UI order/emojis, centralized AI cleanup contract, and read-time compatibility for retired manual/saved strings; no Firestore migration. |
 | Grocery Usually On Hand preference | Medium | Done (Phase 1) | Persistent exact-identity preference on `SavedGroceryItem`; derived collapsed section; category, checked state, and quantities remain independent. |
 | Usually On Hand — temporary Need This Trip override | Medium | Done (Phase 2) | Transient `GroceryItem.needThisTrip?`; normal-category/reverse controls, merge safety, exact-identity rebuild preservation, and clear-list expiry shipped 2026-08-24. |
-| Grocery corpus/source-content contamination cleanup | Medium | Partial (Phase 1 complete) | Phase 1 adds shared header handling, evidence-backed content boundaries/filters, and narrow grocery/nutrition defenses; all 173 reviewed legitimate occurrences remain and 84/84 audited subheaders are blocked from grocery purchase output. See `docs/audits/ingredient-source-contamination-phase1-remediation-2026-08-22.md`. Wave 3 completed the separately approved `mole-poblano` repair. Remaining: 23 fixture-driven ingredient-parser artifacts, separately approved repairs for `sasy-notes`/`chipotle-tahini-bowls`, broader AI-ingest semantic quarantine and historical corpus repair. V1 bookmarklet capture is complete (see its row); do not encode taxonomy exceptions. |
+| Grocery corpus/source-content contamination cleanup | Medium | Partial (Phase 1 complete) | Phase 1 adds shared header handling, evidence-backed content boundaries/filters, and narrow grocery defenses; all 173 reviewed legitimate occurrences remain and 84/84 audited subheaders are blocked from grocery purchase output. See `docs/audits/ingredient-source-contamination-phase1-remediation-2026-08-22.md`. Wave 3 completed the separately approved `mole-poblano` repair. Remaining: 23 fixture-driven ingredient-parser artifacts, separately approved repairs for `sasy-notes`/`chipotle-tahini-bowls`, broader AI-ingest semantic quarantine and historical corpus repair. V1 bookmarklet capture is complete (see its row); do not encode taxonomy exceptions. |
 | Cooking-step ingredient mapping | High | **Done for supported runtime; excluded-source/personal work is separate** | Full production hybrid-v3 dry run — **Done / failed precision gate**: five false positives in four recipes; its manifest is historical only. Deterministic-v4 remediation — **Done**. Exhaustive deterministic-v4 review — **Done**: 187/187 eligible recipes, 1,040/1,040 references, 0 false-positive mappings/recipes. Full production hybrid-v4 dry run — **Done**: 134/134 accepted semantic relationships correct, 0 ambiguous/incorrect, 0 unsafe stability differences. Existing eligible-recipe cooking-map backfill — **Done**: exact manifest SHA `b07208384369183e70782f2e017fcea141d9436d43d7ea523133c72cd6435a88`, 187 written, 0 skipped, exact readback and zero non-map differences. Excluded-source discovery — **Done**: 49/49 audited. **Wave 1A parser remediation — Done**: 28 parser-only rows parse-clean, 36 excluded rows improved, 0/187 mapped parses or hashes changed. **Wave 2 mixed parser/data repair — Done**: six exact content-only repairs, zero skips, zero non-content/map/mapped-recipe changes. **Wave 3 data-only repair — Done**: seven exact source-evidence-only repairs, zero skips, 7/7 exact readback, zero non-content/map/mapped-recipe changes. **Recovered 41-recipe v4 mapping audit — Failed / historical**: its immutable manifest is never reusable. **Mapping v5 remediation/apply — Done / PASS**: 41 exact field-only writes, exact readback/validation, zero non-map changes, zero apply-time AI/recomputation, original v4 maps unchanged. The former Wave 4/5 mapping-remediation phases and personal-override backfill are not pending mapping work: corpus remediation is stopped. Any future source re-import or personal-override behavior requires its own concrete product problem and separate authorization. Broad NOTES/Tip/first-person termination remains prohibited. See §5.25, §6, `docs/audits/cooking-step-mapping-v4-apply-2026-08-26.md`, `docs/audits/recovered-recipes-mapping-v5-apply-2026-08-26.md`, and the final Cooking Mode closeout. |
 | Cooking Mode completeness audit | High | Done | Full 228-recipe actual-runtime precision + recall audit: two blind reviews per recipe, every discrepancy adjudicated, mandatory UI regressions reproduced, TP 1,375 / FP 12 / FN 2,677, precision 99.13%, recall 33.93%, production mutations 0. See §6 and `docs/audits/cooking-mode-completeness-audit-2026-08-26.md`. |
 | Cooking Mode recall remediation | High | **Done — corpus remediation stopped; selective promotion shipped** | Held-out raw-union and additive strategies failed the practical automatic-rollout gate, so no corpus backfill is planned. The review/approval system remains for new recipes and concrete targeted corrections. The original Steak, Caprese, and Zucchini defects were corrected, frozen in manifest SHA `eb804ad43b50c42c72f02ab54136ef8d2a5f10a1c84301e4ab7d34a86c512a26`, atomically promoted into the existing runtime field, exact-readback verified, and production-UI verified with 0 runtime AI calls and 0 unauthorized recipe writes. Old values are retained for hash-guarded rollback. Prepared components are deferred/separate. **STOP Cooking Mode ingredient-mapping remediation**; do not create V11/V12, another quality-threshold experiment, or a scheduled/bulk corpus rollout. See §5.25, §6, `docs/audits/cooking-mode-selective-promotion-apply-2026-08-29.{md,json}`, and `docs/audits/cooking-mode-mapping-remediation-closeout-2026-08-29.md`. |
@@ -3380,7 +3068,6 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Ingredient-aware plan suggestions — explanations + UX (Prompt 3/4) | High | Done (2026-12-02) | See §5.27 for shared and additional evidence, missing and partial states, AI attribution, and unverified draft labels. See the Prompt 4 row for end-to-end validation and the product-owner decision. |
 | Ingredient-aware plan suggestions — end-to-end validation (Prompt 4/4) | High | Done — Conditionally accepted | The owner approved conditional closure on December 3, 2026, retaining policy `ingredient-overlap-v5` at `1d12d0f`. Historical recall reached 100% and holdout-v2 reached 89.7%, with zero definitive false positives or protected failures and identical historical grocery output across 3,834 rows. 4C verified the bounded cache, Retry, status announcements and exception helper. Prompts 4D–4E and 4E.1 evaluated historical shortlist quality and verified deterministic browsing. Current owner experience and actual live AI quality remain unverified. See [final user validation](audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md), [meaningful reuse](audits/recipe-recommendations/MEANINGFUL_INGREDIENT_REUSE_REMEDIATION_2026-12-03.md), [Show more validation](audits/recipe-recommendations/SHOW_MORE_MATCHES_VALIDATION_2026-12-03.md), [priority normalization](audits/recipe-recommendations/PRIORITY_INGREDIENT_NORMALIZATION_2026-12-03.md), [4C verification](docs/ingredient-aware-recommendations.md#15-prompt-4c-operational-remediation-december-3-2026), [preparation remediation](audits/recipe-recommendations/INGREDIENT_NORMALIZATION_REMEDIATION_2026-12-02.md), and [product-form verification](audits/recipe-recommendations/INGREDIENT_PRODUCT_FORM_REMEDIATION_2026-12-02.md). The seven separate maintenance items below remain in Backlog. |
 | Discover “Show more matches” for weekly plan suggestions | Medium | Done (2026-12-03) | Browse the full local priority-first ranking in batches of three, including matches beyond the AI shortlist. Current plan membership, AI picks and effective catalog determine eligibility. See `docs/ingredient-aware-recommendations.md` §17. |
-| M01 — Direct nutrition logging privacy review | Medium (P2) | Backlog | Recipe identifiers, titles and unresolved lines can enter direct diagnostics via `app/api/nutrition-revalidate/route.ts` and `lib/nutritionEngine.ts`. Review exposure boundaries without assuming production disclosure. Complete when fields, sinks, access and retention are inventoried, a minimum logging policy is recorded, and synthetic sensitive fields are shown to be omitted under that policy. [4E logging evidence](audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_FINAL_VALIDATION_2026-12-03.md#10-security-and-privacy) |
 | M02 — Discover current-catalog performance profiling | Medium (P2) | Backlog | Synchronous profile construction can delay interaction or metadata refresh. Trace cold start and refresh using the current effective catalog and representative desktop and mobile conditions in `app/discover/page.tsx` and `lib/recipeIngredientOverlap.ts`. Record timings, long tasks and catalog size, then document whether incremental reuse or another bounded optimization is justified. The ten-context cache retention fix is complete. [4E measurements](audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_FINAL_VALIDATION_2026-12-03.md#11-performance) |
 | M03 — Physical-device and screen-reader verification | Medium (P2) | Backlog | Users relying on assistive technology need predictable focus and spoken status. Record results on physical mobile with VoiceOver or TalkBack and on a representative desktop screen reader for generation status, Retry, both ingredient disclosures, Show more matches and focus handoff. Reuse the existing Chromium evidence as a baseline. [4E.1 browse checks](audits/recipe-recommendations/FINAL_USER_VALIDATION_2026-12-03.md#4-show-more-matches) |
 | M04 — AI lease-release logging | Low (P3) | Backlog | `lib/aiAbuseControl.ts` can log an exception name when lease release fails. Reproduce the failure in isolation and record whether fixed or allowlisted classification preserves diagnosability and omits arbitrary names while release and expiry behavior pass. [4E lease evidence](audits/recipe-recommendations/INGREDIENT_AWARE_RECOMMENDATIONS_FINAL_VALIDATION_2026-12-03.md#10-security-and-privacy) |
@@ -3391,30 +3078,9 @@ Derived from in-code affordances and comments. No `TODO`/`FIXME` markers exist i
 | Auth / PWA improvements | Medium | Partial | Standalone-mode detection uses `signInWithRedirect` vs popup (`AuthContext`) |
 | Commit Firestore rules to repo | Medium | Won't do | Reverted — the `malignant-metro` DB is shared across apps, so rules are managed manually in the Firebase Console only (a deploy from here would overwrite other apps' rules). See **Firestore rules** + Sharp Edges |
 | Export utilities | Low | Done (scripts) | `export-recipes.js`; `update-recipe-times.js` is now a manifest-driven, dry-run-default, atomic/preconditioned recipe-time audit/apply tool. Production audit applied 2026-08-24: 98 backfills + 9 conservative corrections, 234/234 usable recipes covered, zero `totalTime` fields. See `docs/audits/recipe-time-audit-2026-08-24.md`. |
-| Nutrition tracker (per-recipe macros + consumption log + insights) | High | Done | 5-surface design in `nutrition-tracker-spec.md`. Surface 1 (recipe detail display + editable servings) **Done**; backfill **Done** (202/205); shared lookup engine (`lib/nutritionEngine.ts` + `/api/nutrition-lookup`) **Done**; Surface 2 cooked capture (Cooking Mode finish + plan checkmark → `logCookEvent`, dedupe-guarded) **Done**; Surface 3 log-food sheet (`LogFoodSheet.tsx`) **Done**; Surface 4 Today view **Done**; Surface 5 Insights tab **Done**; **auto-nutrition-on-publish Done** (Surface 1b — see below) — all surfaces complete |
-| Canonical staples ingredient resolution (nutrition accuracy fix) | High | **Done (applied — 136 recipes)** | Batch 4 + 4-fix + 4-apply. Root-cause fix for implausible macros from USDA fuzzy mis-matches (e.g. Easy Spaghetti pasta → "Frozen yogurts"). `lib/canonicalStaples.ts` (122 live-verified entries, generated + linted by `scripts/verify-canonical-staples.js`) is the new first tier in `computeRecipeNutrition` (canonical → USDA validation → AI). Re-audit (`batch4-canonical-reaudit.md`) → matcher hardening + lint → v2 dry-run (16 regressions fixed, zero new) → **Batch 4-apply: 136 recipes WRITTEN** via `/api/nutrition-canonical-dryrun?apply=true` on Vercel (AI on), conservatively gated (canonical-attributable change, no confidence downgrade). Revert: `nutrition_prev` per doc + `batch4-apply-revert-manifest.json`. See §5 #22, §6, `batch4-apply-report.md`. |
-| Barcode-based packaged-food lookup | Medium | Done | Server-side lookup: `/api/barcode-lookup` + `lib/nutritionEngine.ts` `lookupFoodByBarcode` (Open Food Facts → USDA branded GTIN → miss), client helper `lookupBarcode` (`lib/nutrition.ts`), returns `basis` per_serving\|per_100g. Camera UI: **Scan** mode (4th tab) in `LogFoodSheet.tsx` — native `BarcodeDetector` where supported, lazy-loaded `@zxing/browser` fallback; EAN/UPC only; rear camera via getUserMedia; graceful permission-denied and not-found fallbacks route to Search. Dev panel (`BarcodeTestPanel.tsx`) removed. Reuses `saved_foods`/`consumption_log` — no new collection. Serving/grams amount entry **Done**: per-100g hits take grams directly, per-serving hits with a numeric serving size get a Servings⇄Grams toggle (engine now returns `serving_grams`/`servings_per_container`; entry records `amount_label`). |
 | Push meal plan to Google Calendar | Medium | Done | Manual **"Add this week to Calendar"** on the Plan page → one event per planned day, idempotent re-push via `weekPlans.calendarEventIds`. **Option B auth:** client mints a `calendar.events` OAuth token via a Firebase Google re-auth popup and passes it to the auth-gated `/api/calendar/push` executor (no server-side Google creds; route has no list/search). Requires the Calendar API enabled + the scope on the OAuth consent screen (see §6). |
 | Password login (email/password via account linking) | Medium | Done | Batch 7. Google-signed-in user adds a password in settings (`PasswordLoginSettings` → `linkWithCredential`, same uid/data, no new account); login screen (`SignInOptions`, used in the `/favorites` + `/plan` gates) keeps Google and adds email/password **sign-in only** (no signup) + "Forgot password?" (`sendPasswordResetEmail`, neutral confirmation). Requires the Email/Password provider enabled in the Firebase console (see §4 #7, §6, §8). |
-| Auto-nutrition on recipe create/publish | High | Done | New recipes land with `nutrition` populated. `computeAndStoreNutrition()` (`lib/recipes.ts`) is called only after create-only Queue/Discover publication succeeds, with a "Calculating nutrition…" loading state. A title collision never invokes it against the existing recipe. Timeout-guarded (~20s) — never blocks the save; on failure the recipe is flagged `nutritionStatus:'needs_calc'`. Manual retry: "Calculate nutrition" button in the Surface 1 empty state (`components/NutritionSection.tsx`, 45s window). **(Implementation 6, 2026-08-29)** Runs concurrently with `triggerCookingModeMappingGeneration()` at all three sites via `Promise.allSettled` — see the Cooking Mode recall remediation row below; the two enrichments are fully independent. |
 | AI Gateway cost and cache observability | Low | Backlog | Evaluate provider-supported context caching and cost reporting beyond the token usage metadata logged by `lib/ai.ts`. |
-| Activity calories in nutrition views | Medium | Done | Nutrition Today and Insights now read user-scoped `healthMetrics.move_calories`, combine it with the user-entered `NutritionGoals.calorie_baseline`, and no longer use the unowned Strava collection. |
-
-**Activity calories in nutrition views — resolved (2026-08-16)**
-
-Today and Nutrition Insights display food calories eaten independently of baseline and active calories burned. Meal filters apply only to intake. The day-specific recipe picker follows client-side URL changes.
-
-The nutrition pages previously attempted to read `stravaActivities`, a root collection
-with no owner field. That source was unsuitable for a multi-user nutrition tracker and
-could overlap with Apple Health workout calories. The implementation now reads
-`users/{uid}/healthMetrics` using the same inclusive date-string range query as Training
-Web. Active calories are summed only from records that contain a numeric
-`move_calories` value; missing daily values are surfaced as incomplete coverage.
-
-The existing `stravaActivities` data remains documented for historical context but is
-not part of nutrition calculations. No Firestore rules or indexes were changed; the
-existing owner-scoped `healthMetrics` rule is the required access path.
-
 ---
 
 ### Private source comments
@@ -3433,11 +3099,8 @@ Mapping Review is in the admin Account menu. Pages read at most 13 proposal head
 Current streak requires a cooked membership in the current local Monday-start week. Weeks with missing catalog recipes retain their historical counts. Insights labels each month by its local calendar month. History owns the total cooked statistic. YTD nutrition goals multiply the daily goal by distinct local dates with logged food. Expenditure estimates still use elapsed days.
 
 Week-plan `cookedRecipeIDs` records at most one membership per recipe per week,
-while newer `is_cook_event` nutrition records use recipe-and-day identity and may
-overlap those week records. Historical week membership cannot be decomposed into
-individual cooking events or reliably reconciled with those logs. A per-event
-“Most cooked” ranking therefore requires an explicit data contract before it can
-be accurate; the current Insights/Discover count measures cooked weeks instead.
+so Insights and Discover count cooked weeks. Individual events cannot be reconstructed from membership.
+
 
 ---
 
@@ -3450,24 +3113,21 @@ Credential **names only** — never commit values. Local `.env.local` is gitigno
 | Firebase Auth | User identity — **Google sign-in** + optional **email/password linked to the same account** (Batch 7) | Web config hardcoded in `lib/firebase.ts` (apiKey, authDomain, projectId, …). **Console prerequisite:** the **Email/Password** provider must be enabled under Authentication → Sign-in method, or the link/sign-in/reset calls throw `auth/operation-not-allowed`. |
 | Firebase Firestore (client) | Recipe catalog + per-user data | Same hardcoded web config |
 | Firebase Admin | Server-side ID-token verification in API routes | `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` |
-| Vercel AI Gateway | Language (`openai/gpt-5.6-luna`): recipe generation, parsing, grocery cleanup, recommendations, assistant, cooking-step unresolved-semantic resolution, nutrition fallback. Offline/manual recipe photos (`openai/gpt-image-2`) use the same centralized boundary and remain blocked on Storage. | `AI_GATEWAY_API_KEY` in non-Vercel runtimes; Vercel OIDC is also supported. Central config: `lib/aiConfig.ts`; all invocation: `lib/ai.ts`. |
+| Vercel AI Gateway | Language (`openai/gpt-5.6-luna`): recipe generation, parsing, grocery cleanup, recommendations, assistant, cooking-step unresolved-semantic resolution. Offline/manual recipe photos (`openai/gpt-image-2`) use the same centralized boundary and remain blocked on Storage. | `AI_GATEWAY_API_KEY` in non-Vercel runtimes; Vercel OIDC is also supported. Central config: `lib/aiConfig.ts`; all invocation: `lib/ai.ts`. |
 | Google Calendar API | Push meal-plan days as calendar events (Batch 6) | **No stored credential.** Client-obtained OAuth access token (`calendar.events` scope) via Firebase Google sign-in re-auth popup. Requires the Calendar API **enabled** + the scope on the **OAuth consent screen** in the `malignant-metro` GCP project. |
-| MyFitnessPal (nutrition sync) | Nightly-capable import of the food diary into `users/{uid}/nutrition/root/log` (`source: 'mfp'`). **No API** — `app/api/cron/sync-nutrition` scrapes the classic diary page HTML (`/food/diary/{MFP_USERNAME}?date=…`) with `cheerio`. | `MFP_SYNC_UID`, `MFP_SESSION_COOKIE`, `MFP_USER_AGENT`, `MFP_USERNAME`, `CRON_SECRET`; optional `MFP_DEBUG`. Session cookie expires periodically → refresh manually in Vercel. (`MFP_CSRF_TOKEN` is no longer used by code.) |
 | Vercel | Hosting / deployment | Project/team IDs not stored in repo |
 
 ### API security boundaries
 
 Normal application APIs verify a Firebase Bearer token before request parsing, provider
-calls, model invocation, Admin SDK work, or outbound fetches. Global nutrition applies
-additionally require `verifyAdminToken`; the scheduler route instead requires an exact,
-non-empty `CRON_SECRET`. Paid AI calls additionally use the application-owned Firestore Admin
+calls, model invocation, Admin SDK work, or outbound fetches.
+Paid AI calls additionally use the application-owned Firestore Admin
 quota/lease boundary described above; it returns sanitized 429 denials and does not depend on
 Vercel Firewall SDK rules. Vercel's platform-level DDoS mitigation remains separate.
 
 Public URL fetches are restricted to authenticated users and retain HTTP(S)-only URLs,
 no credentials, DNS/IP validation and address pinning for every redirect hop, redirect,
-timeout, and 2 MB response bounds. Calendar requests are capped at seven operations;
-nutrition pagination only accepts bounded whole integers.
+timeout, and 2 MB response bounds. Calendar requests are capped at seven operations.
 
 Language model across production routes: `openai/gpt-5.6-luna` via Vercel AI Gateway.
 Offline/manual recipe photo generation: `openai/gpt-image-2` via the same centralized

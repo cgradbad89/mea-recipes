@@ -10,7 +10,6 @@ import { RECIPE_CATEGORIES } from '@/lib/recipeCategories'
 const mocks = vi.hoisted(() => ({
   user: { uid: 'user-1' },
   saveRecipeMeta: vi.fn(),
-  updateRecipeServings: vi.fn(),
 }))
 
 vi.mock('@/lib/AuthContext', () => ({
@@ -21,9 +20,6 @@ vi.mock('@/lib/userdata', () => ({
   saveRecipeMeta: mocks.saveRecipeMeta,
 }))
 
-vi.mock('@/lib/recipes', () => ({
-  updateRecipeServings: mocks.updateRecipeServings,
-}))
 
 import RecipeEditModal from '@/components/RecipeEditModal'
 
@@ -66,7 +62,6 @@ function titleControl(): HTMLInputElement {
 
 beforeEach(() => {
   mocks.saveRecipeMeta.mockReset().mockResolvedValue(undefined)
-  mocks.updateRecipeServings.mockReset()
 })
 
 afterEach(cleanup)
@@ -212,7 +207,7 @@ async function saveModal() {
 
 describe('RecipeEditModal explicit private patch intent', () => {
   it('adds private methods without replaying existing note, rating, or serving size', async () => {
-    renderModal('Sides', { note: 'note', rating: 4, overrides: { servings: 2 } })
+    renderModal('Sides', { note: 'note', rating: 4, overrides: { servings: 2 } as RecipeMeta['overrides'] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Slow Cooker' }))
     expect(await saveModal()).toEqual({ overrides: { cookingMethods: ['slow_cooker', 'grill'] } })
@@ -228,7 +223,7 @@ describe('RecipeEditModal explicit private patch intent', () => {
   it('deletes only the cooking method override when reset to inheritance', async () => {
     const onSaved = vi.fn()
     render(<RecipeEditModal recipe={{ ...recipe('Sides'), cookingMethods: ['grill'] }}
-      meta={{ overrides: { cookingMethods: [], servings: 2 } }} onClose={vi.fn()} onSaved={onSaved} />)
+      meta={{ overrides: { cookingMethods: [], servings: 2 } as RecipeMeta['overrides'] }} onClose={vi.fn()} onSaved={onSaved} />)
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Reset cooking methods' }))
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Grill' }).checked).toBe(true)
@@ -247,7 +242,7 @@ describe('RecipeEditModal explicit private patch intent', () => {
   })
 
   it('saves new personal content without replaying snapshot metadata or servings', async () => {
-    const meta = { recipeID: 'stale-id', note: 'Snapshot note', rating: 3, updatedAt: 'old-time', overrides: { servings: 2 } }
+    const meta = { recipeID: 'stale-id', note: 'Snapshot note', rating: 3, updatedAt: 'old-time', overrides: { servings: 2 } as RecipeMeta['overrides'] }
     const { onSaved } = renderModal('Seafood', meta)
     fireEvent.change(contentControl(), { target: { value: 'Personal content' } })
 
@@ -255,12 +250,11 @@ describe('RecipeEditModal explicit private patch intent', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({
       ...meta, overrides: { servings: 2, content: 'Personal content' },
     }))
-    expect(mocks.updateRecipeServings).not.toHaveBeenCalled()
   })
 
   it('explicitly clears reverted content while retaining title and sibling overrides in clean callback metadata', async () => {
     const { recipe: shared, onSaved } = renderModal('Seafood', {
-      overrides: { content: 'Personal content', title: 'Personal title', servings: 2, prepTime: '5 min' },
+      overrides: { content: 'Personal content', title: 'Personal title', servings: 2, prepTime: '5 min' } as RecipeMeta['overrides'],
     })
     fireEvent.change(contentControl(), { target: { value: shared.content } })
 
@@ -275,7 +269,7 @@ describe('RecipeEditModal explicit private patch intent', () => {
 
   it('clears the final string override individually while retaining personal servings', async () => {
     const { recipe: shared, onSaved } = renderModal('Seafood', {
-      overrides: { content: 'Only personal string', servings: 6 },
+      overrides: { content: 'Only personal string', servings: 6 } as RecipeMeta['overrides'],
     })
     fireEvent.change(contentControl(), { target: { value: shared.content } })
 
@@ -285,7 +279,7 @@ describe('RecipeEditModal explicit private patch intent', () => {
 
   it('full reset requires confirmation, sends only whole-map clear intent, and preserves callback notes/ratings', async () => {
     const { onSaved, onClose } = renderModal('Seafood', {
-      note: 'Keep note', rating: 4, overrides: { content: 'Personal', title: 'Personal title', servings: 2 },
+      note: 'Keep note', rating: 4, overrides: { content: 'Personal', title: 'Personal title', servings: 2 } as RecipeMeta['overrides'],
     })
     fireEvent.click(screen.getByRole('button', { name: 'Reset to original' }))
     expect(mocks.saveRecipeMeta).not.toHaveBeenCalled()
@@ -296,7 +290,6 @@ describe('RecipeEditModal explicit private patch intent', () => {
     expect(Object.hasOwn(mocks.saveRecipeMeta.mock.calls[0][2], 'overrides')).toBe(true)
     expect(onSaved).toHaveBeenCalledWith({ note: 'Keep note', rating: 4, overrides: undefined })
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(mocks.updateRecipeServings).not.toHaveBeenCalled()
   })
 
   it('returning all edited strings to shared values clears each field without an implicit full reset', async () => {
@@ -317,25 +310,6 @@ describe('RecipeEditModal explicit private patch intent', () => {
       imageURL: undefined, prepTime: undefined, cookTime: undefined,
     } })
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ overrides: undefined }))
-  })
-
-  it('keeps the shared-default servings operation and label while omitting personal servings from the patch', async () => {
-    const shared = recipe('Seafood')
-    const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
-    shared.nutrition = { ...macros, servings: 4, total: macros }
-    const updatedNutrition = { ...shared.nutrition, servings: 8 }
-    mocks.updateRecipeServings.mockResolvedValueOnce(updatedNutrition)
-    const onNutritionSaved = vi.fn()
-    const onSaved = vi.fn()
-    render(<RecipeEditModal recipe={shared} meta={{ overrides: { servings: 2 } }}
-      onClose={vi.fn()} onSaved={onSaved} onNutritionSaved={onNutritionSaved} />)
-    expect(screen.getByText('Recipe default servings · shared')).toBeTruthy()
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } })
-
-    expect(await saveModal()).toEqual({ overrides: {} })
-    await waitFor(() => expect(onNutritionSaved).toHaveBeenCalledWith(updatedNutrition))
-    expect(mocks.updateRecipeServings).toHaveBeenCalledExactlyOnceWith(shared.id, 8, shared.nutrition)
-    expect(onSaved).toHaveBeenCalledWith({ overrides: { servings: 2 } })
   })
 })
 
@@ -394,7 +368,7 @@ describe('RecipeEditModal async completion and retry', () => {
     const onSaved = vi.fn().mockRejectedValueOnce(new Error('read offline')).mockResolvedValue(undefined)
     const shared = recipe('Seafood')
     const onClose = vi.fn()
-    render(<RecipeEditModal recipe={shared} meta={{ note: 'original', overrides: { servings: 2 } }}
+    render(<RecipeEditModal recipe={shared} meta={{ note: 'original', overrides: { servings: 2 } as RecipeMeta['overrides'] }}
       onClose={onClose} onSaved={onSaved} />)
     fireEvent.change(contentControl(), { target: { value: 'Saved personal content' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -424,64 +398,33 @@ describe('RecipeEditModal async completion and retry', () => {
     expect(onSaved).toHaveBeenLastCalledWith({ note: 'keep', overrides: undefined })
   })
 
-  it('retries shared servings without replaying successful metadata and uses current callback siblings', async () => {
+  it('retries readback with new edits without replaying the previous private patch', async () => {
+    const onSaved = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
     const shared = recipe('Seafood')
-    const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
-    shared.nutrition = { ...macros, servings: 4, total: macros }
-    const updated = { ...shared.nutrition, servings: 8 }
-    mocks.updateRecipeServings.mockRejectedValueOnce(new Error('shared failed')).mockResolvedValueOnce(updated)
-    const onSaved = vi.fn(), onClose = vi.fn()
-    const view = render(<RecipeEditModal recipe={shared} meta={{ note: 'old', overrides: { servings: 2 } }}
-      onClose={onClose} onSaved={onSaved} />)
-    fireEvent.change(contentControl(), { target: { value: 'Saved content' } })
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Recipe edits were saved, but the shared servings update failed')
-    expect(screen.queryByText('Saved!')).toBeNull()
-    expect(onSaved).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
-    // Another source updated notes, rating, personal servings and a sibling override.
-    view.rerender(<RecipeEditModal recipe={shared} meta={{ note: 'fresh', rating: 5,
-      overrides: { servings: 6, title: 'Fresh title', content: 'Saved content' } }}
-      onClose={onClose} onSaved={onSaved} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    await screen.findByText('Saved!')
-    expect(mocks.saveRecipeMeta).toHaveBeenCalledExactlyOnceWith('user-1', shared.id, { overrides: { content: 'Saved content' } })
-    expect(mocks.updateRecipeServings).toHaveBeenCalledTimes(2)
-    expect(onSaved).toHaveBeenCalledWith({ note: 'fresh', rating: 5,
-      overrides: { servings: 6, title: 'Fresh title', content: 'Saved content' } })
-  })
-
-  it('sends only newly changed controls on retry after private completion', async () => {
-    const shared = recipe('Seafood')
-    const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
-    shared.nutrition = { ...macros, servings: 4, total: macros }
-    mocks.updateRecipeServings.mockRejectedValueOnce(new Error('shared failed')).mockResolvedValueOnce({ ...shared.nutrition, servings: 8 })
-    render(<RecipeEditModal recipe={shared} meta={{ note: 'snapshot', overrides: { servings: 2 } }}
-      onClose={vi.fn()} onSaved={vi.fn()} />)
-    fireEvent.change(contentControl(), { target: { value: 'First content' } })
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } })
+    const view = render(<RecipeEditModal recipe={shared} meta={null} onSaved={onSaved} onClose={vi.fn()} />)
+    fireEvent.change(contentControl(), { target: { value: 'First edit' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByRole('alert')
-    fireEvent.change(titleControl(), { target: { value: 'New title' } })
+    expect(mocks.saveRecipeMeta.mock.calls[0][2]).toEqual({ overrides: { content: 'First edit' } })
+    view.rerender(<RecipeEditModal recipe={shared} meta={{ note: 'Fresh note', rating: 4 }}
+      onSaved={onSaved} onClose={vi.fn()} />)
+    fireEvent.change(titleControl(), { target: { value: 'Second edit' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText('Saved!')
-    expect(mocks.saveRecipeMeta.mock.calls.map(call => call[2])).toEqual([
-      { overrides: { content: 'First content' } }, { overrides: { title: 'New title' } },
-    ])
+    expect(mocks.saveRecipeMeta.mock.calls[1][2]).toEqual({ overrides: { title: 'Second edit' } })
+    expect(onSaved).toHaveBeenLastCalledWith({
+      note: 'Fresh note', rating: 4, overrides: { content: 'First edit', title: 'Second edit' },
+    })
   })
 
-  it('does not start shared servings when the first private boundary fails', async () => {
+  it('does not report success when the first private boundary fails', async () => {
     const shared = recipe('Seafood')
-    const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
-    shared.nutrition = { ...macros, servings: 4, total: macros }
     mocks.saveRecipeMeta.mockRejectedValueOnce(new Error('private failed'))
     const onSaved = vi.fn()
     render(<RecipeEditModal recipe={shared} meta={null} onClose={vi.fn()} onSaved={onSaved} />)
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } })
+    fireEvent.change(titleControl(), { target: { value: 'New title' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByRole('alert')
-    expect(mocks.updateRecipeServings).not.toHaveBeenCalled()
     expect(onSaved).not.toHaveBeenCalled()
   })
 })
@@ -502,19 +445,12 @@ describe('RecipeEditModal keyboard access', () => {
 })
 
 describe('RecipeEditModal accessible names and labels', () => {
-  const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
   const scope = 'Changes are personal — the shared recipe stays the same for other users'
-  function withNutrition(total = true) {
-    const shared = recipe('Seafood')
-    shared.nutrition = { ...macros, servings: 4, ...(total ? { total: macros } : {}) } as Recipe['nutrition']
-    return shared
-  }
-
   it('gives every editable control a native visible label and a single accessible name', () => {
-    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    render(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
     const dialog = screen.getByRole('dialog', { name: 'Edit Recipe' })
     const names = ['Title', 'Cuisine', 'Category', 'Image URL', 'Prep time', 'Cook time',
-      'Recipe default servings · shared', 'Ingredients & Instructions']
+      'Ingredients & Instructions']
     for (const name of names) {
       const control = screen.getByLabelText(name)
       const label = dialog.querySelector<HTMLLabelElement>(`label[for="${control.id}"]`)
@@ -525,7 +461,6 @@ describe('RecipeEditModal accessible names and labels', () => {
     // Role queries now resolve the previously unnamed title textbox and category combobox.
     expect(screen.getByRole('textbox', { name: 'Title' })).toBe(titleControl())
     expect(screen.getByRole('combobox', { name: 'Category' })).toBe(categoryControl())
-    expect(screen.getByRole('spinbutton', { name: 'Recipe default servings · shared' })).toBeTruthy()
     // No editable field or button is left without a programmatic name.
     const controls = dialog.querySelectorAll<HTMLElement>('input:not([type=checkbox]), select, textarea')
     for (const control of controls) {
@@ -536,46 +471,20 @@ describe('RecipeEditModal accessible names and labels', () => {
     }
   })
 
-  it('exposes personal scope for private fields and shared scope for the servings default', () => {
-    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+  it('exposes personal scope for private fields', () => {
+    render(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
     const description = (control: HTMLElement) => control.getAttribute('aria-describedby')!.split(' ')
       .map(id => document.getElementById(id)?.textContent ?? '').join(' ')
     for (const name of ['Title', 'Cuisine', 'Category', 'Image URL', 'Prep time', 'Cook time', 'Ingredients & Instructions']) {
       expect(description(screen.getByLabelText(name)), name).toContain(scope)
     }
-    const servings = screen.getByLabelText('Recipe default servings · shared')
-    expect(description(servings)).toContain('Corrects the recipe')
-    expect(description(servings)).not.toContain('Changes are personal')
     expect(screen.getByRole('dialog', { name: 'Edit Recipe' }).getAttribute('aria-describedby'))
       .toBe(screen.getByText(scope).id)
   })
 
-  it('describes a missing whole-recipe total on the servings field', () => {
-    render(<RecipeEditModal recipe={withNutrition(false)} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    const hint = screen.getByText(/No whole-recipe total stored/)
-    expect(screen.getByLabelText('Recipe default servings · shared').getAttribute('aria-describedby')).toContain(hint.id)
-  })
-
-  it('associates a servings validation message with the field without changing what is saved', async () => {
-    render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    const servings = screen.getByLabelText('Recipe default servings · shared')
-    expect(servings.getAttribute('aria-invalid')).toBeNull()
-    expect(screen.queryByText(/Enter a servings count above 0/)).toBeNull()
-    fireEvent.change(servings, { target: { value: '0' } })
-    const message = screen.getByText(/Enter a servings count above 0/)
-    expect(servings.getAttribute('aria-invalid')).toBe('true')
-    expect(servings.getAttribute('aria-describedby')).toContain(message.id)
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } })
-    expect(await saveModal()).toEqual({ overrides: { title: 'Renamed' } })
-    expect(mocks.updateRecipeServings).not.toHaveBeenCalled()
-    fireEvent.change(servings, { target: { value: '6' } })
-    expect(servings.getAttribute('aria-invalid')).toBeNull()
-    expect(screen.queryByText(/Enter a servings count above 0/)).toBeNull()
-  })
-
   it('keeps ids unique across two editors and across a remount', () => {
-    const first = render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
-    const second = render(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const first = render(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const second = render(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
     const ids = [...document.querySelectorAll('[id]')].map(node => node.id)
     expect(new Set(ids).size).toBe(ids.length)
     for (const dialog of screen.getAllByRole('dialog')) {
@@ -588,7 +497,7 @@ describe('RecipeEditModal accessible names and labels', () => {
       expect(label.closest('[role=dialog]')!.contains(label.control)).toBe(true)
     }
     second.unmount()
-    first.rerender(<RecipeEditModal recipe={withNutrition()} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    first.rerender(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)
     expect(screen.getByLabelText('Title')).toBeTruthy()
   })
 

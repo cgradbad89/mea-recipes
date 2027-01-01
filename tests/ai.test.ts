@@ -197,7 +197,7 @@ describe('central AI helpers', () => {
     mocks.generateText.mockResolvedValueOnce({ text: 'done', usage })
 
     await generateAIText({
-      feature: 'nutrition-test',
+      feature: 'structured-test',
       userId: 'user-123',
       usageClass: 'admin-batch',
       prompt: 'hello',

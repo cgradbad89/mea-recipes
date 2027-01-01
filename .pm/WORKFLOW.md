@@ -2,7 +2,7 @@
 
 ## Project identity and authority sources
 
-This repository is the private MEA Recipes web application. It is a Next.js App Router application using React, TypeScript, Tailwind CSS, Firebase Authentication/Firestore, Firebase Admin, Vercel, and external recipe, nutrition, AI, calendar, and MyFitnessPal integrations.
+This repository is the MEA Recipes web application. It is a Next.js App Router application using React, TypeScript, Tailwind CSS, Firebase Authentication/Firestore, Firebase Admin, Vercel, and external recipe, AI, and calendar integrations.
 
 For every run, follow the explicit milestone and this project-wide workflow. The milestone may come from a local file or an authenticated owner Slack New Task; a repository milestone file is not required for Slack work. Within the repository, consult `CLAUDE.md`, `PRD.md`, `README.md`, applicable design or audit documents, configuration, and then code and tests. `PRD.md` is the technical and product reference for routes, data models, domain invariants, business logic, known sharp edges, backlog, and external services. Report material conflicts or missing acceptance criteria as `OWNER_REQUIRED`; do not silently choose new product, data, or security policy.
 

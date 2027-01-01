@@ -93,7 +93,6 @@ vi.mock('@/lib/userdata', () => ({
   resolveRecipeRole: () => 'main',
   setPlannedRecipeRole: mocks.setPlannedRecipeRole,
   removeRecipeFromWeekPlan: vi.fn(),
-  markRecipeCooked: vi.fn(),
   addRecipeIngredientsToGrocery: mocks.addRecipeIngredientsToGrocery,
   moveRecipeToWeek: vi.fn(),
   saveRecipeMeta: vi.fn(),
@@ -112,12 +111,10 @@ vi.mock('@/lib/recipes', () => ({
 }))
 
 vi.mock('@/lib/googleCalendar', () => ({ runCalendarPush: vi.fn() }))
-vi.mock('@/lib/consumptionLog', () => ({
+vi.mock('@/lib/cookEvents', () => ({
   logCookEvent: vi.fn(),
   undoCookEvent: vi.fn(),
-  getTodayCookEventForRecipe: vi.fn().mockResolvedValue(null),
 }))
-vi.mock('@/lib/nutrition', () => ({ perServingForViewer: vi.fn() }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => <div data-testid="recipe-image" /> }))
 
 import PlanPage from '@/app/plan/page'

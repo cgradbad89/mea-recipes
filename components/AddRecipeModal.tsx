@@ -6,7 +6,6 @@ import { addToQueue, buildRecipeContent } from '@/lib/queue'
 import { useAuth } from '@/lib/AuthContext'
 import { useRouter } from 'next/navigation'
 import { isRecipeCategory } from '@/lib/recipeCategories'
-import type { RecipeNutrition } from '@/types/recipe'
 import type { AIIngestRecipeDraft } from '@/lib/aiIngestContract'
 import { useCookingMethodDraft } from './CookingMethodPicker'
 import RecipeDraftFields, { RecipePublicationPreview } from './RecipeDraftFields'
@@ -61,7 +60,6 @@ function EntryPanel({
   const [parseFailed, setParseFailed] = useState(false)
   const [error, setError] = useState('')
   const [issues, setIssues] = useState<DraftIssue[]>([])
-  const [sourceNutrition, setSourceNutrition] = useState<RecipeNutrition>()
   const methods = useCookingMethodDraft(draft.instructions)
   const saveLock = useRef(false)
   const requestId = useRef(0)
@@ -136,7 +134,6 @@ function EntryPanel({
         sourceURL: data.sourceURL || (mode === 'url' ? entry.trim() : ''),
       })
       panelRef.current?.closest('.entry-sheet')?.scrollTo?.(0, 0)
-      setSourceNutrition(data.sourceNutrition)
       methods.clearConfirmation()
       setDirty(true)
       setPhase('editing')
@@ -191,7 +188,6 @@ function EntryPanel({
         ...result.value,
         title: result.value.title.trim(),
         cuisine: result.value.cuisine.toLowerCase(),
-        ...(sourceNutrition && mode !== 'manual' ? { sourceNutrition } : {}),
         suggestedCookingMethods: methods.picker.suggestions,
         ...(methods.confirmed !== undefined ? { cookingMethods: methods.confirmed } : {}),
       })
@@ -331,9 +327,6 @@ function EntryPanel({
                     <p>
                       AI prepared this draft from {mode === 'url' ? 'your link' : 'your pasted text'}. Check amounts,
                       steps and any missing details before saving.
-                    </p>
-                    <p>
-                      {sourceNutrition ? 'Publisher nutrition included.' : 'No complete source nutrition available.'}
                     </p>
                     <details>
                       <summary>Original {mode === 'url' ? 'link' : 'text'}</summary>

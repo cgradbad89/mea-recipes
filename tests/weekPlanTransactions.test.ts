@@ -89,8 +89,9 @@ describe('week-plan writer transactions (concurrent-write races)', () => {
     expect(ids).toEqual(['recipe-c'])
   })
 
-  it('markRecipeCooked: two concurrent cooked-marks on the same week both land', async () => {
-    const { markRecipeCooked, getWeekPlan, weekPlansPath } = await import('@/lib/userdata')
+  it('logCookEvent: two concurrent cooked-marks on the same week both land', async () => {
+    const { logCookEvent } = await import('@/lib/cookEvents')
+    const { getWeekPlan, weekPlansPath } = await import('@/lib/userdata')
     const { doc, setDoc } = await import('firebase/firestore')
     const { uid, weekID } = freshIDs()
 
@@ -105,8 +106,8 @@ describe('week-plan writer transactions (concurrent-write races)', () => {
     })
 
     await Promise.all([
-      markRecipeCooked(uid, weekID, 'recipe-a', true),
-      markRecipeCooked(uid, weekID, 'recipe-b', true),
+      logCookEvent(uid, { weekID, recipeId: 'recipe-a' }),
+      logCookEvent(uid, { weekID, recipeId: 'recipe-b' }),
     ])
 
     const plan = await getWeekPlan(uid, weekID)
@@ -186,34 +187,4 @@ describe('atomic destination add and move', () => {
     expect((await getWeekPlan(uid, week))?.plannedRecipeIDs).toEqual([{ recipeID: 'recipe-a', day: '2026-11-11', role: 'side' }])
     await expect(addRecipeToDestination(uid, week, 'recipe-b', '2026-11-16', 'main')).rejects.toThrow('Invalid plan destination')
   })
-})
-
-it('retries a food submission using its original ID and allows a separate identical meal', async () => {
-  const { addLogEntry, logPath } = await import('@/lib/consumptionLog')
-  const { getDocs } = await import('firebase/firestore')
-  const { uid } = freshIDs()
-  const entry = {
-    type: 'manual' as const, source: 'manual' as const, meal: 'snack' as const, name: 'Fixture apple',
-    recipe_id: null, is_cook_event: false, servings_eaten: 1,
-    nutrition: { calories: 80, protein_g: 0, carbs_g: 20, fat_g: 0, fiber_g: 0, sugar_g: 0 },
-  }
-  await addLogEntry(uid, entry, 'first')
-  await addLogEntry(uid, entry, 'first')
-  await addLogEntry(uid, entry, 'second')
-  expect((await getDocs(logPath(uid))).docs.map(d => d.id)).toEqual(['first', 'second'])
-})
-
-it('finds the latest current or legacy MFP entry by diary date with unrelated rows present', async () => {
-  const { latestMfpDiaryDate, logPath, mfpDateIsStale } = await import('@/lib/consumptionLog')
-  const { doc, setDoc } = await import('firebase/firestore')
-  const { uid } = freshIDs()
-  expect(await latestMfpDiaryDate(uid)).toBeNull()
-  const log = logPath(uid)
-  await setDoc(doc(log, 'mfp-2026-03-07-lunch'), { id: 'mfp-2026-03-07-lunch', source: 'manual' })
-  await setDoc(doc(log, 'newer-manual'), { source: 'manual' })
-  expect(await latestMfpDiaryDate(uid)).toBe('2026-03-07')
-  await setDoc(doc(log, 'mfp-2026-03-08-42'), { id: 'mfp-2026-03-08-42', source: 'mfp' })
-  expect(await latestMfpDiaryDate(uid)).toBe('2026-03-08')
-  expect(mfpDateIsStale('2026-03-07', new Date('2026-03-10T03:59:00Z'))).toBe(false)
-  expect(mfpDateIsStale('2026-03-07', new Date('2026-03-10T04:00:00Z'))).toBe(true)
 })

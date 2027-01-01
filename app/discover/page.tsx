@@ -1,5 +1,7 @@
 'use client'
 
+import { numericServings } from '@/lib/recipeServings'
+
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
@@ -9,7 +11,6 @@ import { useAppData } from '@/components/AppDataProvider'
 import {
   createRecipe,
   getCompleteRecipeTime,
-  computeAndStoreNutrition,
   prepareCookingStepIngredientMap,
   triggerCookingModeMappingGeneration,
 } from '@/lib/recipes'
@@ -347,7 +348,6 @@ function DiscoverSession() {
   const [generatedRecipe, setGeneratedRecipe] = useState<AIIngestRecipeDraft | null>(null)
   const [generateError, setGenerateError] = useState('')
   const [savingGenerated, setSavingGenerated] = useState(false)
-  const [genNutritionPhase, setGenNutritionPhase] = useState(false)
   const generateTextareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Plan-completion suggestions state
@@ -390,7 +390,6 @@ function DiscoverSession() {
     setGenerating(false)
     setAddingToQueue(null)
     setSavingGenerated(false)
-    setGenNutritionPhase(false)
     return () => pending.clear()
   }, [])
   function begin(action: string) {
@@ -949,7 +948,9 @@ function DiscoverSession() {
       if (!task.current()) return
       const cookingStepIngredientMap = await prepareCookingStepIngredientMap(content, token)
       if (!task.current()) return
+      const servings = numericServings(draft.servings)
       const id = await createRecipe({
+        ...(servings !== undefined ? { servings } : {}),
         recipeID: '', title, content, category, cuisine: cuisine.toLowerCase(), imageURL: draft.imageURL || '',
         sourceURL: '', sourceFile: '', labels: 'Recipes', cookingMethods: draftCookingMethods(draft).value,
         hasImage: draft.imageURL ? 'true' : 'false', created: new Date().toString(), modified: new Date().toString(),
@@ -965,11 +966,9 @@ function DiscoverSession() {
         })
       } else {
         setSavedId(id)
-        setGenNutritionPhase(true)
       }
       const results = await Promise.allSettled([
         async () => refetchRecipes(),
-        async () => computeAndStoreNutrition(id, token),
         async () => triggerCookingModeMappingGeneration(id, token),
       ].map(run => run()))
       if (task.current() && results.some(result => result.status === 'rejected' || result.value === null)) {
@@ -980,7 +979,7 @@ function DiscoverSession() {
     } finally {
       if (task.current()) {
         if (key) setPlanSavingFor(null)
-        else { setGenNutritionPhase(false); setSavingGenerated(false) }
+        else setSavingGenerated(false)
       }
       task.finish()
     }
@@ -1576,7 +1575,6 @@ function DiscoverSession() {
             <div className="discover-actions">
               {savedId ? <>
                 <strong role="status">Saved!</strong>
-                {genNutritionPhase && <span>Calculating nutrition…</span>}
                 <Link className="discover-soft" href={`/recipes/${savedId}`}>View recipe</Link>
                 <Link className="discover-text" href="/recipes">View in Recipes →</Link>
               </> : <button onClick={() => saveDraft(generatedRecipe)} disabled={savingGenerated} className="btn-primary">

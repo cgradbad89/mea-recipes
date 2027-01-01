@@ -863,7 +863,6 @@ html:has(.detail-assistant[open]) { overflow:hidden; }
 @media (prefers-reduced-motion:reduce) {
   .warm-page *, .warm-page *::before, .warm-page *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; scroll-behavior:auto !important; }
 }
-.warm-page .goal-ring-grid { grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); }
 @media (max-width:639px) {
   .warm-page .favorites-toolbar { flex-wrap:wrap; }
   .warm-page .favorites-sort { flex-basis:100%; }
@@ -875,23 +874,6 @@ html:has(.detail-assistant[open]) { overflow:hidden; }
 .warm-page [role=alert]:not(.fixed):not(.fixed *) :is(p,span,button) { color:#8b3026; }
 .warm-page :is(.text-amber\/40,.text-amber\/60,.text-amber\/70,.text-amber\/80):not(.fixed *),
 .warm-page #bookmarklet code { color:#865009; }
-/* The nutrition sheets are themed separately so scanner imagery and other
-   application overlays keep their own legible backgrounds. */
-.nutrition-dialog .bg-surface, .nutrition-dialog .bg-card { background:#fffefa; }
-.nutrition-dialog .text-cream { color:#202a24; }
-.nutrition-dialog .text-muted, .nutrition-dialog .text-faint { color:#61584c; }
-.nutrition-dialog .text-amber { color:#865009; }
-.nutrition-dialog .text-red-400 { color:#9f3028; }
-.nutrition-dialog .text-green-400 { color:#286448; }
-.nutrition-dialog .border-border { border-color:#d3cbbd; }
-.nutrition-dialog .input-field { background:#fffefa; color:#202a24; border-color:#a89e90; min-width:0; }
-.nutrition-dialog .input-field::placeholder { color:#756e65; }
-.nutrition-dialog .btn-primary { background:#285c45; color:#fffefa; min-height:44px; }
-.nutrition-dialog .btn-primary:hover { background:#1d4432; }
-.nutrition-dialog .btn-ghost { background:#fffefa; color:#285c45; border-color:#bcb2a3; min-height:44px; }
-.nutrition-dialog .bg-amber { background:#d5a257; color:#202a24; }
-.nutrition-dialog .hover\:text-cream:hover { color:#202a24; }
-.nutrition-dialog :focus-visible { outline:3px solid #b76b0b; outline-offset:2px; }
 
 /* Recipe metadata and Cooking Mode share the Warm Pantry palette. */
 .recipe-card-rating { display:flex; justify-content:flex-end; margin-top:4px; min-width:0; }
@@ -1416,7 +1398,7 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 /* ───────────────────────── R14 final design and usability refinements ─────────────────────────
    R10-09  charts cannot widen the page after a resize.
    R10-10  first-use library state.      R10-11  chooser selection summary.
-   R10-12  History, Insights, Nutrition and the recipe editor adopt the accepted page, section and
+   R10-12  History, Insights and the recipe editor adopt the accepted page, section and
            action styles. Tokens come from the existing Warm Pantry set; no new design system.
    R10-13  skip link and 44px targets.   R10-14  Serve together hint beside Start cooking. */
 
@@ -1465,7 +1447,7 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 .discover-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0 0 4px; font-size: 14px; color: var(--dim); }
 .discover-selection .discover-text { min-height: 44px; padding-inline: 0; }
 
-/* R10-12: History, Insights and Nutrition use the accepted page frame, heading, section and action styles. */
+/* R10-12: History and Insights use the accepted page frame, heading, section and action styles. */
 .mea-main:has(.secondary-page) { background: #fcfaf6; }
 .warm-page:has(.secondary-page) { background: #fcfaf6; }
 .secondary-page {
@@ -1509,8 +1491,6 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 }
 @media (max-width: 370px) { .secondary-page { width: calc(100% - 22px); } }
 /* Enlarged text: grid cells, stat labels and action rows wrap instead of widening the document. */
-.secondary-page [aria-label="MyFitnessPal diary"] > .flex { flex-wrap: wrap; }
-.secondary-page [aria-label="MyFitnessPal diary"] > .flex p { flex: 1 1 12rem; overflow-wrap: anywhere; }
 .secondary-page .grid > * { min-width: 0; }
 .secondary-page .grid p { overflow-wrap: anywhere; }
 @media (max-width: 650px) {
@@ -1524,7 +1504,7 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 /* R10-12: the private recipe editor is a pantry sheet like Add recipe and Help me choose. Only the
    fields scroll; the actions stay inside the visible sheet on short screens. */
 .recipe-editor-layer { background: #12251ac2; backdrop-filter: blur(4px); }
-.recipe-editor, .nutrition-dialog [role=dialog] {
+.recipe-editor {
   --pantry-bg: #fcfaf6; --pantry-surface: #fffefa; --pantry-ink: #162f22; --pantry-green: #104829;
   --pantry-border: #d8d9ce; --sage: #e3ecdd; --dim: #536255; --serif: Georgia, var(--font-cormorant), serif;
 }
@@ -1562,25 +1542,3 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   .recipe-editor h2 { font-size: 24px; }
 }
 @media (max-height: 420px) { .recipe-editor { max-height: 100dvh; } .recipe-editor-layer { padding: 0; } }
-
-/* R10-12: Nutrition dialogs use the same sheet heading, radius and primary action. Presentation only. */
-.nutrition-dialog h2 { font-family: var(--serif, Georgia, serif); font-weight: 500; letter-spacing: -.03em; }
-.nutrition-dialog [role=dialog] { border-radius: 20px; }
-@media (max-width: 767px) { .nutrition-dialog [role=dialog] { border-radius: 20px 20px 0 0; } }
-.nutrition-dialog .btn-primary { background: #104829; border-radius: 10px; font-weight: 650; }
-.nutrition-dialog .btn-primary:hover { background: #0b3a20; }
-.nutrition-dialog .btn-ghost { border-radius: 10px; }
-.nutrition-dialog [role=dialog] button[aria-label="Close"] { width: 44px; height: 44px; }
-
-/* Nutrition sheets at narrow widths and enlarged text. Keep the form scrollable
-   between the pinned heading and action on short landscape screens. */
-.nutrition-dialog [role=dialog] :is(input, button) { min-height: 44px; }
-.nutrition-dialog [role=dialog] button { min-width: 44px; }
-.nutrition-dialog [role=dialog] .overflow-y-auto { overflow-wrap: anywhere; }
-.nutrition-dialog .nutrition-macros {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(6rem, 27%)), 1fr));
-}
-@media (max-height: 420px) {
-  .nutrition-dialog [role=dialog] > .shrink-0 { padding-block: 6px; }
-  .nutrition-dialog [role=dialog] > .shrink-0 .btn-primary { padding-block: 4px; }
-}

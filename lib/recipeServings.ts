@@ -12,7 +12,7 @@ function count(value: string, dozen: string | undefined): number {
   return dozen ? number * 12 : number
 }
 
-/** Read a recipe yield for authoring. Publisher nutrition uses a stricter rule. */
+/** Read a recipe yield for authoring. */
 export function numericServings(value: unknown): number | undefined {
   if (Array.isArray(value)) {
     for (const entry of value) {

@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
-  Apple, BookOpen, CalendarDays, ChevronDown, ClipboardList, Compass, CookingPot,
+  BookOpen, CalendarDays, ChevronDown, ClipboardList, Compass, CookingPot,
   FileText, History, MoreHorizontal, ShoppingCart, Sparkles, Star, X,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -14,7 +14,6 @@ const primary = [
   { href: '/recipes', label: 'Recipes', icon: BookOpen },
   { href: '/plan', label: 'Plan', icon: CalendarDays },
   { href: '/grocery', label: 'Grocery', icon: ShoppingCart },
-  { href: '/nutrition', label: 'Nutrition', icon: Apple },
 ]
 const more = [
   { href: '/discover', label: 'Discover', icon: Compass },
@@ -57,7 +56,7 @@ export default function Navigation() {
   }, [panel])
 
   return <>
-    {/* Keyboard and screen-reader users reach the page content without tabbing through the five destinations and Account. */}
+    {/* Keyboard and screen-reader users reach the page content without tabbing through the four destinations and Account. */}
     <a className="mea-skip" href="#mea-main" onClick={event => {
       // Never change the URL hash: Discover and other routes use it for their own state.
       event.preventDefault()

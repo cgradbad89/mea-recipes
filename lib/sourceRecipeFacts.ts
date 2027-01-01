@@ -1,14 +1,5 @@
-import type { NutritionMacros, RecipeNutrition } from '@/types/recipe'
-import { servingSizeLabel } from './nutrition'
-
-/**
- * Deterministic facts published in recipe structured data. This is deliberately
- * small: it is used before AI parsing, and only returns nutrition when every
- * macro needed by MEA's durable-total contract is present and unambiguous.
- */
 export interface SourceRecipeFacts {
   imageURL: string
-  nutrition?: RecipeNutrition
   ingredients?: string[]
   instructions?: string[]
   /** A single allowlisted Recipe entity; never cross-combine source arrays. */
@@ -17,15 +8,6 @@ export interface SourceRecipeFacts {
 }
 
 type JsonRecord = Record<string, unknown>
-
-const MACRO_FIELDS = {
-  calories: 'calories',
-  protein_g: 'proteinContent',
-  carbs_g: 'carbohydrateContent',
-  fat_g: 'fatContent',
-  fiber_g: 'fiberContent',
-  sugar_g: 'sugarContent',
-} as const
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -75,21 +57,12 @@ export function recipeEvidenceFromJsonLd(value: unknown): Record<string, unknown
       for (const key of ['name', 'description', 'recipeCuisine', 'recipeCategory', 'prepTime', 'cookTime', 'totalTime']) {
         if (v[key] !== undefined) r[key] = scalar(v[key])
       }
-      // Keep the original array shape so it cannot become a trusted scalar
-      // publisher nutrition multiplier after the bookmarklet serializes it.
       if (v.recipeYield !== undefined) r.recipeYield = Array.isArray(v.recipeYield) ? v.recipeYield.map(scalar) : scalar(v.recipeYield)
       if (v.image !== undefined) r.image = image(v.image)
       if (v.recipeIngredient !== undefined) {
         r.recipeIngredient = Array.isArray(v.recipeIngredient) ? v.recipeIngredient.map(scalar) : null
       }
       if (v.recipeInstructions !== undefined) r.recipeInstructions = method(v.recipeInstructions)
-      if (record(v.nutrition)) {
-        const n: Record<string, unknown> = {}
-        for (const key of ['calories', 'proteinContent', 'carbohydrateContent', 'fatContent', 'fiberContent', 'sugarContent', 'servingSize']) {
-          if (v.nutrition[key] !== undefined) n[key] = scalar(v.nutrition[key])
-        }
-        r.nutrition = n
-      }
       result.push(r)
     }
     if (v['@graph'] !== undefined) result.push(...visit(v['@graph'], depth + 1))
@@ -115,66 +88,6 @@ function instructionRows(value: unknown): string[] | undefined {
   if (value['@type'] === 'HowToSection') return instructionRows(value.itemListElement)
   if (value['@type'] === 'ListItem') return instructionRows(value.item)
   return undefined
-}
-
-function normalizeNumber(value: unknown, kind: 'calories' | 'grams'): number | null {
-  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 && value <= 100_000 ? value : null
-  if (typeof value !== 'string') return null
-  const text = value.trim()
-  const pattern = kind === 'calories'
-    ? /^(\d+(?:\.\d+)?)\s*(?:kcal|cal(?:ories)?)?\s*$/i
-    : /^(\d+(?:\.\d+)?)\s*(?:g|grams?)?\s*$/i
-  const match = text.match(pattern)
-  if (!match) return null
-  const numeric = Number(match[1])
-  return Number.isFinite(numeric) && numeric >= 0 && numeric <= 100_000 ? numeric : null
-}
-
-function normalizeServings(value: unknown): number | null {
-  if (typeof value === 'number') return Number.isFinite(value) && value > 0 && value <= 10_000 ? value : null
-  if (typeof value !== 'string') return null
-  const match = value.trim().match(/^(?:makes?\s+|serves?\s+)?(\d+(?:\.\d+)?)\s*(?:servings?|portions?|people)?\s*$/i)
-  if (!match) return null
-  const servings = Number(match[1])
-  return Number.isFinite(servings) && servings > 0 && servings <= 10_000 ? servings : null
-}
-
-function roundForStorage(key: keyof NutritionMacros, value: number): number {
-  return key === 'calories' ? Math.round(value) : Math.round(value * 10) / 10
-}
-
-/** Convert trusted structured NutritionInformation into MEA's complete recipe contract. */
-export function publisherNutritionFromStructuredData(value: unknown): RecipeNutrition | undefined {
-  if (!isRecord(value)) return undefined
-  const values = {} as NutritionMacros
-  for (const [key, field] of Object.entries(MACRO_FIELDS) as [keyof NutritionMacros, string][]) {
-    const numeric = normalizeNumber(value[field], key === 'calories' ? 'calories' : 'grams')
-    // A missing or malformed field is unknown, never a zero-filled macro.
-    if (numeric === null) return undefined
-    values[key] = roundForStorage(key, numeric)
-  }
-
-  const servings = normalizeServings(value.recipeYield ?? value.servings)
-  // Schema.org nutrition is per serving. Without a reliable count, we cannot
-  // safely create the durable whole-recipe totals MEA requires.
-  if (servings === null) return undefined
-
-  const total = {} as NutritionMacros
-  for (const key of Object.keys(values) as (keyof NutritionMacros)[]) {
-    total[key] = roundForStorage(key, values[key] * servings)
-  }
-  const sourceServingSize = typeof value.servingSize === 'string' && value.servingSize.trim()
-    ? value.servingSize.trim().slice(0, 100)
-    : undefined
-
-  return {
-    ...values,
-    serving_size: sourceServingSize || servingSizeLabel(servings),
-    servings,
-    total,
-    source: 'source_site',
-    confidence: 'high',
-  }
 }
 
 function isUsableImageUrl(value: string): boolean {
@@ -245,16 +158,8 @@ function ogImage(html: string, pageUrl?: string): string {
 export function extractSourceRecipeFacts(html: string, pageUrl?: string): SourceRecipeFacts {
   const recipes = jsonLdBlocks(html).flatMap(recipeEvidenceFromJsonLd)
   let imageURL = ''
-  let nutrition: RecipeNutrition | undefined
   for (const recipe of recipes) {
     if (!imageURL) imageURL = imageFromStructuredValue(recipe.image, pageUrl)
-    if (!nutrition) {
-      const rawNutrition = isRecord(recipe.nutrition) ? {
-        ...recipe.nutrition,
-        recipeYield: recipe.recipeYield,
-      } : undefined
-      nutrition = publisherNutritionFromStructuredData(rawNutrition)
-    }
   }
   const recipe = recipes.length === 1 ? recipes[0] : undefined
   const ingredients = ingredientRows(recipe?.recipeIngredient)
@@ -267,7 +172,6 @@ export function extractSourceRecipeFacts(html: string, pageUrl?: string): Source
   )
   return {
     imageURL: imageURL || microdataImage(html, pageUrl) || ogImage(html, pageUrl),
-    ...(nutrition ? { nutrition } : {}),
     ...(recipe ? { recipe } : {}),
     ...(ingredients ? { ingredients } : {}),
     ...(instructions ? { instructions } : {}),

@@ -16,8 +16,7 @@ import { deleteDoc,
 import { db } from './firebase'
 import { readPublicRecipes } from './publicRecipeCache'
 import { legacyRecipeSlug, slugify } from './utils'
-import type { CookingStepIngredientMap, Recipe, RecipeNutrition } from '@/types/recipe'
-import { perServingFromTotal, servingSizeLabel } from './nutrition'
+import type { CookingStepIngredientMap, Recipe } from '@/types/recipe'
 import { isIngredientSubheader, parseRecipeContent } from './recipeContent'
 import { readCookingMethods, validateCookingMethods, type CookingMethodSuggestion } from './cookingMethods'
 import { isValidCookNotes } from './cookNotes'
@@ -59,10 +58,6 @@ function docToRecipe(id: string, data: DocumentData): Recipe {
       ? data.cookingStepIngredientMap as CookingStepIngredientMap
       : undefined,
     servings: typeof data.servings === 'number' ? data.servings : undefined,
-    // nutrition is written by the backfill; pass it through verbatim if present.
-    nutrition: data.nutrition && typeof data.nutrition === 'object' ? data.nutrition : undefined,
-    nutritionStatus: data.nutritionStatus === 'needs_calc' || data.nutritionStatus === 'computed'
-      ? data.nutritionStatus : undefined,
     // Batch 5.1 — explicit meal-plan default role. Whitelisted here so it loads
     // (docToRecipe silently drops any field not listed).
     defaultRole: data.defaultRole === 'main' || data.defaultRole === 'side' ? data.defaultRole : undefined,
@@ -244,35 +239,6 @@ export async function prepareCookingStepIngredientMap(
 }
 
 /**
- * Correct a recipe's servings and re-derive its per-serving nutrition from the
- * durable whole-recipe `total`. Writes only servings, serving_size, and the
- * per-serving macro fields back onto the shared recipe doc's `nutrition` map —
- * `total`, `source`, `confidence`, and `computed_at` are left untouched.
- *
- * If `total` is missing, servings + serving_size are persisted but per-serving
- * values cannot be recomputed (left as-is). Returns the merged nutrition object
- * for optimistic local state. Uses a deep merge so existing nutrition fields are
- * preserved.
- */
-export async function updateRecipeServings(
-  id: string,
-  servings: number,
-  current: RecipeNutrition,
-): Promise<RecipeNutrition> {
-  const perServing = perServingFromTotal(current.total, servings)
-  const patch: Record<string, unknown> = {
-    servings,
-    serving_size: servingSizeLabel(servings),
-  }
-  if (perServing) Object.assign(patch, perServing)
-
-  await setDoc(doc(db, COLLECTION, id), { nutrition: patch }, { merge: true })
-  invalidateRecipeCache()
-
-  return { ...current, ...patch } as RecipeNutrition
-}
-
-/**
  * Set this recipe's explicit default meal-plan role (main/side) on the SHARED
  * recipe doc — main/side is a property of the dish, so it is shared like the rest
  * of the catalog. Single-field merge write. Does NOT touch any week plan: changing
@@ -284,76 +250,13 @@ export async function setRecipeDefaultRole(id: string, role: 'main' | 'side'): P
   invalidateRecipeCache()
 }
 
-// ─── Auto-nutrition on publish (shared client helper) ────────────────────────
-// The engine lives server-side (lib/nutritionEngine.ts) and must read the recipe
-// doc by id, so a recipe is always written FIRST, then nutrition is computed via
-// the /api/nutrition-lookup route and merged back onto the doc here. Used by the
-// queue publish flow and the Discover "Generate a recipe" save path.
-
-const NUTRITION_TIMEOUT_MS = 20000
-
-/** Persist a computed nutrition object onto the recipe doc (merge). */
-export async function saveRecipeNutrition(id: string, nutrition: RecipeNutrition): Promise<void> {
-  // Stamp computed_at as a real Date → Firestore Timestamp (the API response
-  // serialises it to a string over JSON), matching the backfill's shape.
-  const toStore: RecipeNutrition = { ...nutrition, computed_at: new Date() }
-  await setDoc(doc(db, COLLECTION, id), { nutrition: toStore, nutritionStatus: 'computed' }, { merge: true })
-  invalidateRecipeCache()
-}
-
-/** Flag a recipe as needing manual nutrition calculation (compute failed/timed out). */
-export async function flagNutritionNeedsCalc(id: string): Promise<void> {
-  await setDoc(doc(db, COLLECTION, id), { nutritionStatus: 'needs_calc' }, { merge: true })
-  invalidateRecipeCache()
-}
-
-/**
- * Compute a recipe's nutrition via the shared engine route and persist it.
- *
- * NEVER THROWS and never blocks the caller's publish/save: the network call is
- * wrapped in a ~20s timeout, and on any slowness/error the recipe is flagged
- * `needs_calc` (surfacing the manual retry on the detail page) instead of failing.
- * Returns the stored nutrition on success, or null on failure.
- *
- * Servings handling (default-to-4 + `+default_servings` + low confidence, with
- * the whole-recipe `total` stored as the durable basis) is done inside the engine
- * — see computeRecipeNutrition in lib/nutritionEngine.ts.
- */
-export async function computeAndStoreNutrition(
-  recipeId: string,
-  token: string,
-  timeoutMs: number = NUTRITION_TIMEOUT_MS,
-): Promise<RecipeNutrition | null> {
-  try {
-    const res = await fetch('/api/nutrition-lookup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ type: 'recipe', recipeId }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    if (!res.ok) throw new Error(`nutrition-lookup ${res.status}`)
-    const data = await res.json()
-    const nutrition = data?.nutrition as RecipeNutrition | undefined
-    if (!nutrition) throw new Error('no nutrition in response')
-    await saveRecipeNutrition(recipeId, nutrition)
-    return nutrition
-  } catch (err) {
-    console.error('Nutrition compute failed; flagging for manual calc:', err)
-    try { await flagNutritionNeedsCalc(recipeId) } catch { /* non-fatal */ }
-    return null
-  }
-}
-
 // ─── Cooking Mode mapping generation on publish (Implementation 6) ──────────
-// Mirrors the auto-nutrition pattern directly above: fired after a recipe is
+// Fired after a recipe is
 // already saved, via the trusted `/api/mapping/generate` route (never
 // touches Firestore directly from the client — mapping generation performs
 // paid AI calls and writes shared catalog workflow state, so it stays behind
 // the same admin-verified server boundary as the rest of the Cooking Mode
-// mapping workflow). NEVER THROWS: any failure returns null and is logged,
-// exactly like `computeAndStoreNutrition`, so a caller can run both
-// alongside each other (e.g. via `Promise.allSettled`) without either one's
-// failure affecting the other or the recipe's own already-completed save.
+// mapping workflow). NEVER THROWS: any failure returns null and is logged.
 //
 // Independent, shorter timeout than the route's own `maxDuration` (280s):
 // this call runs inside the user-visible publish flow, so it gives up
@@ -410,8 +313,6 @@ export async function triggerCookingModeMappingGeneration(
 export { SITE_URL, recipeUrl } from './recipeUrl'
 
 // Parse ingredients and steps out of the raw content field.
-// Implementation lives in lib/recipeContent.ts (pure, firebase-free) so the
-// server-side nutrition engine can share it; re-exported here for back-compat.
 export { isIngredientSubheader, parseRecipeContent } from './recipeContent'
 
 export async function deleteRecipe(id: string): Promise<void> {

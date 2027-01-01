@@ -12,7 +12,6 @@ import type { RecipeMeta } from '@/lib/userdata'
 const mocks = vi.hoisted(() => ({
   createRecipe: vi.fn(),
   prepareCookingStepIngredientMap: vi.fn(),
-  computeAndStoreNutrition: vi.fn(),
   triggerCookingModeMappingGeneration: vi.fn(),
   invalidateRecipeCache: vi.fn(),
   getIdToken: vi.fn(),
@@ -73,7 +72,6 @@ vi.mock('@/lib/recipes', async importOriginal => ({
   getCompleteRecipeTime: (await importOriginal<typeof import('@/lib/recipes')>()).getCompleteRecipeTime,
   createRecipe: mocks.createRecipe,
   invalidateRecipeCache: mocks.invalidateRecipeCache,
-  computeAndStoreNutrition: mocks.computeAndStoreNutrition,
   prepareCookingStepIngredientMap: mocks.prepareCookingStepIngredientMap,
   triggerCookingModeMappingGeneration: mocks.triggerCookingModeMappingGeneration,
   getTotalTime: () => ({ minutes: 0, display: '' }),
@@ -132,7 +130,6 @@ beforeEach(() => {
     sourceHash: 'a'.repeat(64),
     steps: [],
   })
-  mocks.computeAndStoreNutrition.mockReset()
   mocks.triggerCookingModeMappingGeneration.mockReset()
   mocks.invalidateRecipeCache.mockReset()
   mocks.getIdToken.mockReset().mockResolvedValue('token')
@@ -183,7 +180,6 @@ describe('Discover recipe title collision', () => {
     await waitFor(() => expect(screen.getByText(/already exists/i)).toBeTruthy())
     expect(screen.getByRole('heading', { name: 'Existing Title' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save to My Recipes' })).toBeTruthy()
-    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
     expect(mocks.triggerCookingModeMappingGeneration).not.toHaveBeenCalled()
     expect(mocks.refetchRecipes).not.toHaveBeenCalled()
   })
@@ -2368,7 +2364,7 @@ describe('Discover views and owner boundaries', () => {
 
   it('commits once with a changed category and methods even when enrichment fails', async () => {
     mocks.createRecipe.mockResolvedValueOnce('shared')
-    mocks.computeAndStoreNutrition.mockRejectedValueOnce(Error('unavailable'))
+    mocks.triggerCookingModeMappingGeneration.mockRejectedValueOnce(Error('unavailable'))
     await generate()
     change(screen.getByLabelText('Category'), 'Sides')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Grill' }))
@@ -2397,7 +2393,6 @@ describe('Discover views and owner boundaries', () => {
     click('Save to my recipes')
     await screen.findByText(/already exists/)
     expect(screen.getByText('Cook the pasta.')).toBeTruthy()
-    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
     expect(mocks.addRecipeToWeekPlan).not.toHaveBeenCalled()
   })
 

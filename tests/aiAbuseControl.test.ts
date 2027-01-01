@@ -116,7 +116,7 @@ describe('distributed AI usage control', () => {
     expect(aiUsageClassForFeature('cooking-mode-mapping-reviewer-a')).toBe('admin-batch')
     expect(AI_USAGE_PROFILES['admin-batch'].deadlineMs).toBe(240_000)
 
-    const explicitlyBatched = await acquireAIUsageLease('user-b', 'nutrition-food-estimate', {
+    const explicitlyBatched = await acquireAIUsageLease('user-b', 'recipe-ingest', {
       db: memoryDb as never,
       nowMs: baseNow,
       leaseId: 'explicit-admin-batch',
@@ -212,4 +212,38 @@ describe('distributed AI usage control', () => {
       code: 'ai-request-limited',
     })
   })
+})
+
+describe('stored usage compatibility', () => {
+  async function seed(usageClass: string, expiresAtMs: unknown) {
+    await acquireAIUsageLease('member', 'recipe-assistant', { nowMs: baseNow, leaseId: 'keep' })
+    const [state] = memoryDb.documents.values()
+    Object.assign(state.leases as object, { previous: { usageClass, expiresAtMs } })
+    Object.assign(state.classes as object, {
+      nutrition: { dailyCount: 8, windowStartMs: baseNow, windowCount: 2 },
+    })
+    state.totalDailyCount = 9
+  }
+
+  it.each([-1, 60_000])('drops a legacy nutrition lease with expiry offset %i before ingest', async offset => {
+    await seed('nutrition', baseNow + offset)
+    const lease = await acquireAIUsageLease('member', 'recipe-ingest', { nowMs: baseNow, leaseId: 'new' })
+    expect(lease.usageClass).toBe('generation')
+    const [state] = memoryDb.documents.values()
+    expect(state.totalDailyCount).toBe(10)
+    expect(state.leases).toEqual({
+      keep: expect.objectContaining({ usageClass: 'assistant' }),
+      new: expect.objectContaining({ usageClass: 'generation' }),
+    })
+    expect(state.classes).toMatchObject({ assistant: { dailyCount: 1 }, generation: { dailyCount: 1 } })
+    expect(state.classes).not.toHaveProperty('nutrition')
+    expect(AI_USAGE_PROFILES).not.toHaveProperty('nutrition')
+  })
+
+  it.each([['unknown', baseNow - 1], ['nutrition', -1], ['nutrition', 'bad'], ['generation', null]] as const)(
+    'rejects invalid lease %s / %s before pruning', async (name, expiry) => {
+      await seed(name, expiry)
+      await expect(acquireAIUsageLease('member', 'recipe-ingest', { nowMs: baseNow }))
+        .rejects.toMatchObject({ reason: 'invalid_state' })
+    })
 })

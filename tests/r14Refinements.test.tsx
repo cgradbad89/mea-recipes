@@ -19,7 +19,6 @@ vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
   metas: {}, metasError: '', refetchMetas: vi.fn(), recipes: [], recipesError: '', refetchRecipes: vi.fn(),
 }) }))
 vi.mock('@/lib/userdata', () => ({ saveRecipeMeta: vi.fn() }))
-vi.mock('@/lib/recipes', () => ({ updateRecipeServings: vi.fn() }))
 
 import Navigation from '@/components/Navigation'
 import HistoryPage from '@/app/history/page'

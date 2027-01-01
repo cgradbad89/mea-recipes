@@ -1,6 +1,6 @@
 import type { QueuedRecipe } from '@/lib/queue'
 
-// Original synthetic cookbook-style fixture; no publisher text or nutrition.
+// Original synthetic cookbook-style fixture; no publisher text.
 export const manualRecipeFixture: QueuedRecipe = {
   title: 'Orchard Paprika Pressure Braise', cuisine: 'american', category: 'Beef & Pork',
   servings: '4', prepTime: '', cookTime: '', imageURL: '',

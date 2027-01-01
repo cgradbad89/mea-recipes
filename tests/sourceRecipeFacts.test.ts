@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { extractSourceRecipeFacts, normalizeRecipeImageUrl, publisherNutritionFromStructuredData } from '@/lib/sourceRecipeFacts'
+import { extractSourceRecipeFacts, normalizeRecipeImageUrl } from '@/lib/sourceRecipeFacts'
 import { numericServings } from '@/lib/recipeServings'
-
-const completeNutrition = {
-  calories: '500 calories',
-  proteinContent: '30 g',
-  carbohydrateContent: '40 grams',
-  fatContent: '22 g',
-  fiberContent: '5 g',
-  sugarContent: '8 g',
-}
 
 function recipeJson(recipe: Record<string, unknown>) {
   return `<script type="application/ld+json">${JSON.stringify(recipe)}</script>`
@@ -48,45 +39,25 @@ describe('source recipe facts', () => {
     expect(normalizeRecipeImageUrl('https://cdn.example/assets/site-logo.png')).toBe('')
   })
 
-  it('parses complete publisher nutrition into per-serving values and durable totals', () => {
-    const nutrition = publisherNutritionFromStructuredData({ ...completeNutrition, recipeYield: '4 servings', servingSize: '1 bowl' })
-    expect(nutrition).toEqual(expect.objectContaining({
-      calories: 500, protein_g: 30, carbs_g: 40, fat_g: 22, fiber_g: 5, sugar_g: 8,
-      servings: 4, serving_size: '1 bowl', source: 'source_site', confidence: 'high',
-      total: { calories: 2000, protein_g: 120, carbs_g: 160, fat_g: 88, fiber_g: 20, sugar_g: 32 },
-    }))
-  })
-
-  it('does not turn missing publisher macros into zero', () => {
-    const { fiberContent: _missing, ...partial } = completeNutrition
-    expect(publisherNutritionFromStructuredData({ ...partial, recipeYield: 4 })).toBeUndefined()
-  })
-
-  it('rejects ambiguous nutrition strings or a missing serving count', () => {
-    expect(publisherNutritionFromStructuredData({ ...completeNutrition, calories: 'about 500 calories', recipeYield: 4 })).toBeUndefined()
-    expect(publisherNutritionFromStructuredData(completeNutrition)).toBeUndefined()
-  })
 
   it.each([
     { recipeYield: '8-10 servings' },
     { recipeYield: ['8', '8-10 servings'] },
     { recipeYield: ['a crowd', '8–10', '12 people'] },
-  ])('accepts the draft yield but keeps publisher nutrition ineligible for $recipeYield', ({ recipeYield }) => {
-    const facts = extractSourceRecipeFacts(recipeJson({ '@type': 'Recipe', recipeYield, nutrition: completeNutrition }))
+  ])('preserves the draft yield for $recipeYield', ({ recipeYield }) => {
+    const facts = extractSourceRecipeFacts(recipeJson({ '@type': 'Recipe', recipeYield }))
     expect(facts.recipe?.recipeYield).toEqual(recipeYield)
     expect(numericServings(facts.recipe?.recipeYield)).toBe(8)
-    expect(facts.nutrition).toBeUndefined()
-    expect(publisherNutritionFromStructuredData({ ...completeNutrition, recipeYield })).toBeUndefined()
   })
 
   it('handles multiple JSON-LD blocks and @graph while tolerating malformed metadata', () => {
     const html = [
       '<script type="application/ld+json">{invalid</script>',
-      recipeJson({ '@graph': [{ '@type': 'WebSite' }, { '@type': ['Thing', 'Recipe'], image: { url: 'https://cdn.example/graph.jpg' }, nutrition: completeNutrition, recipeYield: '2 servings' }] }),
+      recipeJson({ '@graph': [{ '@type': 'WebSite' }, { '@type': ['Thing', 'Recipe'], image: { url: 'https://cdn.example/graph.jpg' }, recipeYield: '2 servings' }] }),
     ].join('')
     const facts = extractSourceRecipeFacts(html)
     expect(facts.imageURL).toBe('https://cdn.example/graph.jpg')
-    expect(facts.nutrition).toEqual(expect.objectContaining({ servings: 2, total: expect.objectContaining({ calories: 1000 }) }))
+    expect(numericServings(facts.recipe?.recipeYield)).toBe(2)
   })
 })
 

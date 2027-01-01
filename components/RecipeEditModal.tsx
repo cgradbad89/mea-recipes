@@ -3,10 +3,8 @@
 import { useId, useState, useEffect, useMemo, useRef } from 'react'
 import { X, Save, RotateCcw, Loader2, Check } from 'lucide-react'
 import { saveRecipeMeta } from '@/lib/userdata'
-import { updateRecipeServings } from '@/lib/recipes'
-import { NUTRIENTS, formatNutrient, perServingFromTotal, servingSizeLabel } from '@/lib/nutrition'
 import { useAuth } from '@/lib/AuthContext'
-import type { Recipe, RecipeNutrition } from '@/types/recipe'
+import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 import { parseRecipeContent } from '@/lib/recipeContent'
 import { readCookingMethods, resolveCookingMethods, sameCookingMethodInstructions, type CookingMethod } from '@/lib/cookingMethods'
@@ -22,10 +20,9 @@ interface Props {
   meta: RecipeMeta | null
   onClose: () => void
   onSaved: (updatedMeta: RecipeMeta) => void | Promise<void>
-  onNutritionSaved?: (nutrition: RecipeNutrition) => void
 }
 
-export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutritionSaved }: Props) {
+export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Props) {
   const { user } = useAuth()
   const overrides = meta?.overrides || {}
   // Stable, instance-unique IDs bind each visible label, instruction and message to
@@ -34,22 +31,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const fieldId = (name: string) => `${uid}-${name}`
   const titleId = fieldId('dialog-title')
   const scopeId = fieldId('scope')
-
-  // ─── Nutrition / servings ────────────────────────────────────────────────
-  const nutrition = recipe.nutrition
-  const hasNutrition = !!nutrition
-  const hasTotal = !!nutrition?.total
-  const initServings = nutrition?.servings
-  const [servingsInput, setServingsInput] = useState(
-    initServings != null ? String(initServings) : '',
-  )
-  const parsedServings = Number(servingsInput)
-  const servingsValid = servingsInput.trim() !== '' && Number.isFinite(parsedServings) && parsedServings > 0
-  const servingsInvalid = servingsInput.trim() !== '' && !servingsValid
-  // Live per-serving preview, recomputed from the durable whole-recipe total.
-  const previewPerServing = hasTotal && servingsValid
-    ? perServingFromTotal(nutrition!.total, parsedServings)
-    : null
 
   const [title, setTitle] = useState(overrides.title || recipe.title)
   const [cuisine, setCuisine] = useState(overrides.cuisine || recipe.cuisine)
@@ -97,7 +78,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const [savedFields, setSavedFields] = useState({
     title, cuisine, category: initialDisplayCategory, content, imageURL, prepTime, cookTime,
   })
-  const [savedServings, setSavedServings] = useState(initServings)
   const initTitle = savedFields.title
   const initCuisine = savedFields.cuisine
   const initContent = savedFields.content
@@ -109,7 +89,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
   const cookingMethodsChanged = JSON.stringify(cookingMethods) !== JSON.stringify(savedCookingMethods)
   const isDirty = title !== initTitle || cuisine !== initCuisine || categoryChanged || cookingMethodsChanged ||
     content !== initContent || imageURL !== initImageURL || prepTime !== initPrepTime ||
-    cookTime !== initCookTime || (servingsValid && parsedServings !== savedServings)
+    cookTime !== initCookTime
 
   // Auto-reset confirmReset after 3 seconds
   useEffect(() => {
@@ -123,7 +103,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
     setSaving(true)
     setSaveError('')
     // Only changed controls belong in the patch. Keep own undefined values as
-    // explicit field clears; omit untouched siblings, including personal servings.
+    // explicit field clears; omit untouched siblings.
     // The category's initial display may be a read-time legacy normalization, so
     // opening the modal or changing another control must not persist that value.
     const overridePatch: NonNullable<RecipeMeta['overrides']> = {}
@@ -141,24 +121,17 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
       overridePatch[key] = value !== sharedValue ? value : undefined
     }
     if (cookingMethodsChanged) overridePatch.cookingMethods = cookingMethods
-    let stage: 'private' | 'shared' | 'readback' = 'private'
+    let stage: 'private' | 'readback' = 'private'
     try {
       if (!privateSaved || Object.keys(overridePatch).length > 0) {
         await saveRecipeMeta(user.uid, recipe.id, { overrides: overridePatch })
         // Advance the baseline only after persistence. A retry sends new deltas,
-        // never a previous override map or snapshot notes/ratings/servings.
+        // never a previous override map or snapshot notes/ratings.
         setPrivateSaved(true)
         savedIntentRef.current = { ...savedIntentRef.current, ...overridePatch }
         setSavedFields({ title, cuisine, category, content, imageURL, prepTime, cookTime })
         setSavedCookingMethods(cookingMethods)
         setReviewedMethodInstructions(methodInstructions)
-      }
-      stage = 'shared'
-      if (hasNutrition && servingsValid && parsedServings !== savedServings) {
-        const updatedNutrition = await updateRecipeServings(recipe.id, parsedServings, nutrition!)
-        setSavedServings(parsedServings)
-        stage = 'readback'
-        onNutritionSaved?.(updatedNutrition)
       }
       stage = 'readback'
       const currentMeta = latestMetaRef.current
@@ -172,9 +145,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
     } catch {
       setSaveError(stage === 'private'
         ? 'Couldn’t save your recipe edits. Please try again.'
-        : stage === 'shared'
-          ? 'Recipe edits were saved, but the shared servings update failed. Please try again.'
-          : 'Saved, but couldn’t refresh the latest recipe data. Please try again.')
+        : 'Saved, but couldn’t refresh the latest recipe data. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -210,7 +181,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
         setImageURL(recipe.imageURL || '')
         setPrepTime(recipe.prepTime || '')
         setCookTime(recipe.cookTime || '')
-        setServingsInput(initServings != null ? String(initServings) : '')
       }
       await onSaved({ ...latestMetaRef.current, overrides: undefined })
       onClose()
@@ -229,7 +199,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
     onClose()
   }
 
-  const hasOverrides = meta?.overrides && Object.keys(meta.overrides).length > 0
+  const hasOverrides = meta?.overrides && Object.keys(meta.overrides).some(key => key !== 'servings')
 
   return (
     <div className="recipe-editor-layer fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 animate-fade-in">
@@ -301,73 +271,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved, onNutr
               <input id={fieldId('cook')} aria-describedby={scopeId} value={cookTime} onChange={e => setCookTime(e.target.value)} className="input-field" placeholder="e.g. 30 min" />
             </div>
           </div>
-
-          {/* Nutrition — SHARED recipe-default servings (corrects a genuinely wrong
-              stored default for everyone). Distinct from the personal "Your serving
-              size" control on the detail page, which only affects this user. */}
-          {hasNutrition && (
-            <div className="border-t border-border pt-4">
-              <label htmlFor={fieldId('servings')} className="text-faint text-xs font-body uppercase tracking-widest mb-1.5 block">
-                Recipe default servings · shared
-              </label>
-              <p id={fieldId('servings-help')} className="text-faint/80 text-[11px] font-body mb-2 -mt-0.5">
-                Corrects the recipe&apos;s real default for everyone. To change just your
-                own per-serving view, use “Your nutrition yield” on the recipe page.
-              </p>
-              <div className="flex items-center gap-3">
-                <input
-                  id={fieldId('servings')}
-                  type="number"
-                  min={1}
-                  step={1}
-                  inputMode="numeric"
-                  value={servingsInput}
-                  aria-describedby={[fieldId('servings-help'), servingsInvalid && fieldId('servings-error'),
-                    !hasTotal && fieldId('servings-total')].filter(Boolean).join(' ')}
-                  aria-invalid={servingsInvalid || undefined}
-                  onChange={e => setServingsInput(e.target.value)}
-                  className="input-field w-32"
-                  placeholder="e.g. 4"
-                />
-                {servingsValid && (
-                  <span className="text-faint text-xs font-body">{servingSizeLabel(parsedServings)}</span>
-                )}
-              </div>
-              {servingsInvalid && (
-                <p id={fieldId('servings-error')} className="text-red-400 text-xs font-body mt-2">
-                  Enter a servings count above 0, or clear the field to leave it unchanged.
-                </p>
-              )}
-
-              {!hasTotal && (
-                <p id={fieldId('servings-total')} className="text-amber/70 text-xs font-body mt-2">
-                  No whole-recipe total stored — saving updates the servings count, but per-serving
-                  values can&apos;t be recomputed.
-                </p>
-              )}
-
-              {previewPerServing && (
-                <div className="mt-3">
-                  <p className="text-faint text-[11px] font-body uppercase tracking-wide mb-2">
-                    Per-serving preview
-                  </p>
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                    {NUTRIENTS.map(({ key, label, unit }) => (
-                      <div key={key} className="text-center bg-card border border-border rounded-lg py-2">
-                        <p className="font-display text-lg text-cream font-light leading-none">
-                          {formatNutrient(key, previewPerServing[key])}
-                          {unit && <span className="text-xs text-faint ml-0.5">{unit}</span>}
-                        </p>
-                        <p className="text-faint text-[10px] font-body uppercase tracking-wide mt-1">
-                          {label}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Content */}
           <div>

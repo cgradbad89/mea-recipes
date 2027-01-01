@@ -56,12 +56,11 @@ vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
 vi.mock('@/lib/recipes', async original => ({
   ...await original<typeof import('@/lib/recipes')>(), getRecipeById: mock.get,
 }))
-vi.mock('@/lib/consumptionLog', () => ({ logCookEvent: mock.mark }))
+vi.mock('@/lib/cookEvents', () => ({ logCookEvent: mock.mark }))
 vi.mock('@/lib/userdata', async original => ({
   ...await original<typeof import('@/lib/userdata')>(), saveRecipeMeta: mock.save, getRecipeMeta: mock.meta,
   subscribeWeekPlan: vi.fn(() => vi.fn()),
 }))
-vi.mock('@/components/NutritionSection', () => ({ default: () => null }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 
 let state: CookingSessionState
@@ -434,36 +433,36 @@ it('connects both dishes, step AI, private notes, hidden timers, listing Resume 
   expect(mock.mark).not.toHaveBeenCalled()
 })
 
-it('freezes the reviewed amount, protects double clicks and skips an unselected dish', async () => {
+it('protects double clicks and skips an unselected dish', async () => {
   await launch()
   click('Finish cooking')
   fireEvent.click(screen.getByRole('checkbox', { name: chicken.title }))
-  const label = 'Servings eaten · Jasmine Rice'
-  change(label, '0')
+  const selectRice = screen.getByRole('checkbox', { name: rice.title })
+  fireEvent.click(selectRice)
   expect(button('Mark cooked').disabled).toBe(true)
-  change(label, '1.5')
+  fireEvent.click(selectRice)
   const submit = button('Mark cooked')
   fireEvent.click(submit)
   fireEvent.click(submit)
   await screen.findByText('Saved')
   expect(mock.mark).toHaveBeenCalledOnce()
-  expect(mock.mark).toHaveBeenCalledWith('A', expect.objectContaining({ recipeId: 'rice', servingsEaten: 1.5, role: 'side' }))
+  expect(mock.mark).toHaveBeenCalledWith('A', expect.objectContaining({ recipeId: 'rice', role: 'side' }))
   expect(stored().dishes[1].occurredAt).toBeNull()
 })
 it.each([0, 1])('locks successes and retries only failed slot %i after midnight', async slot => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 11, 20, 23, 59).getTime())
   mock.mark.mockImplementation(async (_, input) => {
-    if (input.recipeId === (slot ? 'chicken' : 'rice')) throw { code: slot ? 'permission-denied' : 'cook-event-nutrition-unavailable' }
+    if (input.recipeId === (slot ? 'chicken' : 'rice')) throw { code: slot ? 'permission-denied' : 'unavailable' }
   })
   await launch()
   click('Finish cooking')
   click('Mark cooked')
-  await screen.findByText(slot ? /Permission denied/ : /Nutrition is unavailable/)
+  await screen.findByText(slot ? /Permission denied/ : /Save unconfirmed/)
   expect(stored().dishes.map(d => d.saved)).toEqual([!!slot, !slot])
   const original = stored().dishes[slot].occurredAt
   expect(original).toBe(Date.now())
   now.mockReturnValue(new Date(2026, 11, 21, 0, 5).getTime())
-  mock.mark.mockResolvedValue({ duplicate: true })
+  mock.mark.mockResolvedValue(undefined)
   click('Retry unsaved dish')
   await screen.findByText('Done')
   expect(mock.mark.mock.calls.map(([uid, submission]) => [uid, submission.recipeId, submission.occurredAt.getTime()]))
@@ -494,17 +493,17 @@ it('states complete, partial and unsaved outcomes distinctly and keeps the actio
   expect(sheet.querySelector('.cook-outcome')!.getAttribute('data-outcome')).toBe('complete')
   expect(button('Done').getAttribute('aria-describedby')).toBe(sheet.querySelector('.cook-outcome')!.id)
 })
-it('ties each dish’s failure to its own servings field and returns focus to retry', async () => {
+it('ties each dish’s failure to its own checkbox and returns focus to retry', async () => {
   mock.mark.mockImplementation(async (_, input) => { if (input.recipeId === 'rice') throw { code: 'permission-denied' } })
   await launch()
   click('Finish cooking')
   click('Mark cooked')
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toMatch(/Permission denied/)
-  const failed = screen.getByLabelText<HTMLInputElement>('Servings eaten · Jasmine Rice')
+  const failed = screen.getByRole<HTMLInputElement>('checkbox', { name: rice.title })
   expect(failed.getAttribute('aria-describedby')).toBe(alert.id)
   expect(failed.getAttribute('aria-invalid')).toBe('true')
-  expect(screen.queryByLabelText('Servings eaten · Thai Basil Chicken')).toBeNull()
+  expect(screen.getByRole('checkbox', { name: chicken.title }).closest('fieldset')!.disabled).toBe(true)
   await waitFor(() => expect(document.activeElement).toBe(button('Retry unsaved dish')))
   // The sheet stays open with recovery information until the cook chooses to leave.
   expect(screen.getByRole('dialog', { name: 'Dinner’s ready' })).toBeTruthy()
@@ -697,9 +696,8 @@ it('restores an uncertain occurrence without replaying the request', async () =>
   await screen.findByRole('dialog', { name: 'Cooking mode' })
   click('Finish cooking')
   expect(mock.mark).toHaveBeenCalledTimes(2)
-  expect(screen.getByText(`Save unconfirmed. Recheck servings before retrying for ${formatScheduleTimestamp(original!)}.`)).toBeTruthy()
-  expect(button('Retry unsaved dish').disabled).toBe(true)
-  change('Servings eaten · Jasmine Rice', '1')
+  expect(screen.getByText(`Save unconfirmed. Retry for ${formatScheduleTimestamp(original!)}.`)).toBeTruthy()
+  expect(button('Retry unsaved dish').disabled).toBe(false)
   click('Retry unsaved dish')
   await screen.findByText('Done')
   expect(mock.mark.mock.calls.map(([uid, submission]) => [uid, submission.recipeId]))
@@ -794,10 +792,9 @@ describe('disposable Firestore transaction readback', () => {
       }
     } finally { await emulator?.stop() }
   }, 15_000)
-  it('reads two separate log documents and one preserved plan, including a duplicate retry', async () => {
-    const actual = await vi.importActual<typeof import('@/lib/consumptionLog')>('@/lib/consumptionLog')
+  it('reads two marks in one preserved plan, including a duplicate retry', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/cookEvents')>('@/lib/cookEvents')
     mock.mark.mockImplementation(actual.logCookEvent)
-    const total = { calories: 800, protein_g: 10, carbs_g: 150, fat_g: 4, fiber_g: 6, sugar_g: 1 }
     const weekID = weekIDFromDate(new Date())
     const plans = collection(mock.db!, 'users/A/pantry/root/weekPlans')
     const logs = collection(mock.db!, 'users/A/nutrition/root/log')
@@ -805,23 +802,17 @@ describe('disposable Firestore transaction readback', () => {
     await setDoc(doc(plans, weekID), { weekID, plannedRecipeIDs, cookedRecipeIDs: ['legacy'] })
     const original = recipes.slice()
     try {
-      for (const [i, recipe] of original.entries()) recipes[i] = { ...recipe, nutrition: { total, servings: 4 } as Recipe['nutrition'] }
-      mock.metas = { rice: { overrides: { servings: 2 } } }
+      for (const [i, recipe] of original.entries()) recipes[i] = { ...recipe, servings: 4 }
+      mock.metas = { rice: { overrides: { servings: 2 } as RecipeMeta['overrides'] } }
       await launch()
       click('Finish cooking')
       expect((await getDocsFromServer(logs)).empty).toBe(true)
-      change('Servings eaten · Thai Basil Chicken', '2')
       click('Mark cooked')
       // Two real emulator transactions: allow for load when the whole suite runs in parallel.
       await screen.findByText('Done', undefined, { timeout: 8000 })
       expect(mock.mark).toHaveBeenCalledTimes(2)
-      expect(await actual.logCookEvent('A', { ...mock.mark.mock.calls[0][1], servingsEaten: 5 })).toMatchObject({ duplicate: true })
-      const entries = await getDocsFromServer(logs)
-      expect(entries.size).toBe(2)
-      expect(entries.docs.map(d => d.data())).toEqual(expect.arrayContaining([
-        expect.objectContaining({ recipe_id: 'rice', servings_eaten: 1, nutrition: expect.objectContaining({ calories: 400 }) }),
-        expect.objectContaining({ recipe_id: 'chicken', servings_eaten: 2, nutrition: expect.objectContaining({ calories: 400 }) }),
-      ]))
+      await actual.logCookEvent('A', mock.mark.mock.calls[0][1])
+      expect((await getDocsFromServer(logs)).empty).toBe(true)
       const plan = (await getDocsFromServer(plans)).docs[0]
       expect(plan.id).toBe(weekID)
       expect(plan.data()).toMatchObject({ plannedRecipeIDs: [...plannedRecipeIDs, { recipeID: 'chicken', day: null, role: 'main' }],

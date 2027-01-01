@@ -193,7 +193,6 @@ export default function QueuePage() {
           servings: data.servings || '',
           prepTime: data.prepTime || '',
           cookTime: data.cookTime || '',
-          ...(data.sourceNutrition ? { sourceNutrition: data.sourceNutrition } : {}),
           ...(data.suggestedCookingMethods ? { suggestedCookingMethods: data.suggestedCookingMethods } : {}),
           ingredients: data.ingredients || [],
           instructions: data.instructions || [],

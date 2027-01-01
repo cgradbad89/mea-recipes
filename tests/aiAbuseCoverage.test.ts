@@ -11,9 +11,6 @@ const AI_ROUTE_BOUNDARIES = [
   'app/api/plan-suggestions/route.ts',
   'app/api/recommendations/route.ts',
   'app/api/recipe-assistant/route.ts',
-  'app/api/nutrition-lookup/route.ts',
-  'app/api/nutrition-revalidate/route.ts',
-  'app/api/nutrition-canonical-dryrun/route.ts',
   'app/api/cooking-step-map/route.ts',
   'app/api/mapping/generate/route.ts',
 ] as const
@@ -27,20 +24,6 @@ describe('AI abuse-control coverage inventory', () => {
     const contents = source(path)
     expect(contents).toMatch(/verify(?:Admin|Auth)Token\(req\)/)
     expect(contents).toContain('aiAbuseControlResponse')
-  })
-
-  it('threads the verified user through every nutrition fallback entry point', () => {
-    const lookup = source('app/api/nutrition-lookup/route.ts')
-    const revalidate = source('app/api/nutrition-revalidate/route.ts')
-    const canonical = source('app/api/nutrition-canonical-dryrun/route.ts')
-    const engine = source('lib/nutritionEngine.ts')
-
-    expect(lookup).toContain('lookupFoodByName(body.name, uid)')
-    expect(lookup).toMatch(/computeRecipeNutrition\(body\.recipeId,\s*\{\s*userId: uid,/)
-    expect(revalidate).toContain("aiUsageClass: 'admin-batch'")
-    expect(canonical).toContain("aiUsageClass: 'admin-batch'")
-    expect(engine).toMatch(/generateAIObject\(\{[\s\S]*?userId,[\s\S]*?usageClass,/)
-    expect(engine).toContain('if (isAIAbuseControlError(error)) throw error')
   })
 
   it('keeps the paid Gateway import behind the centralized helper', () => {

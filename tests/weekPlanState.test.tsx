@@ -74,11 +74,10 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'recipe-a' }), useRouter: () => ({ back: vi.fn(), push: vi.fn() }),
 }))
 vi.mock('@/lib/googleCalendar', () => ({ runCalendarPush: vi.fn() }))
-vi.mock('@/lib/consumptionLog', () => ({
-  logCookEvent: vi.fn(), undoCookEvent: vi.fn(), getTodayCookEventForRecipe: vi.fn(),
+vi.mock('@/lib/cookEvents', () => ({
+  logCookEvent: vi.fn(), undoCookEvent: vi.fn(),
 }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => <div />, getCategoryIcon: () => null }))
-vi.mock('@/components/NutritionSection', () => ({ default: () => null }))
 vi.mock('@/components/CookingMode', () => ({ default: () => null }))
 vi.mock('@/components/SignInOptions', () => ({ default: () => <div>Sign-in options</div> }))
 

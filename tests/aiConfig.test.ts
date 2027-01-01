@@ -6,7 +6,6 @@ import {
   AI_IMAGE_PROVENANCE,
   AI_MODEL,
   AI_PROMPT_VERSION,
-  AI_PROVENANCE,
   AI_PROVIDER,
   COOKING_STEP_MAPPING_PROMPT_VERSION,
   aiCacheKey,
@@ -42,13 +41,5 @@ describe('AI configuration', () => {
     expect(currentKey).not.toBe(legacyKey)
     expect(currentKey).toContain(AI_CACHE_ID)
     expect(currentKey).toContain('user-123')
-  })
-
-  it('exports stable nutrition provenance fields', () => {
-    expect(AI_PROVENANCE).toEqual({
-      provider: 'vercel-ai-gateway',
-      model: 'openai/gpt-5.6-luna',
-      prompt_version: 'v2',
-    })
   })
 })

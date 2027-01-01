@@ -256,7 +256,7 @@ describe('Cooking Mode mapping cutover', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
     fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
-    await waitFor(() => expect(onMarkCooked).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(onMarkCooked).toHaveBeenCalledWith())
     expect(baseProps.onClose).toHaveBeenCalledOnce()
   })
 
@@ -289,43 +289,30 @@ describe('Cooking Mode mapping cutover', () => {
     const actions = sheet.querySelector('.cook-actions')!
     expect(sheet.classList.contains('cook-finish')).toBe(true)
     expect(body.contains(actions)).toBe(false)
-    expect(body.textContent).toContain('Servings eaten')
+    expect(body.textContent).not.toContain('Servings eaten')
     for (const name of ['Keep cooking', 'Finish without saving', 'Mark cooked']) {
       expect(within(actions as HTMLElement).getByRole('button', { name })).toBeTruthy()
     }
   })
 
-  it('keeps a failed save on the sheet, ties the message to the field and action, and refocuses retry', async () => {
+  it('keeps a failed save on the sheet, ties the message to the action, and refocuses retry', async () => {
     const onMarkCooked = vi.fn()
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(undefined)
     render(<CookingMode {...baseProps} ingredients={['salt']} instructions={['Add salt.']} onMarkCooked={onMarkCooked} />)
     fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
-    fireEvent.change(screen.getByLabelText('Servings eaten'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe('Couldn’t save. Check your connection and try again.')
-    expect(screen.getByLabelText('Servings eaten').getAttribute('aria-describedby')).toBe(alert.id)
-    expect(screen.getByLabelText('Servings eaten').getAttribute('aria-invalid')).toBe('true')
     const retry = screen.getByRole('button', { name: 'Mark cooked' })
     expect(retry.getAttribute('aria-describedby')).toBe(alert.id)
     await waitFor(() => expect(document.activeElement).toBe(retry))
     // Recovery information is still on screen, the session was not ended and the entry is kept.
     expect(baseProps.onClose).not.toHaveBeenCalled()
-    expect((screen.getByLabelText('Servings eaten') as HTMLInputElement).value).toBe('2')
     fireEvent.click(retry)
     await waitFor(() => expect(baseProps.onClose).toHaveBeenCalledOnce())
     expect(onMarkCooked).toHaveBeenCalledTimes(2)
-    expect(onMarkCooked).toHaveBeenLastCalledWith(2)
-  })
-
-  it('distinguishes an unavailable-nutrition failure from a connection failure', async () => {
-    const onMarkCooked = vi.fn().mockRejectedValue({ code: 'cook-event-nutrition-unavailable' })
-    render(<CookingMode {...baseProps} ingredients={['salt']} instructions={['Add salt.']} onMarkCooked={onMarkCooked} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Finish cooking' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/^Nutrition is unavailable/)
-    expect(screen.getByRole('button', { name: 'Finish without saving' })).toBeTruthy()
+    expect(onMarkCooked).toHaveBeenLastCalledWith()
   })
 })
 

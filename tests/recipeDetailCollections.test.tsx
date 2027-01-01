@@ -25,8 +25,6 @@ vi.mock('@/lib/userdata', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/userdata')>(),
   saveRecipeMeta: mocks.save, addRecipeIngredientsToGrocery: mocks.grocery,
 }))
-vi.mock('@/components/NutritionSection', () => ({ default: ({ overrideServings }: { overrideServings?: number }) =>
-  <span>Nutrition divisor {overrideServings}</span> }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => null }))
 import RecipeDetailPage from '@/app/recipes/[id]/page'
 
@@ -208,12 +206,12 @@ it('does not number or check group headings, and distinguishes identical ingredi
   expect(screen.getAllByRole<HTMLInputElement>('checkbox').every(box => !box.checked)).toBe(true)
 })
 
-it('previews exact fractions from original amounts without changing grocery or nutrition', async () => {
-  mocks.metas = { sample: { overrides: { servings: 8 } } }
+it('previews exact fractions from original amounts without changing grocery or using legacy servings', async () => {
+  mocks.metas = { sample: { overrides: { servings: 8 } as RecipeMeta['overrides'] } }
   await detail({ content: lines, servings: 4 })
   fireEvent.click(button('Increase cooking portions'))
   expect(screen.getByText('1 7/8 cups water')).toBeTruthy()
-  expect(screen.getByText('Nutrition divisor 8')).toBeTruthy()
+  expect(screen.queryByText(/^edited$/i)).toBeNull()
   fireEvent.click(button('Add all to grocery'))
   await screen.findByText(/Added 3 ingredients/)
   expect(mocks.grocery).toHaveBeenCalledWith('cook', 'sample', ['For the sauce:', '1 1/2 cups water', '2 tbsp oil', '2 tbsp oil'])
@@ -230,7 +228,7 @@ it.each(['1–2 cups water', '1 (14 oz) can tomatoes', 'Salt to taste'])('preser
 })
 
 it('never infers an original yield from assumed nutrition', async () => {
-  await detail({ content: lines, nutrition: { servings: 4, source: 'usda+default_servings' } as Recipe['nutrition'] })
+  await detail({ content: lines, nutrition: { servings: 4, source: 'usda+default_servings' } } as Partial<Recipe>)
   expect(screen.queryByText(/Cook for/)).toBeNull()
 })
 

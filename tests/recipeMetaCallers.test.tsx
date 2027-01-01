@@ -26,8 +26,7 @@ const mocks = vi.hoisted(() => ({
   },
   meta: null as RecipeMeta | null,
   saveRecipeMeta: vi.fn(), refetchMetas: vi.fn().mockResolvedValue(undefined),
-  updateRecipeServings: vi.fn(), metasError: null as string | null,
-  setServingsOverride: vi.fn(),
+  metasError: null as string | null,
 }))
 vi.mock('@/lib/firebase', () => ({ get db() { return mocks.db } }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
@@ -45,7 +44,6 @@ vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
 vi.mock('@/lib/userdata', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/userdata')>(),
   saveRecipeMeta: mocks.saveRecipeMeta,
-  setServingsOverride: mocks.setServingsOverride,
   weekIDFromDate: () => '2026-08-17', getWeekPlan: vi.fn().mockResolvedValue(null),
   subscribeWeekPlan: (_uid: string, _week: string, onData: (plan: unknown) => void) => {
     onData({ weekID: '2026-08-17', plannedRecipeIDs: [{ recipeID: mocks.recipe.id, day: null, role: 'main' }], cookedRecipeIDs: [] })
@@ -57,22 +55,16 @@ vi.mock('@/lib/userdata', async importOriginal => ({
   subscribeSharedPlanPublication: (_uid: string, _week: string, onData: (plan: unknown) => void) => {
     onData(null); return vi.fn()
   },
-  markRecipeCooked: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('@/lib/recipes', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/recipes')>(),
   getRecipeById: vi.fn(async () => mocks.recipe),
-  updateRecipeServings: mocks.updateRecipeServings,
 }))
-vi.mock('@/lib/consumptionLog', () => ({
+vi.mock('@/lib/cookEvents', () => ({
   logCookEvent: vi.fn(), undoCookEvent: vi.fn(),
-  getTodayCookEventForRecipe: vi.fn().mockResolvedValue({ id: 'synthetic-existing-cook' }),
 }))
 vi.mock('@/lib/googleCalendar', () => ({ runCalendarPush: vi.fn() }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => <div /> }))
-vi.mock('@/components/NutritionSection', () => ({ default: ({ onSetOverrideServings }: {
-  onSetOverrideServings: (servings: number) => void
-}) => <button onClick={() => onSetOverrideServings(6)}>Set personal servings</button> }))
 vi.mock('@/components/CookingMode', () => ({ default: () => null }))
 
 import DetailPage from '@/app/recipes/[id]/page'
@@ -115,9 +107,7 @@ beforeEach(async () => {
   mocks.meta = { note: 'Existing note', rating: 0, overrides }
   mocks.metasError = null
   mocks.refetchMetas.mockReset().mockResolvedValue(undefined)
-  mocks.updateRecipeServings.mockReset()
   mocks.saveRecipeMeta.mockReset().mockImplementation(metadata.saveRecipeMeta)
-  mocks.setServingsOverride.mockReset().mockImplementation(metadata.setServingsOverride)
   await metadata.saveRecipeMeta(mocks.user.uid, mocks.recipe.id, mocks.meta)
 })
 
@@ -152,7 +142,7 @@ describe('actual RecipeMeta page callers → real persisted state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
     const noteControl = await screen.findByPlaceholderText('Any notes? (optional)')
     if (note) fireEvent.change(noteControl, { target: { value: note } })
-    fireEvent.click(within(noteControl.parentElement!).getAllByRole('button')[3])
+    fireEvent.click(await screen.findByRole('button', { name: 'Set rating to 4 stars' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await assertPersisted(patch)
   })
@@ -169,8 +159,8 @@ async function saveDetailNote() {
 async function openPlanRating() {
   fireEvent.click(await screen.findByRole('button', { name: 'Personal title — open actions' }))
   fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
-  const note = await screen.findByPlaceholderText('Any notes? (optional)')
-  fireEvent.click(within(note.parentElement!).getAllByRole('button')[3])
+  const dialog = await screen.findByRole('dialog', { name: 'Rate recipe' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Set rating to 4 stars' }))
 }
 
 describe('actual Detail metadata write/readback boundaries', () => {
@@ -289,52 +279,30 @@ describe('actual Plan metadata write/readback boundaries', () => {
 })
 
 describe('private persistence during second-boundary failures', () => {
-  it('retains real private edits when shared servings fails and retries without replaying stale metadata', async () => {
-    const macros = { calories: 100, protein_g: 10, carbs_g: 10, fat_g: 2, fiber_g: 1, sugar_g: 1 }
-    const recipe = { ...mocks.recipe, nutrition: { ...macros, servings: 4, total: macros } }
-    mocks.updateRecipeServings.mockRejectedValueOnce(new Error('shared offline'))
-      .mockResolvedValueOnce({ ...recipe.nutrition, servings: 8 })
-    const onSaved = vi.fn().mockImplementation(() => mocks.refetchMetas())
+  it('retains real private edits when refresh fails and retries without replaying stale metadata', async () => {
+    const recipe = mocks.recipe
+    const onSaved = vi.fn().mockRejectedValueOnce(new Error('refresh offline')).mockResolvedValue(undefined)
     const onClose = vi.fn()
     const view = render(<RecipeEditModal recipe={recipe} meta={mocks.meta} onClose={onClose} onSaved={onSaved} />)
     fireEvent.change(screen.getAllByRole('textbox').find(control => control.tagName === 'TEXTAREA')!,
       { target: { value: 'Persisted personal content' } })
-    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '8' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Recipe edits were saved, but the shared servings update failed')
+    expect((await screen.findByRole('alert')).textContent).toContain('Saved, but couldn’t refresh')
     expect(await persistedMeta()).toMatchObject({ note: 'Existing note', overrides: { ...overrides, content: 'Persisted personal content' } })
     expect(onClose).not.toHaveBeenCalled()
-    expect(onSaved).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledOnce()
     expect(screen.queryByText('Saved!')).toBeNull()
     // Fresh sibling values must survive the retry; no private write is needed.
-    await metadata.saveRecipeMeta(mocks.user.uid, recipe.id, { note: 'Fresh note', rating: 5, overrides: { servings: 7 } })
+    await metadata.saveRecipeMeta(mocks.user.uid, recipe.id, { note: 'Fresh note', rating: 5 })
     const fresh = await persistedMeta()
     view.rerender(<RecipeEditModal recipe={recipe} meta={fresh} onClose={onClose} onSaved={onSaved} />)
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await screen.findByText('Saved!')
     expect(mocks.saveRecipeMeta).toHaveBeenCalledOnce()
-    expect(mocks.updateRecipeServings).toHaveBeenCalledTimes(2)
     expect(await persistedMeta()).toEqual(fresh)
     expect(onSaved).toHaveBeenCalledWith(fresh)
   })
 
-  it('reports persisted personal servings separately from failed readback', async () => {
-    mocks.refetchMetas.mockRejectedValueOnce(new Error('read offline'))
-    render(<DetailPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set personal servings' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Serving size saved, but couldn’t refresh')
-    expect(await persistedMeta()).toMatchObject({ overrides: { ...overrides, servings: 6 } })
-    expect(mocks.saveRecipeMeta).not.toHaveBeenCalled()
-  })
-
-  it('reports a personal servings write rejection without pretending it persisted', async () => {
-    mocks.setServingsOverride.mockRejectedValueOnce(new Error('write offline'))
-    render(<DetailPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set personal servings' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t save your serving size')
-    expect(mocks.refetchMetas).not.toHaveBeenCalled()
-    expect(await persistedMeta()).toMatchObject({ overrides })
-  })
 })
 
 describe('metadata caller owner transitions', () => {

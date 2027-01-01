@@ -11,7 +11,6 @@ import {
   QueuedRecipe,
 } from '@/lib/queue'
 import {
-  computeAndStoreNutrition,
   prepareCookingStepIngredientMap,
   triggerCookingModeMappingGeneration,
 } from '@/lib/recipes'
@@ -85,9 +84,7 @@ export function QueueCard({
     ? serialize({ ...draft, servings: servings === undefined ? draft.servings : formatRecipeServings(servings) })
     : ''
   const roundTrip = expanded ? inspectRecipeRoundTrip(draft, serialize) : []
-  // null = idle, 'saving' = writing recipe doc, 'nutrition' = computing nutrition
-  const [publishStage, setPublishStage] = useState<null | 'saving' | 'nutrition'>(null)
-  const publishing = publishStage !== null
+  const [publishing, setPublishing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState('')
   const [publishError, setPublishError] = useState('')
@@ -209,7 +206,7 @@ export function QueueCard({
       }
     }
     actionLock.current = true
-    setPublishStage('saving')
+    setPublishing(true)
     try {
       if (committed) {
         await finishCleanup()
@@ -242,31 +239,15 @@ export function QueueCard({
           ...(updatedItem.prepTime ? { prepTime: updatedItem.prepTime } : {}),
           ...(updatedItem.cookTime ? { cookTime: updatedItem.cookTime } : {}),
           ...(cookingStepIngredientMap ? { cookingStepIngredientMap } : {}),
-          ...(updatedItem.sourceNutrition
-            ? {
-                nutrition: updatedItem.sourceNutrition,
-                nutritionStatus: 'computed' as const,
-              }
-            : {}),
         },
         uid,
       )
       if (currentOwner.current !== uid) return
       const recipeId = publication.recipeId
       setPublishedRecipeId(recipeId)
-      // Auto-nutrition + Cooking Mode mapping generation: both run concurrently
-      // as independent, timeout-guarded, never-throwing post-save enrichments —
-      // neither blocks publishing, and neither's failure affects the other
-      // (Implementation 6, Phase 6/7). computeAndStoreNutrition and
-      // triggerCookingModeMappingGeneration each flag/log their own failure
-      // instead of throwing, so this Promise.allSettled never rejects.
       if (publication.created) {
         onCommitted?.()
-        if (!updatedItem.sourceNutrition) setPublishStage('nutrition')
-        await Promise.allSettled([
-          ...(updatedItem.sourceNutrition ? [] : [computeAndStoreNutrition(recipeId, token)]),
-          triggerCookingModeMappingGeneration(recipeId, token),
-        ])
+        await Promise.allSettled([triggerCookingModeMappingGeneration(recipeId, token)])
       }
       if (currentOwner.current === uid) await finishCleanup()
     } catch (err) {
@@ -275,7 +256,7 @@ export function QueueCard({
           ? `Couldn’t publish this recipe: ${err.message}`
           : 'Couldn’t publish this recipe — try again.',
       )
-      setPublishStage(null)
+      setPublishing(false)
     } finally {
       actionLock.current = false
     }
@@ -288,7 +269,7 @@ export function QueueCard({
       setPublishError(
         'The recipe is published, but removing it from the queue failed. Retry cleanup to remove only the queue entry.',
       )
-      setPublishStage(null)
+      setPublishing(false)
       return
     }
     if (currentOwner.current === uid) onPublish(item.id!)
@@ -407,11 +388,6 @@ export function QueueCard({
                     <p>Check the original source URL in Edit.</p>
                   ))}
                 <p>
-                  {item.sourceNutrition
-                    ? 'Publisher nutrition will be used.'
-                    : 'No complete source nutrition. The app will try to estimate it after publication.'}
-                </p>
-                <p>
                   Ingredients ({draft.ingredients.filter((row) => !isIngredientSubheader(row) && row.trim()).length})
                 </p>
               </>
@@ -481,15 +457,9 @@ export function QueueCard({
               )}
               <button className="btn-primary" onClick={handlePublish} disabled={busy}>
                 {publishing ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
-                {publishStage === 'nutrition'
-                  ? 'Calculating nutrition…'
-                  : publishing
-                    ? committed
-                      ? 'Finishing…'
-                      : 'Publishing…'
-                    : committed
-                      ? 'Retry cleanup'
-                      : 'Publish to collection'}
+                {publishing
+                  ? committed ? 'Finishing…' : 'Publishing…'
+                  : committed ? 'Retry cleanup' : 'Publish to collection'}
               </button>
             </>
           )}

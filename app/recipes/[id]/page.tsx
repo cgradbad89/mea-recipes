@@ -42,15 +42,13 @@ import {
 import {
   getRecipeMeta,
   saveRecipeMeta,
-  setServingsOverride,
   addRecipeToWeekPlan,
   addRecipeIngredientsToGrocery,
   weekIDFromDate,
   resolveRecipeRole,
   type PlannedRole,
 } from '@/lib/userdata'
-import { logCookEvent } from '@/lib/consumptionLog'
-import { perServingForViewer } from '@/lib/nutrition'
+import { logCookEvent } from '@/lib/cookEvents'
 import { useAppData } from '@/components/AppDataProvider'
 import { useAuth } from '@/lib/AuthContext'
 import RecipeEditModal from '@/components/RecipeEditModal'
@@ -59,10 +57,9 @@ import { ServeTogether } from '@/components/ServeTogether'
 import type { PairDraft, PairedSession, Slot, Dish } from '@/lib/serveTogether'
 import CookingMode from '@/components/CookingMode'
 import StarRating from '@/components/StarRating'
-import NutritionSection from '@/components/NutritionSection'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
-import type { Recipe, RecipeNutrition } from '@/types/recipe'
+import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 import { hasAdminAccessClaims } from '@/lib/admin'
 import { normalizeRecipeCategory } from '@/lib/recipeCategories'
@@ -527,7 +524,7 @@ function IngredientList({ lines, original }: { lines: string[]; original?: numbe
             </div>
           </div>
           <p className="detail-hint">
-            Ingredient preview only. Groceries, Cooking Mode and nutrition use the original amounts.
+            Ingredient preview only. Groceries and Cooking Mode use the original amounts.
           </p>
         </>
       ) : (
@@ -759,22 +756,20 @@ function sourceError(message: string) {
 }
 
 // Compare both fresh documents and viewer overrides to the reviewed snapshots.
-// Refuse to use a new recipe's indices or a changed nutrition divisor.
-async function readPair(expected: PairRecipes, uid: string | undefined, metas: Record<string, RecipeMeta>) {
+// Refuse to use a new recipe's indices or a changed recipe yield.
+async function readPair(expected: PairRecipes, uid: string | undefined) {
   return Promise.all(expected.map(async before => {
     const [raw, meta] = await Promise.all([getRecipeById(before.id), uid ? getRecipeMeta(uid, before.id) : null])
     if (!raw || raw.id !== before.id) throw sourceError('A dish is missing. Refresh recipes before trying again.')
     const recipe = effective(raw, meta)
     const { ingredients, instructions } = parseRecipeContent(recipe.content)
-    const divisor = meta?.overrides?.servings
     if (!instructions.length || recipe.content !== before.content || recipe.title !== before.title ||
         recipe.category !== before.category || recipe.cuisine !== before.cuisine ||
-        recipe.defaultRole !== before.defaultRole || divisor !== metas[before.id]?.overrides?.servings ||
-        JSON.stringify(recipe.nutrition) !== JSON.stringify(before.nutrition)) {
+        recipe.defaultRole !== before.defaultRole || recipe.servings !== before.servings) {
       throw sourceError('A dish changed. Refresh recipes and review both dishes.')
     }
     const hash = await computeCookingMappingSourceHash(ingredients, instructions).catch(() => '')
-    return { hash, recipe, divisor, count: instructions.length }
+    return { hash, recipe, count: instructions.length }
   }))
 }
 
@@ -827,7 +822,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
   const [saveError, setSaveError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [noteRefreshPending, setNoteRefreshPending] = useState(false)
-  const [servingsError, setServingsError] = useState('')
   const detailScope = `${user?.uid ?? ''}:${id}`
   const detailScopeRef = useRef<string | null>(detailScope)
   useLayoutEffect(() => {
@@ -984,28 +978,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
     }
   }
 
-  // Per-user servings override (Batch 3): writes THIS user's meta.overrides.servings,
-  // never the shared recipe doc. Optimistically reflected so the per-serving macros
-  // (and any cooked-capture below) recompute live from the shared nutrition.total.
-  const handleSetServings = async (servings: number | null) => {
-    if (!user || !id) return
-    setServingsError('')
-    let persisted = false
-    try {
-      await setServingsOverride(user.uid, id, servings)
-      persisted = true
-      if (detailScopeRef.current !== detailScope) return
-      await refetchMetas()
-    } catch {
-      if (detailScopeRef.current !== detailScope) return
-      setServingsError(
-        persisted
-          ? 'Serving size saved, but couldn’t refresh the latest recipe data.'
-          : 'Couldn’t save your serving size. Please try again.',
-      )
-    }
-  }
-
   const handleOpenPlanPicker = () => {
     const weeks = getWeekOptions()
     setSelectedWeek(weeks[1]?.weekID || weeks[0].weekID) // default to next week
@@ -1128,7 +1100,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
     catalogReady && pairOpen.recipes.every(dish => catalog.some(row => row.id === dish.id &&
       row.content === dish.content && row.title === dish.title && row.cuisine === dish.cuisine && row.category === dish.category))
   const catalogKey = useMemo(() => JSON.stringify([catalogReady, session?.sessionId,
-    catalog.map(r => [r.id, r.content, r.title, metas[r.id]?.overrides?.servings])]), [catalogReady, session?.sessionId, catalog, metas])
+    catalog.map(r => [r.id, r.content, r.title, r.servings])]), [catalogReady, session?.sessionId, catalog])
   useLayoutEffect(() => {
     setCheckingPair(false)
     const counter = attempt
@@ -1153,7 +1125,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
     const current = () => request === attempt.current && detailScopeRef.current === detailScope && cooking.isCurrent?.(expected)
     setCheckingPair(true)
     try {
-      const results = await readPair(snapshot, user?.uid, metas)
+      const results = await readPair(snapshot, user?.uid)
       if (!current()) return
       const recipes: PairRecipes = [results[0].recipe, results[1].recipe]
       if (!draft && paired) {
@@ -1219,7 +1191,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
   })
   useEffect(() => { applyIntent() }, [intent, ready, canCook, managed, hash, matching, pairWaiting, pairUnavailable])
 
-  async function markCooked(servingsEaten: number) {
+  async function markCooked() {
     if (!ready || !user || !open || !showing || detailScopeRef.current !== detailScope) throw new Error('Recipe unavailable')
     const owner = open.id && cooking ? cooking.start : null
     const previous = owner ? confirmations.get(owner) : occurrence.current
@@ -1233,9 +1205,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
     const pending = logCookEvent(user.uid, {
       occurredAt: event.date,
       recipeId: displayRecipe.id,
-      recipeName: displayRecipe.title,
-      perServing: perServingForViewer(recipe.nutrition, meta?.overrides?.servings),
-      servingsEaten,
       role: resolveRecipeRole({ ...recipe, category: displayRecipe.category }),
     })
     const submitted = { ...event, pending }
@@ -1284,8 +1253,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
 
   const fav = isFavorite(displayRecipe.id)
   const wanted = isWantToTry(displayRecipe.id)
-  // "edited" badge reflects content edits only — a personal servings override has
-  // its own nutrition-yield UI and shouldn't read as the recipe being edited.
   const hasOverrides = !!meta?.overrides && Object.keys(meta.overrides).some((k) => k !== 'servings')
   // Share Plan's deduplication and effective lines. The preview never enters this write.
   const handleAddAllToGrocery = async () => {
@@ -1307,7 +1274,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
 
   const { title, cuisine, category, content, prepTime, cookTime } = displayRecipe
   const total = getCompleteRecipeTime(prepTime, cookTime)
-  // Use only the catalog yield, never an estimate or the viewer's nutrition divisor.
+  // Use only the catalog yield, ignoring legacy personal overrides.
   const original =
     initial.servings && Number.isSafeInteger(initial.servings) && initial.servings > 0 ? initial.servings : undefined
   const context = { title, cuisine, category, ingredients, instructions }
@@ -1798,19 +1765,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
               )}
 
               {roleError && <p role="alert">{roleError}</p>}
-              <NutritionSection
-                nutrition={recipe.nutrition}
-                recipeId={recipe.id}
-                overrideServings={meta?.overrides?.servings}
-                onSetOverrideServings={handleSetServings}
-                onCalculated={(nutrition: RecipeNutrition) => setRecipe((r) => ({ ...r, nutrition }))}
-              />
-
-              {servingsError && (
-                <p role="alert" className="text-red-400 text-xs font-body mb-4">
-                  {servingsError}
-                </p>
-              )}
             </div>
           </div>
           <RecipeAssistant
@@ -1887,7 +1841,6 @@ function RecipeDetail({ id, initial, intent, consume }: {
             meta={meta}
             onClose={() => setShowEdit(false)}
             onSaved={() => refetchMetas()}
-            onNutritionSaved={(nutrition: RecipeNutrition) => setRecipe((r) => ({ ...r, nutrition }))}
           />
         )}
       </div>
@@ -1910,7 +1863,7 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
   saving: boolean, error: string, refresh?: () => Promise<void>,
 }) {
   const { user } = useAuth()
-  const { metas, refetchMetas, refetchCookingHistory } = useAppData()
+  const { refetchMetas, refetchCookingHistory } = useAppData()
   const live = useRef(false)
   const [ask, setAsk] = useState<{ button: HTMLButtonElement, step: number }>()
   const [writing, setWriting] = useState(false)
@@ -1926,8 +1879,8 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
   const current = () => live.current && runtime.isCurrent?.(sessionId) && user?.uid === session.ownerUid
 
   const confirmedAt = reviewClock()
-  async function saveDish(slot: Slot, servings: number) {
-    if (!user || !current() || !Number.isFinite(servings) || servings <= 0) throw sourceError('Unavailable')
+  async function saveDish(slot: Slot) {
+    if (!user || !current()) throw sourceError('Unavailable')
     const prior = session.dishes[slot]
     if (prior.saved) return
     const key = sessionId + ':' + slot
@@ -1937,9 +1890,9 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
     if (existing) return existing
     const occurredAt = prior.occurredAt ?? confirmedAt()
     async function submit(uid: string) {
-      const fresh = await readPair(recipes, uid, metas)
+      const fresh = await readPair(recipes, uid)
       if (!current() || fresh.some((item, i) => item.hash !== session.dishes[i].sourceHash)) throw sourceError('Unavailable')
-      const { recipe, divisor } = fresh[slot]
+      const { recipe } = fresh[slot]
       let accepted = false
       runtime.update(sessionId, previous => {
         if (previous.version !== 2 || previous.dishes[slot].saved) return previous
@@ -1949,8 +1902,8 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
       })
       if (!accepted || !current()) throw sourceError('Unavailable')
       await logCookEvent(uid, {
-        recipeId: recipe.id, recipeName: recipe.title, occurredAt: new Date(occurredAt),
-        role: resolveRecipeRole(recipe), perServing: perServingForViewer(recipe.nutrition, divisor), servingsEaten: servings,
+        recipeId: recipe.id, occurredAt: new Date(occurredAt),
+        role: resolveRecipeRole(recipe),
       })
       runtime.update(sessionId, previous => {
         if (previous.version === 2 && previous.dishes[slot].occurredAt === occurredAt) previous.dishes[slot].saved = true
@@ -1998,7 +1951,7 @@ function PairKitchen({ session, recipes, runtime, close, detailId, dirty, append
       sessionId={sessionId} pair={{ recipes, onSaveDish: saveDish }}
       onAskStep={(step, button) => setAsk({ step, button })}
       onClose={close} onEndSession={() => { runtime.end(sessionId); close() }}
-      onMarkCooked={user ? servings => saveDish(active, servings) : undefined} />
+      onMarkCooked={user ? () => saveDish(active) : undefined} />
     <div className="detail-content contents">
       {recipes.map((row, slot) => {
         const own = row.id === detailId

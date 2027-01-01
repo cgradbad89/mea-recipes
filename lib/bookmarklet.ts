@@ -1,5 +1,4 @@
-import type { RecipeNutrition } from '@/types/recipe'
-import { recipeEvidenceFromJsonLd, publisherNutritionFromStructuredData } from './sourceRecipeFacts'
+import { recipeEvidenceFromJsonLd } from './sourceRecipeFacts'
 import { FORBIDDEN_COOK_NOTES_CONTROLS, isValidCookNotes, MAX_COOK_NOTES_LENGTH } from './cookNotes'
 
 export const BOOKMARKLET_ORIGIN = 'https://mea-recipes.vercel.app'
@@ -18,7 +17,6 @@ export interface BookmarkletCaptureV1 {
   topCommentsOmitted?: true
   cookNotes?: string
   cookNotesOmitted?: true
-  sourceNutrition?: RecipeNutrition
 }
 
 /** The browser runtime has no module/global application dependencies. */
@@ -439,16 +437,10 @@ export function validateBookmarkletCaptureEvent(event: MessageEvent, opener: Win
   } else if (new TextEncoder().encode(JSON.stringify(value)).byteLength > BOOKMARKLET_MAX_BYTES) throw new Error('The captured recipe is too large. No content was trimmed.')
   if (value.cookNotes !== undefined && !isValidCookNotes(value.cookNotes)) throw new Error('Invalid bookmarklet Cook Notes.')
   if (value.cookNotesOmitted !== undefined && (value.cookNotesOmitted !== true || value.cookNotes !== undefined)) throw new Error('Invalid bookmarklet Cook Notes notice.')
-  if (value.sourceNutrition !== undefined && !publisherNutritionFromStructuredData(nutritionMetadata(value.sourceNutrition))) throw new Error('Invalid bookmarklet nutrition.')
-  return value as BookmarkletCaptureV1
-}
-
-function nutritionMetadata(nutrition: RecipeNutrition | undefined) {
-  return nutrition ? {
-    calories: nutrition.calories, proteinContent: nutrition.protein_g, carbohydrateContent: nutrition.carbs_g,
-    fatContent: nutrition.fat_g, fiberContent: nutrition.fiber_g, sugarContent: nutrition.sugar_g,
-    recipeYield: nutrition.servings, servingSize: nutrition.serving_size,
-  } : undefined
+  // Older installed captures can include a retired field. Discard it at the boundary.
+  const capture = { ...value }
+  delete capture.sourceNutrition
+  return capture as BookmarkletCaptureV1
 }
 
 export function bookmarkletIngestRequest(capture: BookmarkletCaptureV1) {
@@ -456,7 +448,6 @@ export function bookmarkletIngestRequest(capture: BookmarkletCaptureV1) {
     html: capture.capturedHtml, sourceURL: capture.sourceURL,
     imageURL: capture.imageURL, prepTime: capture.prepTime, cookTime: capture.cookTime,
     ...(capture.cookNotes !== undefined ? { cookNotes: capture.cookNotes } : {}),
-    ...(capture.sourceNutrition ? { sourceNutrition: nutritionMetadata(capture.sourceNutrition) } : {}),
   }
 }
 

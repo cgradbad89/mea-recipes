@@ -113,8 +113,7 @@ function failed(
 /**
  * Generate (or reuse) a Cooking Mode mapping proposal for a recipe's exact
  * current persisted content, and durably persist it. Ordinary generation and
- * persistence failures are reported in the returned `outcome`/`error`, matching the
- * repo's existing `computeAndStoreNutrition` never-throws convention so a
+ * persistence failures are reported in the returned `outcome`/`error`, so a
  * caller can run this alongside other post-save enrichment without special
  * error handling. A centralized `AIAbuseControlError` is deliberately rethrown
  * so an API route can preserve the stable 429 contract and stop retries.

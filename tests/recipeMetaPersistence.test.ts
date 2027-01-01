@@ -16,7 +16,7 @@ vi.mock('firebase/firestore', async importOriginal => ({
   ...await importOriginal<typeof import('firebase/firestore')>(),
   setDoc: sdk.write,
 }))
-import { getRecipeMeta, metaPath, saveRecipeMeta, setServingsOverride } from '@/lib/userdata'
+import { getRecipeMeta, metaPath, saveRecipeMeta } from '@/lib/userdata'
 
 const projectID = 'demo-mea-meta-persistence'
 let app: FirebaseApp | undefined
@@ -150,17 +150,6 @@ describe('RecipeMeta real persistence', () => {
     await saveRecipeMeta(uid, recipeID, { overrides: { content: 'Only override' } })
     await saveRecipeMeta(uid, recipeID, { overrides: { content: undefined } })
     expect((await freshRead(uid, recipeID)).overrides ?? {}).not.toHaveProperty('content')
-  })
-
-  it('servings set/clear preserves content and later metadata/editor patches preserve fresh servings', async () => {
-    const { uid, recipeID } = await seed()
-    await setServingsOverride(uid, recipeID, 6)
-    await saveRecipeMeta(uid, recipeID, { note: 'Later note' })
-    await saveRecipeMeta(uid, recipeID, { overrides: { title: 'Editor title' } })
-    expect((await freshRead(uid, recipeID)).overrides).toEqual({ ...overrides, title: 'Editor title', servings: 6 })
-    await setServingsOverride(uid, recipeID, null)
-    const { servings: _removed, ...siblings } = overrides
-    expect((await freshRead(uid, recipeID)).overrides).toEqual({ ...siblings, title: 'Editor title' })
   })
 
   it('creates an absent metadata document with an ordinary partial save', async () => {

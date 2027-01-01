@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getAdminDb } from './firebaseAdmin'
 
-export type AIUsageClass = 'interactive' | 'assistant' | 'generation' | 'nutrition' | 'admin-batch'
+export type AIUsageClass = 'interactive' | 'assistant' | 'generation' | 'admin-batch'
 
 export interface AIUsageProfile {
   windowMs: number
@@ -21,7 +21,6 @@ export const AI_USAGE_PROFILES: Record<AIUsageClass, AIUsageProfile> = {
   interactive: { windowMs: 10 * 60_000, windowLimit: 60, dailyLimit: 180, concurrencyLimit: 3, deadlineMs: 45_000, maxOutputTokens: 2_500 },
   assistant: { windowMs: 10 * 60_000, windowLimit: 80, dailyLimit: 240, concurrencyLimit: 3, deadlineMs: 45_000, maxOutputTokens: 2_500 },
   generation: { windowMs: 10 * 60_000, windowLimit: 20, dailyLimit: 60, concurrencyLimit: 2, deadlineMs: 90_000, maxOutputTokens: 5_000 },
-  nutrition: { windowMs: 10 * 60_000, windowLimit: 100, dailyLimit: 300, concurrencyLimit: 4, deadlineMs: 75_000, maxOutputTokens: 1_500 },
   'admin-batch': { windowMs: 10 * 60_000, windowLimit: 80, dailyLimit: 240, concurrencyLimit: 2, deadlineMs: 240_000, maxOutputTokens: 6_000 },
 }
 
@@ -83,7 +82,6 @@ export function aiAbuseControlResponse(error: unknown): NextResponse | null {
 
 export function aiUsageClassForFeature(feature: string): AIUsageClass {
   if (feature === 'recipe-assistant') return 'assistant'
-  if (feature.startsWith('nutrition-')) return 'nutrition'
   if (feature.startsWith('cooking-mode-mapping-reviewer-') ||
       feature.startsWith('cooking-step-blind-reviewer-') ||
       feature === 'cooking-step-map-arbiter') return 'admin-batch'
@@ -114,18 +112,24 @@ function parseUsageState(value: unknown): AIUsageState | null {
       !state.classes || typeof state.classes !== 'object' || Array.isArray(state.classes) ||
       !state.leases || typeof state.leases !== 'object' || Array.isArray(state.leases)) return null
 
-  for (const usageClass of USAGE_CLASSES) {
-    const classState = state.classes[usageClass]
-    if (classState === undefined) continue
-    if (!classState || !isFiniteNonnegativeInteger(classState.windowStartMs) ||
-        !isFiniteNonnegativeInteger(classState.windowCount) ||
-        !isFiniteNonnegativeInteger(classState.dailyCount)) return null
+  // Retired classes can still be present on a user's first subsequent request.
+  // Validate legacy entries too, then discard them without refunding daily usage.
+  const classes: Record<string, ClassUsageState> = { ...state.classes }
+  for (const [name, counters] of Object.entries(classes)) {
+    if (name !== 'nutrition' && !USAGE_CLASSES.includes(name as AIUsageClass)) return null
+    if (!counters || !isFiniteNonnegativeInteger(counters.windowStartMs) ||
+        !isFiniteNonnegativeInteger(counters.windowCount) ||
+        !isFiniteNonnegativeInteger(counters.dailyCount)) return null
+    if (name === 'nutrition') delete classes[name]
   }
-  for (const lease of Object.values(state.leases)) {
-    if (!lease || !USAGE_CLASSES.includes(lease.usageClass) ||
-        !isFiniteNonnegativeInteger(lease.expiresAtMs)) return null
+  const leases = { ...state.leases }
+  for (const [id, lease] of Object.entries(leases)) {
+    if (!lease || !isFiniteNonnegativeInteger(lease.expiresAtMs)) return null
+    const name: string = lease.usageClass
+    if (name === 'nutrition') delete leases[id]
+    else if (!USAGE_CLASSES.includes(lease.usageClass)) return null
   }
-  return state as AIUsageState
+  return { ...state, classes, leases } as AIUsageState
 }
 
 function freshState(nowMs: number): AIUsageState {

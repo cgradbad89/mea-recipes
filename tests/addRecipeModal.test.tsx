@@ -108,15 +108,11 @@ describe('AddRecipeModal category review', () => {
     expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({ category: 'Sides' })
   })
 
-  it('stages the publisher nutrition returned by URL ingestion', async () => {
-    const macros = { calories: 120, protein_g: 8, carbs_g: 18, fat_g: 4, fiber_g: 2, sugar_g: 3 }
-    const sourceNutrition = {
-      ...macros, servings: 4, source: 'source_site', confidence: 'high',
-      total: { calories: 480, protein_g: 32, carbs_g: 72, fat_g: 16, fiber_g: 8, sugar_g: 12 },
-    }
-    await openPreview('Sides', { sourceNutrition })
+  it('ignores retired fields returned by older ingestion responses', async () => {
+    await openPreview('Sides', { sourceNutrition: { calories: 120 } })
     fireEvent.click(screen.getByRole('button', { name: 'Add to review queue' }))
-    await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledWith('user-1', expect.objectContaining({ sourceNutrition })))
+    await waitFor(() => expect(mocks.addToQueue).toHaveBeenCalledOnce())
+    expect(mocks.addToQueue.mock.calls[0][1]).not.toHaveProperty('sourceNutrition')
   })
 
   it('stages new suggestions after editing instructions without confirming them', async () => {
@@ -473,15 +469,13 @@ describe('Add entry points and handoffs', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
-  it('preserves original URL and source nutrition through an imported title correction', async () => {
-    const sourceNutrition = { calories: 233, source: 'source_site' }
-    await openPreview('Sides', { sourceNutrition, instructions: [], sourceURL: '' })
-    expect(screen.getByText(/Publisher nutrition included/)).toBeTruthy()
+  it('preserves original URL through an imported title correction', async () => {
+    await openPreview('Sides', { instructions: [], sourceURL: '' })
     enter('Title *', 'Rice with herbs')
     fireEvent.click(button('Add to review queue'))
     await screen.findByText(/awaiting review/)
     expect(mocks.addToQueue.mock.calls[0][1]).toMatchObject({
-      instructions: [], title: 'Rice with herbs', sourceURL: 'https://recipes.example/test', sourceNutrition,
+      instructions: [], title: 'Rice with herbs', sourceURL: 'https://recipes.example/test',
     })
   })
 

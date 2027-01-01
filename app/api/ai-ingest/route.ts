@@ -7,7 +7,7 @@ import { safeFetchText } from '@/lib/safeFetch'
 import { z } from 'zod'
 import { RECIPE_SCHEMA, SYSTEM_PROMPT, IMPORT_SYSTEM_PROMPT, MAX_IMPORT_EVIDENCE_LENGTH } from '@/lib/aiIngestContract'
 import { aiAbuseControlResponse } from '@/lib/aiAbuseControl'
-import { extractSourceRecipeFacts, normalizeRecipeImageUrl, publisherNutritionFromStructuredData } from '@/lib/sourceRecipeFacts'
+import { extractSourceRecipeFacts, normalizeRecipeImageUrl } from '@/lib/sourceRecipeFacts'
 import { load } from 'cheerio'
 import type { SourceRecipeFacts } from '@/lib/sourceRecipeFacts'
 import { suggestCookingMethods } from '@/lib/cookingMethods'
@@ -34,9 +34,9 @@ type AIIngestRequest = ImportSourceMetadata & {
   prepTime?: string
   cookTime?: string
   cookNotes?: string
-  sourceNutrition?: unknown
 }
 
+// The object schema strips unknown keys, including sourceNutrition from older bookmarklets.
 const REQUEST_SCHEMA: z.ZodType<AIIngestRequest> = z.object({
   url: z.string().max(MAX_URL_LENGTH).optional(),
   sourceURL: z.string().max(MAX_URL_LENGTH).refine(value => {
@@ -49,7 +49,6 @@ const REQUEST_SCHEMA: z.ZodType<AIIngestRequest> = z.object({
   prepTime: z.string().max(MAX_METADATA_LENGTH).optional(),
   cookTime: z.string().max(MAX_METADATA_LENGTH).optional(),
   cookNotes: z.string().refine(isValidCookNotes).optional(),
-  sourceNutrition: z.unknown().optional(),
 })
 
 export async function POST(req: NextRequest) {
@@ -90,7 +89,6 @@ export async function POST(req: NextRequest) {
       imageURL: providedImage,
       prepTime: providedPrep,
       cookTime: providedCook,
-      sourceNutrition: providedSourceNutrition,
     } = body
     requestMetadata = {
       mode,
@@ -180,7 +178,6 @@ export async function POST(req: NextRequest) {
     }
     if (!content.trim()) return NextResponse.json({ error: 'No content to parse' }, { status: 400 })
 
-    const sourceNutrition = publisherNutritionFromStructuredData(providedSourceNutrition) || sourceFacts.nutrition
     const userMessage = `Parse this recipe${url ? ` from ${url}` : ''}:\n\n${content}`
 
     try {
@@ -214,7 +211,6 @@ export async function POST(req: NextRequest) {
         prepTime: providedPrep || (typeof sourceFacts.recipe?.prepTime === 'string' ? sourceFacts.recipe.prepTime : '') || parsed.prepTime || '',
         cookTime: providedCook || (typeof sourceFacts.recipe?.cookTime === 'string' ? sourceFacts.recipe.cookTime : '') || parsed.cookTime || '',
         ...(body.cookNotes !== undefined ? { cookNotes: body.cookNotes } : {}),
-        ...(sourceNutrition ? { sourceNutrition } : {}),
       })
     } catch (err) {
       const limited = aiAbuseControlResponse(err)

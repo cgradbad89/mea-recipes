@@ -95,13 +95,11 @@ vi.mock('@/lib/recipes', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/recipes')>(),
   getRecipeById: async (id: string) => sdk.recipes.find(recipe => recipe.id === id) ?? null,
 }))
-vi.mock('@/lib/consumptionLog', () => ({
+vi.mock('@/lib/cookEvents', () => ({
   logCookEvent: vi.fn(), undoCookEvent: vi.fn(),
-  getTodayCookEventForRecipe: vi.fn().mockResolvedValue(null),
 }))
 vi.mock('@/lib/googleCalendar', () => ({ runCalendarPush: vi.fn() }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => <div /> }))
-vi.mock('@/components/NutritionSection', () => ({ default: () => null }))
 vi.mock('@/components/CookingMode', () => ({ default: () => null }))
 
 import DetailPage from '@/app/recipes/[id]/page'

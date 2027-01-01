@@ -232,7 +232,7 @@ describe('POST /api/ai-ingest', () => {
     })
   })
 
-  it('uses complete publisher nutrition and structured image before AI guesses', async () => {
+  it('uses publisher yield and structured image before AI guesses', async () => {
     mocks.safeFetchText.mockResolvedValueOnce({
       ok: true,
       text: `<script type="application/ld+json">${JSON.stringify({
@@ -249,9 +249,8 @@ describe('POST /api/ai-ingest', () => {
     const data = await response.json()
 
     expect(data.imageURL).toBe('https://images.example/source.jpg')
-    expect(data.sourceNutrition).toEqual(expect.objectContaining({
-      source: 'source_site', servings: 4, total: expect.objectContaining({ calories: 1680, protein_g: 112 }),
-    }))
+    expect(data.servings).toBe('4')
+    expect(data).not.toHaveProperty('sourceNutrition')
   })
 
   it('prefers valid bookmarklet facts over AI image guesses when the source fetch has none', async () => {
@@ -269,7 +268,21 @@ describe('POST /api/ai-ingest', () => {
     const data = await response.json()
 
     expect(data.imageURL).toBe('https://images.example/bookmarklet.jpg')
-    expect(data.sourceNutrition).toEqual(expect.objectContaining({ source: 'source_site', total: expect.objectContaining({ calories: 1680 }) }))
+    expect(data).not.toHaveProperty('sourceNutrition')
+  })
+
+  it('accepts and ignores an installed bookmarklet’s old sourceNutrition field', async () => {
+    mocks.generateAIObject.mockResolvedValueOnce(parsedRecipe)
+    const response = await POST(jsonRequest({
+      html: '<body>' + parsedEvidence + '</body>',
+      sourceURL: 'https://recipes.example/old',
+      sourceNutrition: { calories: 4321, recipeYield: 99, servingSize: 'legacy marker' },
+    }))
+    expect(response.status).toBe(200)
+    const data = await response.json()
+    expect(data.servings).toBe(parsedRecipe.servings)
+    expect(data).not.toHaveProperty('sourceNutrition')
+    expect(JSON.stringify(mocks.generateAIObject.mock.calls.at(-1))).not.toContain('legacy marker')
   })
 
   it('accepts direct HTML import', async () => {
@@ -298,10 +311,10 @@ describe('POST /api/ai-ingest', () => {
     const response = await POST(jsonRequest({ html }))
     const data = await response.json()
 
-    // No page URL was supplied, so a relative source image is not usable; the
-    // complete nutrition remains a deterministic publisher fact.
+    // No page URL was supplied, so a relative source image is not usable.
     expect(data.imageURL).toBe(parsedRecipe.imageURL)
-    expect(data.sourceNutrition).toEqual(expect.objectContaining({ servings: 2, total: expect.objectContaining({ calories: 600 }) }))
+    expect(data.servings).toBe('2')
+    expect(data).not.toHaveProperty('sourceNutrition')
   })
 
   it('accepts pasted text import', async () => {
@@ -597,7 +610,7 @@ describe('complete browser and public URL ingestion', () => {
     expect(mocks.generateAIObject.mock.calls[0][0].prompt).not.toContain('beans')
   })
 
-  it('preserves client image/time/nutrition precedence over captured source and AI', async () => {
+  it('preserves client image/time precedence over captured source and AI', async () => {
     mocks.generateAIObject.mockResolvedValueOnce(parsedRecipe)
     const response = await POST(jsonRequest({ html: nachosHtml, sourceURL: 'https://recipes.example/nachos', imageURL: '/client.jpg', prepTime: '10 min', cookTime: '50 min', sourceNutrition: {
       calories: 420, proteinContent: 28, carbohydrateContent: 36, fatContent: 18, fiberContent: 6, sugarContent: 7, recipeYield: 4,
@@ -606,7 +619,7 @@ describe('complete browser and public URL ingestion', () => {
     expect(data.imageURL).toBe('https://recipes.example/client.jpg')
     expect(data.prepTime).toBe('10 min')
     expect(data.cookTime).toBe('50 min')
-    expect(data.sourceNutrition).toMatchObject({ source: 'source_site', servings: 4, total: { calories: 1680 } })
+    expect(data).not.toHaveProperty('sourceNutrition')
   })
 
   it('rejects invalid attribution and url + html ambiguity before fetch or model work', async () => {

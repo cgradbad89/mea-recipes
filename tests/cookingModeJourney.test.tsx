@@ -46,12 +46,11 @@ vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({
 vi.mock('@/lib/recipes', async original => ({
   ...await original<typeof import('@/lib/recipes')>(), getRecipeById: mock.get,
 }))
-vi.mock('@/lib/consumptionLog', () => ({ logCookEvent: mock.mark }))
+vi.mock('@/lib/cookEvents', () => ({ logCookEvent: mock.mark }))
 vi.mock('@/lib/userdata', async original => ({
   ...await original<typeof import('@/lib/userdata')>(), saveRecipeMeta: mock.save,
   subscribeWeekPlan: vi.fn(() => vi.fn()),
 }))
-vi.mock('@/components/NutritionSection', () => ({ default: () => null }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 
 let state: CookingSessionState
@@ -154,11 +153,10 @@ it('connects detail, a step, original checks, timer, Ask, Hide, My recipes, Resu
   fireEvent.click(button('Keep cooking'))
   expect(mock.mark).not.toHaveBeenCalled()
   click('Finish')
-  fireEvent.change(screen.getByLabelText('Servings eaten'), { target: { value: '1.5' } })
   fireEvent.click(button('Mark cooked'))
   await waitFor(() => expect(state.session).toBeNull())
   expect(mock.mark).toHaveBeenCalledOnce()
-  expect(mock.mark).toHaveBeenCalledWith('A', expect.objectContaining({ recipeId: 'rice', servingsEaten: 1.5, occurredAt: expect.any(Date) }))
+  expect(mock.mark).toHaveBeenCalledWith('A', expect.objectContaining({ recipeId: 'rice', occurredAt: expect.any(Date) }))
   expect(mock.fetch).toHaveBeenCalledOnce()
   expect(mock.save).not.toHaveBeenCalled()
   expect(sessionStorage.getItem(key)).toBeNull()
@@ -369,12 +367,6 @@ it('uses the original occurrence through a failed save and retry across Monday',
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-20T23:59:59'))
   click('Finish cooking')
-  const input = screen.getByLabelText('Servings eaten')
-  for (const value of ['', '0', '-1']) {
-    fireEvent.change(input, { target: { value } })
-    expect(button('Mark cooked').disabled).toBe(true)
-  }
-  fireEvent.change(input, { target: { value: '2' } })
   fireEvent.click(button('Mark cooked'))
   await screen.findByText(/Couldn’t save/)
   const id = stored().sessionId
@@ -385,12 +377,12 @@ it('uses the original occurrence through a failed save and retry across Monday',
   const dates = mock.mark.mock.calls.map(([, params]) => params.occurredAt.getDate())
   expect(dates).toEqual([20, 20])
 })
-it('keeps the active session after missing nutrition without implying a successful mark', async () => {
-  mock.mark.mockRejectedValueOnce({ code: 'cook-event-nutrition-unavailable' })
+it('keeps the active session after a denied write without implying a successful mark', async () => {
+  mock.mark.mockRejectedValueOnce({ code: 'permission-denied' })
   await start()
   click('Finish cooking')
   fireEvent.click(button('Mark cooked'))
-  await screen.findByText(/Nutrition is unavailable/)
+  await screen.findByText(/Couldn’t save/)
   expect(stored()).toBeTruthy()
   fireEvent.click(button('Finish without saving'))
   expect(mock.mark).toHaveBeenCalledOnce()
@@ -527,12 +519,10 @@ describe('real cook transaction', () => {
     } finally { await emulator?.stop() }
   }, 15_000)
 
-  it('commits only on confirmation and reads one real snapshot plus preserved placements from the server', async () => {
-    const actual = await vi.importActual<typeof import('@/lib/consumptionLog')>('@/lib/consumptionLog')
+  it('commits only on confirmation and reads one mark plus preserved placements from the server', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/cookEvents')>('@/lib/cookEvents')
     mock.mark.mockImplementation(actual.logCookEvent)
-    const total = { calories: 800, protein_g: 10, carbs_g: 150, fat_g: 4, fiber_g: 6, sugar_g: 1 }
-    mock.get.mockResolvedValue({ ...rice, nutrition: { total, servings: 4 } })
-    mock.metas = { rice: { overrides: { servings: 2 } } }
+    mock.metas = { rice: { overrides: { servings: 2 } as RecipeMeta['overrides'] } }
     const weekID = weekIDFromDate(new Date())
     const plans = collection(mock.db!, 'users/A/pantry/root/weekPlans')
     const logs = collection(mock.db!, 'users/A/nutrition/root/log')
@@ -546,10 +536,7 @@ describe('real cook transaction', () => {
     fireEvent.click(submit)
     await waitFor(() => expect(state.session).toBeNull())
     expect(mock.mark).toHaveBeenCalledOnce()
-    const entries = await getDocsFromServer(logs)
-    expect(entries.size).toBe(1)
-    expect(entries.docs[0].data()).toMatchObject({ is_cook_event: true, recipe_id: 'rice',
-      cook_event_week_id: weekID, nutrition: { calories: 400 }, servings_eaten: 1 })
+    expect((await getDocsFromServer(logs)).empty).toBe(true)
     expect((await getDocsFromServer(plans)).docs[0].data()).toMatchObject({ plannedRecipeIDs, cookedRecipeIDs: ['other', 'rice'] })
   })
 })

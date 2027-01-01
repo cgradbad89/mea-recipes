@@ -16,10 +16,9 @@ import { startFirestoreEmulator } from './helpers/firestoreEmulator'
 import { weekIDFromDate } from '@/lib/weekDates'
 import type { Recipe } from '@/types/recipe'
 
-const total = { calories: 800, protein_g: 10, carbs_g: 150, fat_g: 4, fiber_g: 6, sugar_g: 1 }
 const rice = {
   id: 'rice', title: 'Jasmine Rice', category: 'Sides', cuisine: 'Thai', servings: 4,
-  imageURL: '', sourceURL: '', nutrition: { total, servings: 4 }, content: [
+  imageURL: '', sourceURL: '', content: [
     'INGREDIENTS', '1.5 cups jasmine rice', '2 cups water', 'INSTRUCTIONS',
     'Step 1', 'Rinse the rice and bring it to a boil.',
     'Step 2', 'Cover and simmer on low for 20 minutes.',
@@ -72,21 +71,21 @@ vi.mock('firebase/firestore', async importOriginal => {
       original.runTransaction(db, async tx => {
         await mock.hold
         const guarded = {
-          get: async (ref: DocumentReference) => {
-            const recipe = /\/cook-\d{4}-\d\d-\d\d-(.+)$/.exec(ref.path)?.[1]
+          get: tx.get.bind(tx),
+          set: (ref: DocumentReference, value: { cookedRecipeIDs?: string[] }, options: { merge: true }) => {
+            const recipe = value.cookedRecipeIDs?.at(-1)
             if (recipe && mock.failRecipes.has(recipe)) {
               mock.failures.push(recipe)
               throw Object.assign(new Error('Synthetic unavailable'), { code: 'unavailable' })
             }
-            return tx.get(ref)
+            return tx.set(ref, value, options)
           },
-          set: tx.set.bind(tx), update: tx.update.bind(tx), delete: tx.delete.bind(tx),
+          update: tx.update.bind(tx), delete: tx.delete.bind(tx),
         }
         return run(guarded as unknown as Transaction)
       }, options),
   }
 })
-vi.mock('@/components/NutritionSection', () => ({ default: () => null }))
 vi.mock('@/components/AddRecipeModal', () => ({ default: () => null }))
 vi.mock('@/components/RecipeImage', () => ({ default: () => <div /> }))
 
@@ -94,7 +93,7 @@ import RecipeDetail from '@/app/recipes/[id]/page'
 import HistoryPage from '@/app/history/page'
 import { AppDataProvider, useAppData } from '@/components/AppDataProvider'
 import { CookingSessionProvider } from '@/components/CookingSessionProvider'
-import { cookEventDocumentId, logCookEvent, undoCookEvent } from '@/lib/consumptionLog'
+import { logCookEvent, undoCookEvent } from '@/lib/cookEvents'
 
 let data: ReturnType<typeof useAppData>
 function Probe() {
@@ -155,9 +154,8 @@ const mode = () => within(screen.getByRole('dialog', { name: 'Cooking mode' }))
 const click = (name: string) => fireEvent.click(mode().getByRole('button', { name }))
 const cooked = () => data.cookingHistory.flatMap(week => week.cookedRecipeIDs)
 const totalCooked = () => screen.getByText('Total cooked').closest('.rounded-2xl')!.querySelector('.font-display')!.textContent
-async function serverLogs(owner = uid) {
-  const snapshot = await getDocsFromServer(collection(reader, `users/${owner}/nutrition/root/log`))
-  return snapshot.docs.map(entry => entry.data())
+async function serverCooked(owner = uid) {
+  return (await serverWeeks(owner)).flatMap(week => week.cookedRecipeIDs)
 }
 async function serverWeeks(owner = uid) {
   const snapshot = await getDocsFromServer(collection(reader, `users/${owner}/pantry/root/weekPlans`))
@@ -197,7 +195,6 @@ describe('single-recipe completion', () => {
     expect(screen.getByText(/Week of/)).toBeTruthy()
     // Independent readback agrees with what the page shows.
     expect((await serverWeeks())[0]).toMatchObject({ cookedRecipeIDs: ['rice'] })
-    expect(await serverLogs()).toHaveLength(1)
   })
 
   it('does not show a failed save, keeps retry in place and shows the cook after retry', async () => {
@@ -208,7 +205,6 @@ describe('single-recipe completion', () => {
     await screen.findByText(/Couldn’t save/)
     expect(mock.failures).toEqual(['rice'])
     expect(cooked()).toEqual([])
-    expect(await serverLogs()).toEqual([])
     expect(await serverWeeks()).toEqual([])
     // The disabled button dropped focus while saving. It returns to the retry action.
     await waitFor(() => expect(document.activeElement).toBe(button('Mark cooked')))
@@ -217,7 +213,7 @@ describe('single-recipe completion', () => {
     click('Mark cooked')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cooking mode' })).toBeNull())
     await waitFor(() => expect(cooked()).toEqual(['rice']))
-    expect(await serverLogs()).toHaveLength(1)
+    expect(await serverCooked()).toHaveLength(1)
   })
 
   it('creates one event and one History entry for a double click', async () => {
@@ -227,7 +223,6 @@ describe('single-recipe completion', () => {
     fireEvent.click(submit)
     fireEvent.click(submit)
     await waitFor(() => expect(cooked()).toEqual(['rice']))
-    expect(await serverLogs()).toHaveLength(1)
     expect((await serverWeeks())[0].cookedRecipeIDs).toEqual(['rice'])
   })
 
@@ -240,14 +235,14 @@ describe('single-recipe completion', () => {
     await undoCookEvent(uid, { recipeId: 'rice', weekID })
     await act(async () => { await data.refetchCookingHistory() })
     expect(cooked()).toEqual([])
-    expect(await serverLogs()).toEqual([])
-    // The deterministic document ID makes a repeated completion idempotent.
-    const input = { recipeId: 'rice', recipeName: 'Jasmine Rice', perServing: { ...total, calories: 200 }, servingsEaten: 1 }
+    expect(await serverCooked()).toEqual([])
+    // Repeated completion in the same week is idempotent.
+    const input = { recipeId: 'rice' }
     await logCookEvent(uid, input)
-    await expect(logCookEvent(uid, input)).resolves.toMatchObject({ duplicate: true })
+    await logCookEvent(uid, input)
     await act(async () => { await data.refetchCookingHistory() })
     expect(cooked()).toEqual(['rice'])
-    expect((await serverLogs()).map(entry => entry.cook_event_key)).toEqual([cookEventDocumentId('rice', new Date())])
+    expect(await serverCooked()).toEqual(['rice'])
   })
 })
 
@@ -263,7 +258,7 @@ describe('Serve Together completion', () => {
     await waitFor(() => expect(totalCooked()).toBe('2'))
     expect(screen.getByText('Jasmine Rice')).toBeTruthy()
     expect(screen.getByText('Thai Basil Chicken')).toBeTruthy()
-    expect(await serverLogs()).toHaveLength(2)
+    expect(await serverCooked()).toHaveLength(2)
   })
 
   it('shows only the confirmed dish after a partial save and only the outstanding dish on retry', async () => {
@@ -275,7 +270,7 @@ describe('Serve Together completion', () => {
     expect(mock.failures).toEqual(['chicken'])
     // Only the dish the server confirmed is in History, and the server agrees.
     await waitFor(() => expect(cooked()).toEqual(['rice']))
-    expect((await serverLogs()).map(entry => entry.recipe_id)).toEqual(['rice'])
+    expect((await serverCooked())).toEqual(['rice'])
     expect(mode().getByText('Saved')).toBeTruthy()
     expect(await serverWeeks()).toHaveLength(1)
     await waitFor(() => expect(document.activeElement).toBe(button('Retry unsaved dish')))
@@ -287,8 +282,6 @@ describe('Serve Together completion', () => {
     await waitFor(() => expect(cooked().sort()).toEqual(['chicken', 'rice']))
     // No transaction was started for the saved dish, so nothing was written twice.
     expect(mock.failures).toEqual([])
-    const logs = await serverLogs()
-    expect(logs.map(entry => entry.recipe_id).sort()).toEqual(['chicken', 'rice'])
     expect((await serverWeeks())[0].cookedRecipeIDs.slice().sort()).toEqual(['chicken', 'rice'])
     click('Done')
     view.rerender(<Harness page="history" />)
@@ -303,7 +296,7 @@ describe('Serve Together completion', () => {
     await screen.findByText('Nothing saved yet.')
     expect(await mode().findAllByText(/Save unconfirmed/)).toHaveLength(2)
     expect(cooked()).toEqual([])
-    expect(await serverLogs()).toEqual([])
+    expect(await serverCooked()).toEqual([])
   })
 })
 
@@ -323,8 +316,8 @@ describe('account isolation', () => {
     await act(async () => { await retired() })
     expect(cooked()).toEqual([])
     expect(totalCooked()).toBe('0')
-    expect(await serverLogs(owner)).toHaveLength(1)
-    expect(await serverLogs(mock.uid!)).toEqual([])
+    expect(await serverCooked(owner)).toHaveLength(1)
+    expect(await serverCooked(mock.uid!)).toEqual([])
   })
 
   it('persists a dispatched save for its owner but never publishes it to the next account', async () => {
@@ -338,11 +331,10 @@ describe('account isolation', () => {
     view.rerender(<Harness page="history" />)
     await screen.findByText('No cooking history yet')
     release()
-    await waitFor(async () => expect(await serverLogs(owner)).toHaveLength(1))
+    await waitFor(async () => expect(await serverCooked(owner)).toHaveLength(1))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
     expect(cooked()).toEqual([])
     expect(totalCooked()).toBe('0')
-    expect(await serverLogs(mock.uid!)).toEqual([])
     expect(await serverWeeks(mock.uid!)).toEqual([])
   })
 })

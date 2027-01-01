@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   deleteFromQueue: vi.fn(),
   publishQueuedRecipe: vi.fn(),
   prepareCookingStepIngredientMap: vi.fn(),
-  computeAndStoreNutrition: vi.fn(),
   triggerCookingModeMappingGeneration: vi.fn(),
   getIdToken: vi.fn(),
 }))
@@ -29,7 +28,6 @@ vi.mock('@/lib/queue', async importOriginal => {
 })
 vi.mock('@/lib/recipes', () => ({
   prepareCookingStepIngredientMap: mocks.prepareCookingStepIngredientMap,
-  computeAndStoreNutrition: mocks.computeAndStoreNutrition,
   triggerCookingModeMappingGeneration: mocks.triggerCookingModeMappingGeneration,
 }))
 vi.mock('@/lib/AuthContext', () => ({
@@ -88,7 +86,6 @@ beforeEach(() => {
     sourceHash: 'a'.repeat(64),
     steps: [],
   })
-  mocks.computeAndStoreNutrition.mockReset().mockResolvedValue(null)
   mocks.triggerCookingModeMappingGeneration.mockReset().mockResolvedValue(null)
   mocks.getIdToken.mockReset().mockResolvedValue('token')
 })
@@ -205,18 +202,11 @@ describe('queue category review boundary', () => {
   })
 })
 
-describe('nutrition / Cooking Mode mapping independence on publish (Implementation 6, Phase 27)', () => {
+describe('Cooking Mode mapping outcomes on publish (Implementation 6, Phase 27)', () => {
   it.each([
-    ['nutrition succeeds + mapping succeeds', null, { outcome: 'GENERATED' }],
-    ['nutrition fails + mapping succeeds', null, { outcome: 'GENERATED' }],
-    ['nutrition succeeds + mapping fails', null, null],
-    ['nutrition fails + mapping fails', null, null],
-  ] as const)('%s: the recipe publish still completes', async (_label, nutritionResolution, mappingResolution) => {
-    // computeAndStoreNutrition/triggerCookingModeMappingGeneration both never
-    // throw in production (they flag/log failure internally) — mirror that
-    // never-throws contract here rather than rejecting the mock, so this
-    // test exercises the same call shape the real publish handler sees.
-    mocks.computeAndStoreNutrition.mockResolvedValue(nutritionResolution)
+    ['mapping succeeds', { outcome: 'GENERATED' }],
+    ['mapping fails', null],
+  ] as const)('%s: the recipe publish still completes', async (_label, mappingResolution) => {
     mocks.triggerCookingModeMappingGeneration.mockResolvedValue(mappingResolution)
 
     const onPublish = renderCard('Snacks')
@@ -224,34 +214,8 @@ describe('nutrition / Cooking Mode mapping independence on publish (Implementati
 
     await waitFor(() => expect(onPublish).toHaveBeenCalledWith('queue-1'))
     expect(mocks.publishQueuedRecipe).toHaveBeenCalledTimes(1)
-    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledTimes(1)
     expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledTimes(1)
     expect(mocks.deleteFromQueue).toHaveBeenCalledWith('user-1', 'queue-1')
-  })
-
-  it('runs nutrition and mapping generation concurrently, not sequentially', async () => {
-    const order: string[] = []
-    mocks.computeAndStoreNutrition.mockImplementation(async () => {
-      order.push('nutrition-start')
-      await new Promise(resolve => setTimeout(resolve, 10))
-      order.push('nutrition-end')
-      return null
-    })
-    mocks.triggerCookingModeMappingGeneration.mockImplementation(async () => {
-      order.push('mapping-start')
-      await new Promise(resolve => setTimeout(resolve, 10))
-      order.push('mapping-end')
-      return null
-    })
-
-    const onPublish = renderCard('Snacks')
-    fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
-    await waitFor(() => expect(onPublish).toHaveBeenCalledWith('queue-1'))
-
-    // Both started before either finished — proves they ran concurrently
-    // rather than one awaiting the other's completion first.
-    expect(order.indexOf('mapping-start')).toBeLessThan(order.indexOf('nutrition-end'))
-    expect(order.indexOf('nutrition-start')).toBeLessThan(order.indexOf('mapping-end'))
   })
 
   it('keeps the queued draft recoverable and skips enrichment on a title collision', async () => {
@@ -264,7 +228,6 @@ describe('nutrition / Cooking Mode mapping independence on publish (Implementati
     expect((await screen.findByRole('alert')).textContent).toContain('already exists')
     expect(screen.getByText('Queued Recipe')).toBeTruthy()
     expect(mocks.deleteFromQueue).not.toHaveBeenCalled()
-    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
     expect(mocks.triggerCookingModeMappingGeneration).not.toHaveBeenCalled()
   })
 
@@ -274,7 +237,6 @@ describe('nutrition / Cooking Mode mapping independence on publish (Implementati
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
 
     await waitFor(() => expect(mocks.deleteFromQueue).toHaveBeenCalledTimes(1))
-    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
     expect(mocks.triggerCookingModeMappingGeneration).not.toHaveBeenCalled()
   })
 })
@@ -315,7 +277,6 @@ describe('manual queue publication integrity', () => {
   }
   it('publishes the full 13/7 fixture with four numeric servings, author, reported total and two methods', async () => {
     mocks.prepareCookingStepIngredientMap.mockResolvedValueOnce(undefined)
-    mocks.computeAndStoreNutrition.mockRejectedValueOnce(new Error('optional unavailable'))
     mocks.triggerCookingModeMappingGeneration.mockRejectedValueOnce(new Error('optional filtered'))
     const onPublish = manualCard()
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
@@ -332,7 +293,6 @@ describe('manual queue publication integrity', () => {
     expect(parsed.description).toBe(manualRecipeFixture.description)
     expect(write.content).toContain('Serves: 4')
     expect(write.sourceURL).toBe(manualRecipeFixture.sourceURL)
-    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
     expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
   })
   it('keeps unknown servings absent rather than inventing a default', async () => {
@@ -403,18 +363,22 @@ describe('manual queue publication integrity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry cleanup' }))
     await waitFor(() => expect(mocks.deleteFromQueue).toHaveBeenCalledTimes(2))
     expect(mocks.prepareCookingStepIngredientMap).toHaveBeenCalledOnce()
-    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
     expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
     expect(mocks.publishQueuedRecipe).toHaveBeenCalledOnce()
     expect(mocks.publishQueuedRecipe.mock.calls[0][2].title).toBe(manualRecipeFixture.title)
   })
-  it('preserves publisher nutrition and skips computed nutrition for imported recipes', async () => {
+  it('publishes legacy queue items without copying sourceNutrition', async () => {
     const nutrition = { calories: 123, protein_g: 1, carbs_g: 2, fat_g: 3, fiber_g: 4, sugar_g: 5, servings: 4, source: 'source_site' }
-    manualCard({ sourceNutrition: nutrition })
+    const legacyItem = { ...manualRecipeFixture, sourceNutrition: nutrition }
+    manualCard(legacyItem)
     fireEvent.click(screen.getByRole('button', { name: 'Publish to collection' }))
     await waitFor(() => expect(mocks.publishQueuedRecipe).toHaveBeenCalled())
-    expect(mocks.publishQueuedRecipe.mock.calls[0][2].nutrition).toEqual(nutrition)
-    expect(mocks.computeAndStoreNutrition).not.toHaveBeenCalled()
+    const write = mocks.publishQueuedRecipe.mock.calls[0][2]
+    expect(write).not.toHaveProperty('nutrition')
+    expect(write).not.toHaveProperty('nutritionStatus')
+    expect(write).not.toHaveProperty('sourceNutrition')
+    expect(write.servings).toBe(4)
+    await waitFor(() => expect(mocks.deleteFromQueue).toHaveBeenCalledWith('user-1', 'manual-queue'))
   })
 })
 
@@ -530,7 +494,6 @@ describe('Private review decisions', () => {
     fireEvent.click(publish)
     await waitFor(() => expect(done).toHaveBeenCalledOnce())
     expect(mocks.publishQueuedRecipe.mock.calls.map(call => call[2].title)).toEqual(['Queued Recipe', 'Another title'])
-    expect(mocks.computeAndStoreNutrition).toHaveBeenCalledOnce()
     expect(mocks.triggerCookingModeMappingGeneration).toHaveBeenCalledOnce()
   })
 
@@ -542,7 +505,7 @@ describe('Private review decisions', () => {
     await waitFor(() => expect(done).toHaveBeenCalledWith('queue-1'))
     expect(mocks.deleteFromQueue).toHaveBeenCalledOnce()
     for (const fn of [mocks.getIdToken, mocks.publishQueuedRecipe, mocks.prepareCookingStepIngredientMap,
-      mocks.computeAndStoreNutrition, mocks.triggerCookingModeMappingGeneration]) expect(fn).not.toHaveBeenCalled()
+      mocks.triggerCookingModeMappingGeneration]) expect(fn).not.toHaveBeenCalled()
   })
 
   it('blocks oversized serialized content before preparation even when individual rows fit', async () => {

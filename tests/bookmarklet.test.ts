@@ -184,7 +184,8 @@ describe('production bookmarklet transport', () => {
     const { capture } = launch(`<script type="application/ld+json">${JSON.stringify(recipe)}</script>`)
     const facts = extractSourceRecipeFacts(capture.capturedHtml)
     expect(facts.recipe?.recipeYield).toEqual(recipe.recipeYield)
-    expect(facts.nutrition).toBeUndefined()
+    expect(capture.capturedHtml).not.toContain('calories')
+    expect(facts.recipe).not.toHaveProperty('nutrition')
   })
 
   it.each([

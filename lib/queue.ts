@@ -10,7 +10,6 @@ import {
   recipeIdForTitle,
   type SharedRecipeWrite,
 } from './recipes'
-import type { RecipeNutrition } from '@/types/recipe'
 import { readCookingMethods, suggestCookingMethods, validateCookingMethods, type RecipeDraftCookingMethods } from './cookingMethods'
 import { isValidCookNotes } from './cookNotes'
 
@@ -30,9 +29,6 @@ export interface QueuedRecipe extends RecipeDraftCookingMethods {
   servings: string
   prepTime: string
   cookTime: string
-  // Complete, deterministic publisher nutrition captured before AI parsing.
-  // Partial source metadata is intentionally not stored as a nutrition result.
-  sourceNutrition?: RecipeNutrition
   status: 'pending' | 'published'
   publishedRecipeId?: string
   publishedAt?: unknown
@@ -70,6 +66,8 @@ export async function getQueue(uid: string): Promise<QueuedRecipe[]> {
   const snap = await getDocs(query(queuePath(uid), orderBy('createdAt', 'desc')))
   return snap.docs.map(d => {
     const { cookingMethods, ...data } = d.data()
+    // Read older drafts without forwarding retired publisher metadata.
+    delete data.sourceNutrition
     const methods = readCookingMethods(cookingMethods)
     return { id: d.id, ...data, ...(methods !== undefined ? { cookingMethods: methods } : {}) } as QueuedRecipe
   })

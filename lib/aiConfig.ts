@@ -23,12 +23,6 @@ export const AI_CACHE_ID = [
   AI_PROMPT_VERSION,
 ].join(':')
 
-export const AI_PROVENANCE = {
-  provider: AI_PROVIDER,
-  model: AI_MODEL,
-  prompt_version: AI_PROMPT_VERSION,
-} as const
-
 export function aiCacheKey(base: string, context?: string): string {
   return [base, AI_CACHE_ID, context].filter(Boolean).join(':')
 }

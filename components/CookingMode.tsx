@@ -130,7 +130,7 @@ interface WakeLockSentinelLike {
 }
 
 interface CookingModeProps {
-  pair?: { recipes: readonly [Recipe, Recipe], onSaveDish: (slot: Slot, servings: number) => Promise<void> }
+  pair?: { recipes: readonly [Recipe, Recipe], onSaveDish: (slot: Slot) => Promise<void> }
   title: string
   ingredients: string[]
   instructions: string[]
@@ -140,13 +140,7 @@ interface CookingModeProps {
   onAskStep?: (stepIndex: number, trigger: HTMLButtonElement) => void
   onEndSession?: () => void
   onClose: () => void
-  /**
-   * Cooked-capture hook (Surface 2): when provided, finishing the cook flow
-   * offers a "Mark as cooked?" step with a servings-eaten input. The parent
-   * owns all Firestore writes (plan + consumption log) — this component stays
-   * presentational.
-   */
-  onMarkCooked?: (servingsEaten: number) => Promise<void>
+  onMarkCooked?: () => Promise<void>
 }
 
 export default function CookingMode({
@@ -189,7 +183,6 @@ export default function CookingMode({
   const saving = useRef(false)
   const live = useRef(false)
   const end = onEndSession ?? onClose
-  const [servingsInput, setServingsInput] = useState('1')
   const [savingCooked, setSavingCooked] = useState(false)
   const [cookedError, setCookedError] = useState('')
   const cookedErrorId = useId()
@@ -382,23 +375,19 @@ export default function CookingMode({
     if (cookedError) markCookedButton.current?.focus()
   }, [cookedError])
 
-  const servingsEaten = Number(servingsInput)
-  const servingsValid = Number.isFinite(servingsEaten) && servingsEaten > 0
   async function handleConfirmCooked() {
-    if (!onMarkCooked || !servingsValid || saving.current) return
+    if (!onMarkCooked || saving.current) return
     saving.current = true
     setSavingCooked(true)
     setCookedError('')
     try {
-      await onMarkCooked(servingsEaten)
+      await onMarkCooked()
       if (live.current) end()
-    } catch (error) {
+    } catch {
       if (!live.current) return
       saving.current = false
       setSavingCooked(false)
-      setCookedError((error as { code?: string })?.code === 'cook-event-nutrition-unavailable'
-        ? 'Nutrition is unavailable. Calculate it on the recipe page or finish without saving.'
-        : 'Couldn’t save. Check your connection and try again.')
+      setCookedError('Couldn’t save. Check your connection and try again.')
     }
   }
 
@@ -633,17 +622,14 @@ export default function CookingMode({
         <strong>{title}</strong>
         <p>Finishing clears progress and stops all timers.</p>
         {onMarkCooked && <>
-          <p>Mark cooked updates your meal plan and logs servings to today’s nutrition.</p>
-          <label>Servings eaten<input type="number" step="any" inputMode="decimal" value={servingsInput}
-            aria-describedby={cookedError ? cookedErrorId : undefined} aria-invalid={cookedError ? true : undefined}
-            disabled={savingCooked} onChange={e => setServingsInput(e.target.value)} /></label>
+          <p>Mark cooked updates your meal plan and cooking history.</p>
           {cookedError && <p role="alert" id={cookedErrorId}>{cookedError}</p>}
         </>}
       </div>
       <div className="cook-row cook-actions">
         <button disabled={savingCooked} onClick={dismiss}>Keep cooking</button>
         <button disabled={savingCooked} onClick={end}>Finish without saving</button>
-        {onMarkCooked && <button className="cook-primary" ref={markCookedButton} disabled={!servingsValid || savingCooked}
+        {onMarkCooked && <button className="cook-primary" ref={markCookedButton} disabled={savingCooked}
           aria-describedby={cookedError ? cookedErrorId : undefined}
           onClick={handleConfirmCooked}>{savingCooked ? 'Saving…' : 'Mark cooked'}</button>}
       </div>
@@ -708,7 +694,6 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
   signedIn: boolean
 }) {
   const [selected, select] = useState(session.dishes.map(d => !d.saved))
-  const [amounts, setAmounts] = useState<string[]>(session.dishes.map(d => d.occurredAt && !d.saved ? '' : '1'))
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const live = useRef(false)
@@ -729,26 +714,24 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
   }, [busy])
   const slots = [0, 1] as const
   const review = slots.filter(i => selected[i] && !session.dishes[i].saved)
-    .map(slot => ({ slot, servings: Number(amounts[slot]) }))
-  const valid = review.length > 0 && review.every(r => Number.isFinite(r.servings) && r.servings > 0)
-  const retry = review.length === 1 && (errors[review[0].slot] || session.dishes[review[0].slot].occurredAt !== null)
+  const valid = review.length > 0
+  const retry = review.length === 1 && (errors[review[0]] || session.dishes[review[0]].occurredAt !== null)
   async function submit() {
     if (savingRef.current || !signedIn || !valid) return
     savingRef.current = true
     submitted.current = true
     setBusy(true)
     const failures = [...errors]
-    for (const { slot, servings } of review) {
+    for (const slot of review) {
       if (!live.current) return
       try {
-        await pair.onSaveDish(slot, servings)
+        await pair.onSaveDish(slot)
         failures[slot] = ''
       } catch (error) {
         const code = (error as { code?: string })?.code
         failures[slot] = code === 'permission-denied' ? 'Permission denied. Check access before retrying.' :
-          code === 'cook-event-nutrition-unavailable' ? 'Nutrition is unavailable. Calculate it before retrying.' :
           code === 'source' ? 'Couldn’t verify both recipes. Check the recipes and retry.' :
-          'Save unconfirmed. Check your connection and retry using the original servings.'
+          'Save unconfirmed. Check your connection and retry.'
       }
     }
     if (!live.current) return
@@ -760,7 +743,7 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
   const savedCount = session.dishes.filter(d => d.saved).length
   const unsettled = errors.some(Boolean) || session.dishes.some(d => !d.saved && d.occurredAt !== null)
   // Three distinguishable outcomes, stated once above the dishes. Each dish
-  // keeps its own status and error beside its servings field.
+  // keeps its own status and error beside its checkbox.
   // No outcome while an attempt is still in flight: the first dish is saved before the second settles.
   const outcome = !signedIn || busy ? null : complete ? { kind: 'complete', text: 'Both dishes saved.' }
     : savedCount ? { kind: 'partial', text: '1 of 2 dishes saved. The other is not saved yet.' }
@@ -770,22 +753,19 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
     <div className="cook-sheet-body">
     {signedIn && <>
       {outcome && <p id={outcomeId} className="cook-outcome" data-outcome={outcome.kind}><strong>{outcome.text}</strong></p>}
-      <p>Mark cooked updates your meal plan and logs servings for each selected dish separately. Existing servings stay unchanged.</p>
-      {!complete && session.dishes.some(d => d.saved) && <p>Saved dishes stay locked. Review the servings for the remaining dishes before submitting.</p>}
+      <p>Mark cooked updates your meal plan for each selected dish.</p>
+      {!complete && session.dishes.some(d => d.saved) && <p>Saved dishes stay locked. Review the remaining dishes before submitting.</p>}
       {slots.map(i => {
         const dish = session.dishes[i]
         const title = pair.recipes[i].title
         return <fieldset className="cook-review" key={dish.recipeId} disabled={busy || dish.saved}>
           <label><input type="checkbox" checked={selected[i] || dish.saved}
+            aria-describedby={errors[i] ? ids + '-error-' + i : dish.occurredAt && !busy && !dish.saved ? ids + '-note-' + i : undefined}
+            aria-invalid={errors[i] ? true : undefined}
             onChange={() => select(selected.map((v, j) => j === i ? !v : v))} />{title}</label>
           {dish.saved ? <strong>Saved</strong> : <>
-            <label>Servings eaten · {title}<input type="number" step="any" inputMode="decimal"
-              disabled={!selected[i]} value={amounts[i]}
-              aria-describedby={errors[i] ? ids + '-error-' + i : dish.occurredAt && !busy ? ids + '-note-' + i : undefined}
-              aria-invalid={errors[i] ? true : undefined}
-              onChange={e => setAmounts(amounts.map((v, j) => j === i ? e.target.value : v))} /></label>
             {errors[i] ? <p role="alert" id={ids + '-error-' + i}>{errors[i]}</p> : dish.occurredAt && !busy &&
-              <p id={ids + '-note-' + i}>Save unconfirmed. Recheck servings before retrying for {formatScheduleTimestamp(dish.occurredAt)}.</p>}
+              <p id={ids + '-note-' + i}>Save unconfirmed. Retry for {formatScheduleTimestamp(dish.occurredAt)}.</p>}
           </>}
         </fieldset>
       })}

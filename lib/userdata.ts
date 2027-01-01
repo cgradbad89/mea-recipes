@@ -120,10 +120,6 @@ export interface RecipeMeta {
     imageURL?: string
     prepTime?: string
     cookTime?: string
-    // Per-user servings override (Batch 3). When set, this user's per-serving
-    // macros derive from shared nutrition.total ÷ servings; the shared
-    // recipe.servings / nutrition.total are never mutated. Absent → shared default.
-    servings?: number
   }
 }
 
@@ -167,24 +163,6 @@ export async function saveRecipeMeta(uid: string, recipeID: string, meta: Partia
   data.recipeID = recipeID
   data.updatedAt = serverTimestamp()
   await setDoc(doc(metaPath(uid), sanitizeMetaID(recipeID)), data, { merge: true })
-}
-
-/**
- * Set or clear THIS user's personal servings override for a recipe
- * (`meta.overrides.servings`). Pass null to clear it and fall back to the
- * recipe's shared default. A deep-merge write that touches ONLY `overrides.servings`
- * — other overrides (title/content/image…) and the shared recipe doc are untouched.
- */
-export async function setServingsOverride(uid: string, recipeID: string, servings: number | null): Promise<void> {
-  await setDoc(
-    doc(metaPath(uid), sanitizeMetaID(recipeID)),
-    {
-      recipeID,
-      overrides: { servings: servings == null ? deleteField() : servings },
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  )
 }
 
 // ─── Week Plans ───────────────────────────────────────────────────────────────
@@ -367,21 +345,6 @@ export async function moveRecipeToWeek(
       const next = toPlanned.some(el => elementRecipeID(el) === recipeID) ? toPlanned : [...toPlanned, moved]
       tx.update(toRef, { plannedRecipeIDs: next, updatedAt: serverTimestamp() })
     }
-  })
-}
-
-export async function markRecipeCooked(uid: string, weekID: string, recipeID: string, cooked: boolean): Promise<void> {
-  const ref = doc(weekPlansPath(uid), weekID)
-  await runTransaction(db, async tx => {
-    const snap = await tx.get(ref)
-    if (!snap.exists()) return
-    const plan = snap.data() as WeekPlan
-    const cookedIDs = cooked
-      ? [...new Set([...(plan.cookedRecipeIDs || []), recipeID])]
-      : (plan.cookedRecipeIDs || []).filter(id => id !== recipeID)
-    // Only cooked[] changes; planned[] is left exactly as stored (cooked items need
-    // neither day nor role, and we avoid churning the planned array's element shapes).
-    tx.update(ref, { cookedRecipeIDs: cookedIDs, updatedAt: serverTimestamp() })
   })
 }
 

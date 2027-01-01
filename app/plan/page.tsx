@@ -10,7 +10,7 @@ import { matchesReview, planKey, rebuildFailure, rebuildSessionKey, RebuildConfl
 import { useAuth } from '@/lib/AuthContext'
 import {
   subscribeWeekPlan, weekIDFromDate, removeRecipeFromWeekPlan, getWeekPlan,
-  markRecipeCooked, addRecipeIngredientsToGrocery,
+  addRecipeIngredientsToGrocery,
   moveRecipeToWeek, saveRecipeMeta, readRebuildItems, rebuildGroceryFromPlan,
   publishSharedPlan, unpublishSharedPlan, subscribeSharedPlanPublication,
   subscribeSharedWeekPlans, addRecipeToWeekPlan,
@@ -21,8 +21,7 @@ import {
 import { useAppData } from '@/components/AppDataProvider'
 import { parseRecipeContent, getRecipeById, invalidateRecipeCache, recipeUrl } from '@/lib/recipes'
 import { runCalendarPush, type CalendarOp } from '@/lib/googleCalendar'
-import { logCookEvent, undoCookEvent, getTodayCookEventForRecipe } from '@/lib/consumptionLog'
-import { perServingForViewer } from '@/lib/nutrition'
+import { logCookEvent, undoCookEvent } from '@/lib/cookEvents'
 import StarRating from '@/components/StarRating'
 import RecipeImage from '@/components/RecipeImage'
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
@@ -62,65 +61,6 @@ function addWeeks(weekID: string, delta: number): string {
   const d = new Date(weekID + 'T12:00:00')
   d.setDate(d.getDate() + delta * 7)
   return weekIDFromDate(d)
-}
-
-// Inline prompt shown when ticking "cooked": captures servings eaten so the
-// cook event lands in the consumption log (Surface 2). "Just mark cooked"
-// updates the plan without logging.
-function CookServingsModal({
-  recipeName,
-  onConfirm,
-  onSkip,
-}: {
-  recipeName: string
-  onConfirm: (servingsEaten: number) => Promise<void>
-  onSkip: () => Promise<void>
-}) {
-  const [servings, setServings] = useState('1')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const v = parseFloat(servings)
-  const valid = Number.isFinite(v) && v > 0
-
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true)
-    setError('')
-    try { await fn() } catch { setError("Couldn't save — try again."); setBusy(false) }
-  }
-
-  return (
-    <div className="bg-card border border-amber/20 rounded-xl p-4 animate-fade-in">
-      <p className="text-cream text-sm font-body font-medium mb-1">
-        Cooked <span className="text-amber">{recipeName}</span> — log it to today?
-      </p>
-      <p className="text-faint text-xs font-body mb-3">Servings you ate:</p>
-      <div className="flex items-center gap-2 mb-3">
-        <input
-          type="number"
-          min="0.25"
-          step="0.25"
-          inputMode="decimal"
-          value={servings}
-          onChange={e => setServings(e.target.value)}
-          className="input-field w-24 text-sm"
-          autoFocus
-        />
-      </div>
-      {error && <p className="text-red-400 text-xs font-body mb-2">{error}</p>}
-      <div className="flex gap-2">
-        <button
-          onClick={() => valid && run(() => onConfirm(v))}
-          disabled={!valid || busy}
-          className="btn-primary text-xs px-3 py-1.5 disabled:opacity-40"
-        >
-          {busy ? 'Saving…' : 'Log & mark cooked'}
-        </button>
-        <button onClick={() => run(onSkip)} disabled={busy} className="btn-ghost text-xs px-3 py-1.5">
-          Just mark cooked
-        </button>
-      </div>
-    </div>
-  )
 }
 
 // Inline modal shown after marking a recipe cooked (if no existing rating)
@@ -365,7 +305,6 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     setRatingReadbackPending(null)
     setSavingRating(false)
   }, [uid])
-  const [servingsPromptFor, setServingsPromptFor] = useState<string | null>(null)
   const [context, setReview] = useState<ReviewContext | null>(null)
   const attempt = useRef<symbol | null>(null)
   const returnFocus = useRef(false)
@@ -586,63 +525,22 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     if (!user) return
     setPlanActionError('')
     try {
-      if (!isCooked) {
-        await undoCookEvent(user.uid, { recipeId: recipeID, weekID })
-        await refetchCookingHistory()
-        return
+      const event = { recipeId: recipeID, weekID }
+      if (isCooked) {
+        await logCookEvent(user.uid, {
+          ...event,
+          role: resolveRecipeRole(recipes[recipeID] && {
+            ...recipes[recipeID],
+            category: metas[recipeID]?.overrides?.category ?? recipes[recipeID]?.category,
+          }),
+        })
+      } else {
+        await undoCookEvent(user.uid, event)
       }
-      // Tick: if a cook-event was already logged today (e.g. via Cooking Mode),
-      // only update the plan — never create a duplicate log entry.
-      const existing = await getTodayCookEventForRecipe(user.uid, recipeID)
-      if (existing) {
-        await markRecipeCooked(user.uid, weekID, recipeID, true)
-        maybePromptRating(recipeID)
-        return
-      }
-      // Otherwise capture servings eaten first; the write happens on confirm.
-      setServingsPromptFor(recipeID)
+      await refetchCookingHistory()
+      if (isCooked) maybePromptRating(recipeID)
     } catch {
       setPlanActionError('Couldn’t update the cooked status — try again.')
-    }
-  }
-
-  const handleServingsConfirm = async (recipeID: string, servingsEaten: number) => {
-    if (!user) return
-    setPlanActionError('')
-    try {
-      // Shared cooked-capture pathway (same as Cooking Mode): plan + one log entry.
-      await logCookEvent(user.uid, {
-        recipeId: recipeID,
-        recipeName: recipes[recipeID]?.title || recipeID,
-        // Override-aware: log the per-serving macros this user actually sees.
-        perServing: perServingForViewer(recipes[recipeID]?.nutrition, metas[recipeID]?.overrides?.servings),
-        servingsEaten,
-        weekID,
-        role: resolveRecipeRole(recipes[recipeID] && {
-          ...recipes[recipeID],
-          category: metas[recipeID]?.overrides?.category ?? recipes[recipeID]?.category,
-        }),
-      })
-      await refetchCookingHistory()
-      setServingsPromptFor(null)
-      maybePromptRating(recipeID)
-    } catch (error) {
-      setPlanActionError('Couldn’t log the cooked servings — try again.')
-      throw error
-    }
-  }
-
-  const handleServingsSkip = async (recipeID: string) => {
-    if (!user) return
-    setPlanActionError('')
-    try {
-      await markRecipeCooked(user.uid, weekID, recipeID, true)
-      await refetchCookingHistory()
-      setServingsPromptFor(null)
-      maybePromptRating(recipeID)
-    } catch (error) {
-      setPlanActionError('Couldn’t mark this recipe cooked — try again.')
-      throw error
     }
   }
 
@@ -1065,8 +963,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
       )}
 
       {/* Tile action sheet (Batch 5.2) — bottom sheet on mobile, centered modal on
-          desktop. Mirrors the LogFoodSheet shell. Every action calls an EXISTING plan
-          writer (no plan logic reimplemented). */}
+          desktop. Actions reuse the plan writers. */}
       {sheetEntry && (
         <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="plan-sheet-title">
           <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={() => setSheetFor(null)} />
@@ -1162,7 +1059,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
                 {addedToGrocery === sheetEntry.recipeID ? 'Added to grocery' : 'Add ingredients to grocery'}
               </button>
 
-              {/* 5. Mark cooked (closes the sheet; the servings/rating flow takes over) */}
+              {/* 5. Mark cooked (closes the sheet; the rating prompt takes over) */}
               <button
                 disabled={!sheetRecipe && !cookedSet.has(sheetEntry.recipeID)}
                 onClick={() => { const rid = sheetEntry.recipeID; setSheetFor(null); handleMarkCooked(rid, !cookedSet.has(rid)) }}
@@ -1199,17 +1096,6 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Cooked-servings prompt (centered overlay so it reads well from any column) */}
-      {servingsPromptFor && recipes[servingsPromptFor] && (
-        <CenteredOverlay label="Log servings" onClose={() => setServingsPromptFor(null)}>
-          <CookServingsModal
-            recipeName={metas[servingsPromptFor]?.overrides?.title || recipes[servingsPromptFor].title}
-            onConfirm={s => handleServingsConfirm(servingsPromptFor, s)}
-            onSkip={() => handleServingsSkip(servingsPromptFor)}
-          />
-        </CenteredOverlay>
       )}
 
       {/* Post-cook rating prompt */}

@@ -18,7 +18,7 @@ describe('Warm Pantry navigation', () => {
     render(<Navigation />)
     const nav = screen.getByRole('navigation', { name: 'Main navigation' })
     expect(screen.getAllByRole('navigation')).toHaveLength(1)
-    expect(within(nav).getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/recipes', '/plan', '/grocery', '/nutrition'])
+    expect(within(nav).getAllByRole('link').map(a => a.getAttribute('href'))).toEqual(['/recipes', '/plan', '/grocery'])
     expect(within(nav).getByRole('link', { name: 'Recipes' }).getAttribute('aria-current')).toBe('page')
     openMore()
     const more = within(screen.getByRole('dialog', { name: 'More navigation' }))
