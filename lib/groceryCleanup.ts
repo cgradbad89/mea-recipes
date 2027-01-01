@@ -5,7 +5,8 @@ import {
   type GroceryCategory,
 } from './groceryCategories'
 import { groceryForm } from './groceryForms'
-import { mergeQuantities, normalizeNoun, parseIngredient } from './ingredientParser'
+import { parseGroceryIngredient } from './groceryAmounts'
+import { mergeQuantities, normalizeNoun, groceryMeasurement } from './ingredientParser'
 import { FIRESTORE_SAFE_BATCH_SIZE } from './chunkItems'
 import type { GroceryItem } from './userdata'
 
@@ -82,6 +83,12 @@ function itemIdentity(name: string, amount?: GroceryCleanupItem): GroceryIdentit
   }
   // Ratios such as 80/20 are purchase qualifiers, even inside parentheses.
   const ratios = (name || '').match(/\b\d{2,3}\s*\/\s*\d{1,3}\b/g) || []
+  // Legacy names may contain a complete measurement. Compare the purchase
+  // after extracting it, just as cleanupSource does when computing the sum.
+  if (!amount?.quantity && !amount?.unit) {
+    const parsed = parseGroceryIngredient(name)
+    if (groceryMeasurement(parsed.unit)) name = parsed.name
+  }
   const beforeDirections = (name || '')
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
@@ -149,7 +156,7 @@ function annotations(name: string): string {
 }
 
 function cleanupSource(item: GroceryCleanupItem) {
-  const parsed = parseIngredient(item.name)
+  const parsed = parseGroceryIngredient(item.name)
   const safe = parsed.confidence === 'high' &&
     !(!parsed.quantity && /^\s*[-*•·]?\s*[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/.test(item.name))
   return {
@@ -166,7 +173,7 @@ function cleanupName(item: GroceryCleanupItem, proposed?: string): string {
   if (groceryForm(item)) return source.name
   const candidate = (proposed || source.name).trim()
   if (annotations(candidate) !== annotations(item.name)) return source.name
-  const parsed = parseIngredient(candidate)
+  const parsed = parseGroceryIngredient(candidate)
   // Proposed measurements have no authority; use only its noun after a safe split.
   if (parsed.confidence !== 'high') return source.name
   const name = parsed.quantity ? parsed.name : candidate

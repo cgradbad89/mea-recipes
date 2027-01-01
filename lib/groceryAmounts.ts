@@ -1,4 +1,20 @@
-import { groceryFraction, groceryMeasurement, mixedNumber, type QtyUnit } from './ingredientParser'
+import {
+  groceryFraction, groceryMeasurement, mixedNumber, parseIngredient, sumGroceryMeasures,
+  type ParsedIngredient, type QtyUnit,
+} from './ingredientParser'
+
+/** The recipe parser deliberately leaves the second measure in the noun.
+ * Only groceries consume it, before deciding which product the line names. */
+export function parseGroceryIngredient(raw: string, parsed = parseIngredient(raw)): ParsedIngredient {
+  if (!parsed.quantity || !/\bplus\b|\+/i.test(raw)) return parsed
+  // The shared parser expects a space after a unit, including before "+".
+  const first = !parsed.unit && raw.includes('+') ? parseIngredient(raw.replace('+', ' + ')) : parsed
+  const tail = first.name.match(/^(?:plus\b|\+)\s*(.+)$/i)
+  if (!first.unit || !tail || /^[-*•·]/.test(tail[1])) return parsed
+  const second = parseIngredient(tail[1])
+  const total = sumGroceryMeasures(first, second)
+  return total ? { ...second, ...total } : parsed
+}
 
 // Only descend from the stored unit. Each step names the smaller unit and
 // the simple fractions available before descending, largest first.

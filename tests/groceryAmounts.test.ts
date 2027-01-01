@@ -74,3 +74,44 @@ describe('exact grocery measurements', () => {
     }
   })
 })
+
+describe('two leading grocery measurements', () => {
+  it.each([
+    ['1/2 cup plus 1 tablespoon extra-virgin olive oil', 'extra-virgin olive oil', '1/2 cup + 1 tbsp'],
+    ['1 tablespoon plus 1 teaspoon soy sauce', 'soy sauce', '1 tbsp + 1 tsp'],
+    ['2 tablespoons plus 1 large egg', 'plus 1 large egg', '2 tablespoons'],
+    ['1 cup flour, plus 2 tbsp for dusting', 'flour, plus 2 tbsp for dusting', '1 cup'],
+    ['1/3 cup olive oil plus 2 tablespoons', 'olive oil plus 2 tablespoons', '1/3 cup'],
+    ['1 tbsp + 1 tsp seasoning, divided', 'seasoning', '1 tbsp + 1 tsp'],
+    ['1 ½ teaspoons + 2 tablespoons oil', 'oil', '2 1/2 tablespoons'],
+    ['¼ cup + 2 tbsp cheese, divided', 'cheese', '1/4 cup + 2 tbsp'],
+    ['4 cups + 3 cups broth', 'broth', '7 cups'],
+    ['1 Tbsp. plus 1 1/2 tsp. seasoning', 'seasoning', '1 1/2 tbsp'],
+    ['- 2 tablespoons plus 1 teaspoon soy sauce, plus more to taste', 'soy sauce', '2 tbsp + 1 tsp'],
+    ['¾ cup plus 2 tablespoons oil', 'oil', '3/4 cup + 2 tbsp'],
+    ['1 tsp+1 tbsp oil', 'oil', '1 tbsp + 1 tsp'],
+    ['1 lb + 6 oz beef', 'beef', '1 lb + 6 oz'],
+    ['5 ml PLUS 1 l stock', 'stock', '1.005 l'],
+    ['1 kg + 1 g rice', 'rice', '1.001 kg'],
+    ['1 cup + 1 oz rice', '+ 1 oz rice', '1 cup'],
+    ['1 cup plus 100 ml milk', 'plus 100 ml milk', '1 cup'],
+    ['1-2 cups + 1 tsp oil', '+ 1 tsp oil', '1-2 cups'],
+    ['1 can + 1 can beans', '+ 1 can beans', '1 can'],
+    ['1 tsp plus 1 tbsp parsley', 'fresh parsley', '1 tbsp + 1 tsp'],
+    ['1 tbsp plus 1 tsp parsley', 'fresh parsley', '1 tbsp + 1 tsp'],
+  ])('prepares %s', (line, name, shown) => {
+    const [purchase] = prepareRecipeGroceryItems([line])
+    expect(purchase.name).toBe(name)
+    expect(formatGroceryAmount(purchase)).toBe(shown)
+  })
+
+  it.each([
+    ['1/2 cup plus 1 tablespoon extra-virgin olive oil', '1/2', 'cup', 'plus 1 tablespoon extra-virgin olive oil'],
+    ['1 tablespoon plus 1 teaspoon soy sauce', '1', 'tablespoon', 'plus 1 teaspoon soy sauce'],
+    ['2 tablespoons plus 1 large egg', '2', 'tablespoons', 'plus 1 large egg'],
+    ['1 cup flour, plus 2 tbsp for dusting', '1', 'cup', 'flour, plus 2 tbsp for dusting'],
+    ['1 tbsp + 1 tsp oil', '1', 'tbsp', '+ 1 tsp oil'],
+  ])('preserves the shared recipe parse of %s', (line, quantity, unit, name) => {
+    expect(parseIngredient(line)).toEqual({ quantity, unit, name, confidence: 'high' })
+  })
+})

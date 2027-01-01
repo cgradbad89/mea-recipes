@@ -347,3 +347,17 @@ it('retains explicit manual wording when an inherited teaspoon could change the 
   const plan = await requestGroceryCleanup(items, async () => [])
   expect(plan.changes).toMatchObject([{ name: 'Fresh Parsley', quantity: '1', unit: 'tsp', category: 'Produce' }])
 })
+
+it('keeps both inline measures in a legacy name through cleanup preview and application validation', async () => {
+  const items = [
+    grocery(0, { name: '1/2 cup plus 1 tbsp oil', quantity: '', unit: '' }),
+    grocery(1, { name: 'oil', quantity: '1', unit: 'tbsp' }),
+  ]
+  const plan = await requestGroceryCleanup(items, async () => [])
+  expect(plan.changes).toMatchObject([{ name: 'oil', quantity: '5/8', unit: 'cup', action: 'merge' }])
+  expect(buildGroceryCleanupGroups(plan)[0].change).toEqual(plan.changes[0])
+})
+
+it('keeps purchase ratios distinct when comparing legacy inline measurements', () => {
+  expect(areLikelySameGroceryItem('80/20 lb ground beef', '93/7 lb ground beef')).toBe(false)
+})

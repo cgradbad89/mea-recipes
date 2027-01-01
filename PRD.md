@@ -975,6 +975,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     quantity/unit/category fields as overrides — `rejectContentArtifacts` stays unset, preserving
     manual add's historic behavior of never rejecting a typed line on subheader/URL/empty-name
     grounds (a manually typed line is not scraped recipe content).
+    **Leading measures.** Grocery preparation and cleanup combine two leading numeric
+    measurements connected by `plus` or `+` within one family before classification.
+    A noun before the connector, counts, ranges and mixed families retain their original
+    parse. Recipe parsing, cooking-step mapping and the stored recipe text stay unchanged.
     **Purchase form and identity.** `lib/groceryForms.ts` resolves herbs and ginger before
     preparation text is removed or amounts are combined. Distinct products retain their names.
     Bay leaves stay in spices. Explicit fresh, dried, ground, powdered or rubbed language wins

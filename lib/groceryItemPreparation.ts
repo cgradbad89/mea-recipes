@@ -1,36 +1,10 @@
-// ─── Shared grocery-item preparation pipeline ────────────────────────────────
-//
-// One pure, deterministic, Firebase-free, AI-free, UI-free function used at
-// BOTH grocery entry points:
-//   recipe ingredient line  → prepareGroceryItem → addRecipeIngredientsToGrocery (lib/userdata.ts)
-//   manual grocery add      → prepareGroceryItem → handleAddItem (app/grocery/page.tsx)
-//
-// This is a behavior-preserving consolidation (2026-08-23) of preparation logic
-// that was previously duplicated/divergent between the two call sites. It owns
-// ONLY the deterministic "raw input → candidate item" step. It intentionally
-// does NOT own:
-//   - Firestore reads/writes
-//   - existing-item identity lookup or the merge decision itself
-//     (see mergeQuantities/convertQuantity in lib/ingredientParser.ts)
-//   - sourceRecipeIDs tracking
-//   - timestamps
-//   - React state / UI / toasts
-//   - AI calls — the manual-add per-item AI fallback for an ambiguous line
-//     (POST /api/grocery-cleanup {mode:'parse-line'}) is async and stays in
-//     app/grocery/page.tsx; its RESOLVED result is fed in via `parsedOverride`
-//     below rather than re-parsed here.
-//
-// It composes three existing single-purpose, dependency-free modules and adds
-// no new vocabulary, category rule, or heuristic of its own:
-//   - lib/ingredientParser.ts   → parseIngredient, normalizeNoun
-//   - lib/groceryCategories.ts  → categorizeIngredient
-//   - lib/recipeContent.ts      → isIngredientSubheader, isExplicitUrl
-// It lives in its own module (rather than lib/ingredientParser.ts) specifically
-// so those three stay single-purpose and import-free of each other — see the
-// header comment on lib/ingredientParser.ts ("single source of truth for
-// measurement/unit vocabulary").
+// Shared, deterministic grocery preparation. Recipe additions and manual
+// entries resolve a candidate before identity matching, merging or persistence.
+// The manual form handles any asynchronous AI fallback and supplies its result
+// via parsedOverride. Only the grocery boundary combines leading measures.
 
-import { parseIngredient, normalizeNoun, mergeQuantities, groceryQuantity } from './ingredientParser'
+import { parseGroceryIngredient } from './groceryAmounts'
+import { normalizeNoun, mergeQuantities, groceryQuantity } from './ingredientParser'
 import { categorizeIngredient, type GroceryCategory } from './groceryCategories'
 import { isExplicitUrl, isIngredientSubheader } from './recipeContent'
 import { purchaseIdentity } from './groceryPurchaseIdentity'
@@ -89,34 +63,16 @@ export function prepareGroceryItem(input: PrepareGroceryItemInput): PreparedGroc
     return null
   }
 
-  let quantity: string
-  let unit: string
-  let name: string
-  let confidence: 'high' | 'low'
+  const override = input.parsedOverride
+  const parsed = parseGroceryIngredient(raw, override && { ...override, confidence: 'high' })
+  const parsedName = parsed.name.trim()
+  if (input.rejectContentArtifacts && (!parsedName || isExplicitUrl(parsedName))) return null
 
-  if (input.parsedOverride) {
-    name = (input.parsedOverride.name || '').trim() || trimmed
-    quantity = input.parsedOverride.quantity || ''
-    unit = input.parsedOverride.unit || ''
-    confidence = 'high'
-  } else {
-    const parsed = parseIngredient(raw)
-    const parsedName = parsed.name.trim()
-
-    if (input.rejectContentArtifacts && (!parsedName || isExplicitUrl(parsedName))) {
-      return null
-    }
-
-    const usable = parsed.confidence === 'high'
-    name = usable && parsedName ? parsedName : trimmed
-    quantity = usable ? parsed.quantity : ''
-    unit = usable ? parsed.unit : ''
-    confidence = parsed.confidence
-  }
-
-  quantity = input.quantityOverride?.trim() || quantity
-  unit = input.unitOverride?.trim() || unit
-  quantity = groceryQuantity(quantity, unit)
+  const { confidence } = parsed
+  const usable = confidence === 'high'
+  const name = usable && parsedName ? parsedName : trimmed
+  const unit = input.unitOverride?.trim() || (usable ? parsed.unit : '')
+  const quantity = groceryQuantity(input.quantityOverride?.trim() || (usable ? parsed.quantity : ''), unit)
 
   return {
     quantity,

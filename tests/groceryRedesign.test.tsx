@@ -749,3 +749,18 @@ it('preserves a manual fraction on shortcut reuse and sums any inline shortcut m
   await act(async () => { click('Add 2 tbsp Oil to list') })
   expect(m.update.mock.calls[1][1]).toMatchObject({ quantity: '1 1/4', unit: 'cup' })
 })
+
+it.each(['typed', 'saved'])('prepares both measurements from a %s manual entry', async source => {
+  const line = '1/2 cup plus 1 tbsp oil'
+  m.saved.mockResolvedValue([staple(line)])
+  await mount()
+  if (source === 'saved') {
+    details()
+    await act(async () => { click('Add ' + line + ' to list') })
+  } else {
+    type(line)
+    await act(async () => { submit() })
+  }
+  expect(m.write.mock.calls[0][1]).toMatchObject({ name: 'oil', quantity: '9/16', unit: 'cup' })
+  expect(m.fetch).not.toHaveBeenCalled()
+})

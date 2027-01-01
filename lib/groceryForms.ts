@@ -1,4 +1,5 @@
-import { parseIngredient, unitCanonical } from './ingredientParser'
+import { parseGroceryIngredient } from './groceryAmounts'
+import { unitCanonical } from './ingredientParser'
 
 export interface GroceryNoun {
   name: string
@@ -54,7 +55,7 @@ export function groceryForm(item: GroceryNoun, raw = item.name): {
   const products = new Set(words.match(PRODUCT)?.map(word => word === 'chive' ? 'chives' : word))
   if (products.size !== 1 || DISTINCT.test(words)) return
   const [product] = products
-  const parsed = parseIngredient(words)
+  const parsed = parseGroceryIngredient(words)
   const noun = parsed.name
   const amount = [item.quantity, item.unit || parsed.unit].join(' ')
   const [first, ...others] = noun.split(/\bor\b/)
