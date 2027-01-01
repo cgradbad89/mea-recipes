@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { prepareGroceryItem, prepareRecipeGroceryItems } from '@/lib/groceryItemPreparation'
+import { effectiveGroceryCategory } from '@/lib/groceryUsuallyOnHand'
+import { parseIngredient } from '@/lib/ingredientParser'
 import {
   categorizeIngredient,
   GROCERY_CATEGORIES,
@@ -148,5 +151,45 @@ describe('grocery category matching', () => {
     expect(normalizePersistedGroceryCategory('Canned / Jarred / Sauces', 'soy sauce')).toBe('Sauces & Condiments')
     expect(normalizePersistedGroceryCategory('Dairy & Eggs', 'oat milk')).toBe('Dairy & Eggs')
     expect(normalizePersistedGroceryCategory('arbitrary stored value', 'rice')).toBe('Pantry & Dry Goods')
+  })
+})
+
+describe('grocery form, list and flavored product sections', () => {
+  it.each([
+    ['1 teaspoon oregano (or to taste)', 'dried oregano', 'Spices & Seasonings'],
+    ['1 teaspoon parsley (or more to taste)', 'dried parsley', 'Spices & Seasonings'],
+    ['1 teaspoon thyme (fresh or dried)', 'thyme (fresh or dried)', 'Produce'],
+    ['1 teaspoon each paprika, cumin, and oregano', 'each paprika, cumin, and oregano', 'Spices & Seasonings'],
+    ['1 tablespoon each chopped parsley and dill', 'each chopped parsley and dill', 'Produce'],
+    ['1 cup ginger ale', 'ginger ale', 'Beverages'],
+    ['1 bottle ginger beer', 'ginger beer', 'Beverages'],
+    ['1 loaf rosemary bread', 'rosemary bread', 'Bakery & Bread'],
+    ['2 tablespoons thyme honey', 'thyme honey', 'Pantry & Dry Goods'],
+    ['2 sage sausages', 'sage sausages', 'Meat & Seafood'],
+    ['1/2 cup basil pesto', 'basil pesto', 'Sauces & Condiments'],
+    ['1 tablespoon dill mustard', 'dill mustard', 'Sauces & Condiments'],
+    ['1 teaspoon ginger paste', 'ginger paste', 'Sauces & Condiments'],
+    ['4 dill pickles', 'dill pickles', 'Canned & Jarred'],
+    ['1 cup cilantro lime rice', 'cilantro lime rice', 'Pantry & Dry Goods'],
+    ['1 package parsley flakes', 'parsley flakes', 'Spices & Seasonings'],
+    ['8 sage leaves', 'fresh sage', 'Produce'],
+    ['1 inch ginger root', 'fresh ginger', 'Produce'],
+    ['2 mint sprigs', 'fresh mint', 'Produce'],
+    ['1 tsp each of basil and dill', 'each of basil and dill', 'Spices & Seasonings'],
+    ['1 tsp each paprika, parsley and fresh dill', 'each paprika, parsley and fresh dill', 'Produce'],
+    ['1 tsp each paprika, flour and oregano', 'each paprika, flour and oregano', 'Produce'],
+    ['1 tsp each chopped parsley and dill', 'each chopped parsley and dill', 'Produce'],
+    ['1 tsp fresh thyme (or more, to taste)', 'fresh thyme', 'Produce'],
+    ['1 tsp parsley (or more)', 'dried parsley', 'Spices & Seasonings'],
+    ['1 tsp thyme (dried or fresh)', 'thyme (dried or fresh)', 'Spices & Seasonings'],
+    ['1 tsp ginger garlic paste', 'ginger garlic paste', 'Sauces & Condiments'],
+    ['1 tbsp rosemary olive oil', 'rosemary olive oil', 'Sauces & Condiments'],
+  ])('classifies %s for manual, recipe and saved rows without a read-time rewrite', (raw, name, category) => {
+    expect(prepareGroceryItem({ raw })?.category).toBe(category)
+    expect(prepareRecipeGroceryItems([raw])).toMatchObject([{ name, category }])
+    const existing = Object.freeze(parseIngredient(raw))
+    expect(effectiveGroceryCategory(existing)).toBe(category)
+    expect(effectiveGroceryCategory({ ...existing, manualSection: 'Other' })).toBe('Other')
+    expect(categorizeIngredient(raw)).toBe(category)
   })
 })

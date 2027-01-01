@@ -1,4 +1,6 @@
-import { groceryForm, type GroceryNoun } from './groceryForms'
+import { parseGroceryIngredient } from './groceryAmounts'
+import { unitCanonical } from './ingredientParser'
+import { bareProduct, groceryForm, type GroceryNoun } from './groceryForms'
 
 // Grocery categories are owned by the MEA Recipes web application. The former
 // iOS client is deprecated and is not a compatibility constraint.
@@ -299,9 +301,56 @@ export function matchGroceryCategory(name: string): GroceryCategoryMatch | null 
   return best
 }
 
+const spicePhrases = new Set(MATCHERS
+  .filter(matcher => matcher.category === 'Spices & Seasonings')
+  .map(matcher => matcher.phrase.join(' ')))
+
+function eachSpice(name: string, unit?: string): boolean {
+  if (!/\beach\b/i.test(name)) return false
+  const parsed = parseGroceryIngredient(name)
+  if (unitCanonical(unit || parsed.unit) !== 'M:teaspoon') return false
+  const list = parsed.name.match(/^each\s+(?:of\s+)?(.+)$/i)
+  if (!list) return false
+  const parts = list[1].split(/,\s*(?:and\s+)?|\s+and\s+/i)
+  return parts.length > 1 && parts.every(part => {
+    const phrase = ingredientTokens(part).join(' ')
+    const base = phrase.replace(/^(?:ground|dried|powdered|rubbed|kosher|sea) /, '')
+    return spicePhrases.has(phrase) || spicePhrases.has(base) ||
+      groceryForm({ name: part, unit: 'tsp' })?.category === 'Spices & Seasonings'
+  })
+}
+
+// In a flavored product, the last noun phrase identifies the purchase. Only
+// inspect one phrase, so separate ingredients cannot supply a product noun.
+function flavoredProduct(name: string): GroceryCategory | undefined {
+  const head = (name || '').split(/[,;(!]/, 1)[0]
+  const tokens = ingredientTokens(head)
+  const flavor = tokens.findIndex(word => bareProduct(word) || word === 'chive' || word === 'lemongrass')
+  if (flavor < 0 || flavor === tokens.length - 1) return
+  const product = tokens.slice(flavor + 1)
+  if (product.some(word => ['and', 'or', 'for', 'with'].includes(word))) return
+
+  const last = product.at(-1)
+  if (last === 'ale') return 'Beverages'
+  if (last === 'flake') return 'Spices & Seasonings'
+  if (last === 'paste' || last === 'vinaigrette') return 'Sauces & Condiments'
+  let best: typeof MATCHERS[number] | undefined
+  for (const matcher of MATCHERS) {
+    const start = product.length - matcher.phrase.length
+    if (start < 0 || (best && best.phrase.length >= matcher.phrase.length)) continue
+    if (matcher.phrase.every((word, i) => product[start + i] === word)) best = matcher
+  }
+  return best?.category
+}
+
+/** Product and form evidence also takes priority over cleanup suggestions. */
+export function groceryProductCategory(item: GroceryNoun): GroceryCategory | undefined {
+  if (eachSpice(item.name, item.unit)) return 'Spices & Seasonings'
+  return groceryForm(item)?.category ?? flavoredProduct(item.name)
+}
+
 export function categorizeIngredient(name: string, amount?: Pick<GroceryNoun, 'quantity' | 'unit'>): GroceryCategory {
-  const form = groceryForm({ ...amount, name })
-  return form?.category ?? matchGroceryCategory(name)?.category ?? 'Other'
+  return groceryProductCategory({ ...amount, name }) ?? matchGroceryCategory(name)?.category ?? 'Other'
 }
 
 /**

@@ -12,6 +12,8 @@ const PRODUCTS = new Set([...DRIED_DEFAULTS, 'parsley', 'cilantro', 'basil', 'mi
 const PRODUCT = new RegExp(`\\b(?:${[...PRODUCTS].join('|')}|chive)\\b`, 'gi')
 const FRESH_CUE = /\b(?:chopped|minced|grated|torn|sliced|sprigs?|bunch(?:es)?|stems?|leaves|leaf|handfuls?)\b/i
 const FORM = /\b(fresh|dried|ground|powdered|rubbed)\b/i
+// Amount advice can be ignored without discarding actual form or product alternatives.
+const AMOUNT_NOTE = /\(\s*(?:or\s+)?(?:(?:more(?: or less)?|less)(?:,?\s+(?:to taste|as needed))?|to taste|as needed)\s*\)/g
 const NEGATED = /\b(?:not|never|no)\s+(fresh|dried|ground|powdered|rubbed)\b/gi
 const DISTINCT = /\b(?:pastes?|pickled?|pickles|sauces?|blends?|powders?|seasonings?|pesto|vinaigrette|dressing|oil|juice|butter|syrup|tea|beer|ale|extract|seeds?|bay leaves|bay leaf)\b/i
 
@@ -56,7 +58,7 @@ export function groceryForm(item: GroceryNoun, raw = item.name): {
   if (products.size !== 1 || DISTINCT.test(words)) return
   const [product] = products
   const parsed = parseGroceryIngredient(words)
-  const noun = parsed.name
+  const noun = parsed.name.replace(AMOUNT_NOTE, ' ').trim()
   const amount = [item.quantity, item.unit || parsed.unit].join(' ')
   const [first, ...others] = noun.split(/\bor\b/)
   const firstForm = inferForm(product, first, amount)

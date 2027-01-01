@@ -779,7 +779,12 @@ TTL migration or composite index. This repository does not deploy Firestore rule
    before the original ordered-rule tie-breaker. Explicit processed forms (for example garlic
    powder, dried herbs, tomato paste, plant/coconut milk, fish/oyster sauce, and broth/stock)
    therefore outrank generic produce, dairy, or protein component words. All 11 categories are
-   manually selectable, and a current `GroceryItem.manualSection` remains authoritative over
+   manually selectable. For herb- or ginger-flavored products the product noun determines
+   the section, including ginger ale, rosemary bread, ginger paste and parsley flakes.
+   A teaspoon list beginning with `each` stays intact in Spices & Seasonings when every
+   entry is a spice or herb without fresh wording. Parenthetical amount advice such as
+   `(or more to taste)` leaves form inference intact. Fresh/dried alternatives keep both
+   choices. These rules also apply on read. A current `GroceryItem.manualSection` remains authoritative over
    automatic classification. `Staples` is retired because usually-on-hand status is independent
    from store location; a future staple-status feature must model that separately. The single
    `normalizePersistedGroceryCategory` boundary preserves valid current values and reclassifies

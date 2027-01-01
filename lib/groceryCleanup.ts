@@ -1,5 +1,6 @@
 import {
   categorizeIngredient,
+  groceryProductCategory,
   isGroceryCategory,
   normalizePersistedGroceryCategory,
   type GroceryCategory,
@@ -196,7 +197,7 @@ function mergedName(items: GroceryCleanupItem[], total: { quantity: string; unit
 
 function cleanupCategory(item: GroceryCleanupItem, proposed?: GroceryCategory, name?: string) {
   if (isGroceryCategory(item.manualSection)) return item.manualSection
-  return groceryForm(item)?.category ??
+  return groceryProductCategory(item) ??
     (isGroceryCategory(proposed) ? proposed : categorizeIngredient(name || item.name, item))
 }
 
