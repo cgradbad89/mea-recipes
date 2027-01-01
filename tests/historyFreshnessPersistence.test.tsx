@@ -177,6 +177,7 @@ async function startPair(view: ReturnType<typeof render>) {
   view.rerender(<Harness page="detail" />)
   fireEvent.click(await screen.findByRole('button', { name: 'Serve together' }))
   fireEvent.change(screen.getByLabelText('Second dish'), { target: { value: 'chicken' } })
+  fireEvent.click(screen.getByRole('option', { name: 'Thai Basil Chicken' }))
   fireEvent.click(button('Cook together'))
   await screen.findByRole('dialog', { name: 'Cooking mode' })
   click('Finish cooking')

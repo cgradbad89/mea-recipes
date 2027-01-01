@@ -1557,3 +1557,19 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   :is(button, input, textarea, select):disabled { opacity: 1; cursor: not-allowed; }
 :is(.warm-page, .plan-page, .detail-content, .recipe-editor, .add-recipe-dialog, .mea-header, .grocery-page, .recipes-listing)
   .btn-primary:disabled { background: #536255; color: white; }
+
+.dish-picker { min-width: 0; margin-bottom: 14px; }
+.dish-input { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.dish-input input { min-width: 0; margin: 0; color: var(--pantry-ink); }
+.dish-input input::placeholder { color: var(--dim); }
+.dish-picker [role=listbox] {
+  max-height: min(280px, calc(var(--visible-height, 100dvh) * .45));
+  overflow-y: auto; overscroll-behavior: contain; margin-top: 6px;
+  border: 1px solid var(--pantry-border); border-radius: 10px; background: var(--pantry-surface);
+}
+.dish-picker [role=listbox]:empty { display: none; }
+.dish-picker h3 { padding: 8px 12px; font: 650 15px/1.4 var(--font-dm-sans), sans-serif; color: var(--dim); }
+.dish-picker [role=option] { min-height: 44px; padding: 10px 12px; overflow-wrap: anywhere; cursor: pointer; }
+.dish-picker [role=option]:hover { background: var(--sage); }
+.dish-picker [data-active=true] { background: var(--sage); outline: 2px solid var(--pantry-green); outline-offset: -2px; }
+.cook-pair .cook-primary:disabled { opacity: 1; background: #536255; cursor: not-allowed; }

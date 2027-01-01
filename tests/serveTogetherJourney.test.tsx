@@ -110,6 +110,10 @@ afterEach(() => {
 function change(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
+function pick(label: string, query: string) {
+  change(label, query)
+  fireEvent.click(screen.getByRole('option'))
+}
 function setup(at?: Date, choices = recipes) {
   if (at) vi.useFakeTimers().setSystemTime(at)
   const start = vi.fn<(draft: PairDraft) => void>()
@@ -120,7 +124,7 @@ function setup(at?: Date, choices = recipes) {
 async function launch() {
   const view = render(tree())
   fireEvent.click(await screen.findByRole('button', { name: 'Serve together' }))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   fireEvent.click(button('Cook together'))
   await screen.findByRole('dialog', { name: 'Cooking mode' })
   return view
@@ -128,25 +132,86 @@ async function launch() {
 
 it('preselects only the requested dish, rejects duplicate IDs and cancels without a start', () => {
   const { start, close } = setup()
-  expect((screen.getByLabelText('First dish') as HTMLSelectElement).value).toBe('rice')
-  expect((screen.getByLabelText('Second dish') as HTMLSelectElement).value).toBe('')
+  expect((screen.getByLabelText('First dish') as HTMLInputElement).value).toBe('Jasmine Rice')
+  expect((screen.getByLabelText('Second dish') as HTMLInputElement).value).toBe('')
   change('Second dish', 'rice')
+  expect(screen.getByText('No matching recipes')).toBeTruthy()
+  expect(screen.queryByRole('option')).toBeNull()
+  escape(screen.getByLabelText('Second dish'))
+  expect(close).not.toHaveBeenCalled()
   expect(button('Cook together').disabled).toBe(true)
   escape(button('Cancel'))
   expect(close).toHaveBeenCalledOnce()
   expect(start).not.toHaveBeenCalled()
 })
+it('preserves catalog order, filters instructions and ranks title matches within the resolved roles', () => {
+  setup(undefined, [...recipes,
+    { ...recipes[0], id: 'beans', title: 'Beans', defaultRole: 'side' },
+    { ...recipes[1], id: 'sauce', title: 'Garlic sauce' },
+    { ...recipes[1], id: 'soup', title: 'Garlic soup', defaultRole: 'main' },
+    { ...recipes[0], id: 'empty', title: 'Garlic', content: '' },
+  ])
+  const names = () => screen.getAllByRole('option').map(row => row.textContent)
+  fireEvent.click(screen.getByLabelText('First dish'))
+  expect(names()).toEqual([chicken.title, rice.title, 'Beans', 'Garlic sauce', 'Garlic soup'])
+  expect(screen.queryByText('Sides')).toBeNull()
+  change('First dish', 'garlic')
+  expect(names()).toEqual(['Garlic sauce', 'Garlic soup', chicken.title, 'Beans'])
+  change('Second dish', 'garlic')
+  expect(names()).toEqual(['Garlic sauce', 'Beans', 'Garlic soup', chicken.title])
+  const sides = within(screen.getByRole('group', { name: 'Sides' }))
+  expect(sides.getByRole('option', { name: 'Beans' })).toBeTruthy()
+  const other = within(screen.getByRole('group', { name: 'Other recipes' }))
+  fireEvent.click(other.getByRole('option', { name: 'Garlic soup' }))
+  fireEvent.click(screen.getByLabelText('First dish'))
+  expect(names()).not.toContain('Garlic soup')
+})
+
+it('wraps Tab around enabled controls and dismisses the list when moving to Clear', () => {
+  setup()
+  const first = screen.getByRole('combobox', { name: 'First dish' })
+  fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(button('Cancel'))
+  fireEvent.keyDown(button('Cancel'), { key: 'Tab' })
+  expect(document.activeElement).toBe(first)
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  fireEvent.keyDown(first, { key: 'Tab' })
+  expect(screen.queryByRole('listbox')).toBeNull()
+  expect(first.nextElementSibling).toBe(button('Clear first dish'))
+})
+
+it('navigates, selects and clears by keyboard and consumes native cancel before closing', () => {
+  const { close } = setup()
+  const dialog = screen.getByRole('dialog')
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'Second dish' })
+  field.focus()
+  fireEvent.keyDown(field, { key: 'ArrowDown' })
+  expect(field.getAttribute('aria-activedescendant')).toBe(screen.getByRole('option').id)
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(field.value).toBe(chicken.title)
+  expect(field.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(button('Clear second dish'))
+  expect(field.value).toBe('')
+  expect(button('Cook together').disabled).toBe(true)
+  fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(close).not.toHaveBeenCalled()
+  expect(field.getAttribute('aria-expanded')).toBe('false')
+  fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(close).toHaveBeenCalledOnce()
+})
+
 it('keeps focus, zero and blank minutes across reorder and a dish swap', () => {
   const { start } = setup()
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   const label = 'Jasmine Rice step 1 minutes'
   const field = screen.getByLabelText(label)
   field.focus()
   change(label, '0')
   expect(document.activeElement).toBe(field)
   change('Jasmine Rice step 2 minutes', '')
-  change('First dish', 'chicken')
-  change('Second dish', 'rice')
+  fireEvent.click(button('Clear second dish'))
+  pick('First dish', 'chicken')
+  pick('Second dish', 'rice')
   change('Jasmine Rice step 3 minutes', '181')
   expect(button('Cook together').disabled).toBe(true)
   change('Jasmine Rice step 3 minutes', '180')
@@ -161,7 +226,7 @@ it('leaves ambiguous instructions unknown without losing a single whole-minute e
     'Wait 5 minutes per side.', 'Rest 1/2 minute.', 'Cook 1 hour.', 'Rest 10 minutes.']
   const { start } = setup(undefined, [recipes[0], { ...recipes[1],
     content: 'INSTRUCTIONS\n' + directions.map((s, i) => 'Step ' + (i + 1) + '\n' + s).join('\n') }])
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   fireEvent.click(button('Cook together'))
   const times = start.mock.calls[0][0].times[0]
   expect(times.map(t => t.minutes)).toEqual([...Array(9).fill(null), 60, 10])
@@ -169,7 +234,7 @@ it('leaves ambiguous instructions unknown without losing a single whole-minute e
 })
 it('rolls to tomorrow, freezes the instant and adds elapsed minutes', () => {
   const { start } = setup(new Date(2026, 11, 20, 20))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   vi.setSystemTime(new Date(2026, 11, 21, 1))
   fireEvent.click(button('+10 min'))
   fireEvent.click(button('Cook together'))
@@ -177,7 +242,7 @@ it('rolls to tomorrow, freezes the instant and adds elapsed minutes', () => {
 })
 it('rejects a nonexistent local time and rechecks a past target at Start', () => {
   const { start } = setup(new Date(2026, 2, 8, 0))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   change('Serve at', '02:30')
   expect(button('Cook together').disabled).toBe(true)
   change('Serve at', '03:15')
@@ -187,7 +252,7 @@ it('rejects a nonexistent local time and rechecks a past target at Start', () =>
 })
 it('distinguishes repeated local times by UTC offset', () => {
   const { start } = setup(new Date(2026, 10, 1, 0))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   change('Serve at', '01:30')
   const options = within(screen.getByLabelText('Repeated local time')).getAllByRole('option')
   expect(options[0].textContent).not.toEqual(options[1].textContent)
@@ -201,7 +266,7 @@ function setupSteps(first: string[], second: string[], at = new Date(2026, 11, 2
     content: 'INSTRUCTIONS\n' + directions.map((step, i) => `Step ${i + 1}\n${step}`).join('\n'),
   })
   const result = setup(at, [withSteps(recipes[1], first), withSteps(recipes[0], second)])
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   return result
 }
 
@@ -355,7 +420,7 @@ it('rejects invalid edits and preserves an explicit zero instead of clearing it'
 it('keeps the active schedule read-only and shifts serving without changing active or paused timers', async () => {
   const view = render(tree())
   fireEvent.click(await screen.findByRole('button', { name: 'Serve together' }))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   change(riceFirst, '5')
   change('Thai Basil Chicken step 4 minutes', '10')
   fireEvent.click(button('Cook together'))
@@ -612,7 +677,7 @@ it('blocks a denied read before replacement and keeps the old session', async ()
   click('Close cooking mode')
   const old = stored()
   fireEvent.click(button('Serve together'))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   fireEvent.click(button('Cook together'))
   fireEvent.click(button('Cancel'))
   expect(stored()).toEqual(old)
@@ -766,7 +831,7 @@ it('replaces an existing single only on confirmation', async () => {
   click('Close cooking mode')
   const old = state.session
   fireEvent.click(button('Serve together'))
-  change('Second dish', 'chicken')
+  pick('Second dish', 'chicken')
   fireEvent.click(button('Cook together'))
   expect(state.session).toEqual(old)
   fireEvent.click(button('End & start new'))

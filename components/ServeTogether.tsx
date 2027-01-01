@@ -1,6 +1,8 @@
 'use client'
 
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import DishPicker from './DishPicker'
+import { indexRecipes } from '@/lib/recipeSearch'
 import type { Recipe } from '@/types/recipe'
 import { parseRecipeContent } from '@/lib/recipes'
 import {
@@ -118,6 +120,12 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
   const choices = useMemo(() => recipes.map(recipe => ({
     ...recipe, steps: parseRecipeContent(recipe.content).instructions,
   })).filter(r => r.id && r.title.trim() && r.steps.length && r.steps.length <= 500), [recipes])
+  const index = useMemo(() => indexRecipes(choices, {}), [choices])
+  const [picker, setPicker] = useState<Slot | null>(null)
+  function dismiss() {
+    if (picker !== null) setPicker(null)
+    else onClose()
+  }
   const [ids, select] = useState<PairDraft['ids']>([initialId, ''])
   const [value, setValue] = useState('18:30')
   const [options, setOptions] = useState(() => resolve('18:30', Date.now()))
@@ -134,7 +142,7 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
     const opener = document.activeElement
     if (node.showModal) node.showModal()
     else node.setAttribute('open', '')
-    node.querySelector('select')?.focus()
+    node.querySelector('input')?.focus()
     const viewport = window.visualViewport
     function resize() {
       if (!viewport) return
@@ -196,10 +204,11 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
   }
   // Keep pointer targets in place between the input's blur and the control's click.
   return <dialog ref={dialog} className="cook-sheet cook-pair" aria-label="Serve together" aria-modal="true"
-    onCancel={e => { e.preventDefault(); onClose() }}
+    onCancel={e => { e.preventDefault(); dismiss() }}
     onPointerDownCapture={() => { pointerDown.current = true }}
     onPointerCancel={() => { pointerDown.current = false }}
-    onClick={() => {
+    onClick={e => {
+      if (!(e.target as HTMLElement).closest('.dish-picker')) setPicker(null)
       pointerDown.current = false
       finishEditing(document.activeElement)
     }}
@@ -207,9 +216,10 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
     onKeyDown={e => {
       pointerDown.current = false
       e.stopPropagation()
-      if (e.key === 'Escape') { e.preventDefault(); onClose() }
+      if (e.key === 'Escape') { e.preventDefault(); dismiss() }
       if (e.key !== 'Tab') return
-      const nodes = e.currentTarget.querySelectorAll<HTMLElement>('select,input,button:enabled')
+      setPicker(null)
+      const nodes = e.currentTarget.querySelectorAll<HTMLElement>('select:enabled,input:enabled,button:enabled')
       const first = nodes[0], last = nodes[nodes.length - 1]
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
@@ -217,15 +227,14 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
     <h2>Serve together</h2>
     <p>Plan two dishes for the same serving time.</p>
     <div className="cook-fields">{([0, 1] as const).map(slot =>
-      <label key={slot}>{slot ? 'Second dish' : 'First dish'}
-        <select value={ids[slot]} onChange={e => {
+      <DishPicker key={slot} label={slot ? 'Second dish' : 'First dish'} index={index}
+        selected={dishes[slot]} exclude={ids[slot ? 0 : 1]} sidesFirst={slot === 1}
+        open={picker === slot} onOpen={() => setPicker(slot)}
+        onSelect={id => {
+          setPicker(null)
           setEditingOrder(null)
-          select(slot ? [ids[0], e.target.value] : [e.target.value, ids[1]])
-        }}>
-          <option value="">Choose a recipe</option>
-          {choices.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
-        </select>
-      </label>)}</div>
+          select(slot ? [ids[0], id] : [id, ids[1]])
+        }} />)}</div>
     <label>Serve at<input type="time" required value={value} aria-describedby={target > 0 ? servingDate : undefined}
       onChange={e => chooseTime(e.target.value)} /></label>
     {options.length > 1 && <label>Repeated local time<select value={target} aria-describedby={servingDate}
