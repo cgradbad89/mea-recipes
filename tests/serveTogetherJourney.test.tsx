@@ -167,9 +167,48 @@ it('preserves catalog order, filters instructions and ranks title matches within
   expect(names()).not.toContain('Garlic soup')
 })
 
+it('opens with native autofocus on the heading and never focuses a text input', () => {
+  const nativeFocus = vi.fn()
+  // jsdom does not run the native dialog focusing steps. Simulate their choice
+  // of autofocus target before falling back to the first focusable control.
+  const original = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal')
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
+    this.open = true
+    const target = this.querySelector<HTMLElement>('[autofocus]') ?? this.querySelector('input')!
+    nativeFocus(target)
+    target.focus()
+  } })
+  const focusEvents = vi.fn()
+  document.addEventListener('focusin', focusEvents)
+  try {
+    setup()
+    const heading = screen.getByRole('heading', { name: 'Serve together' })
+    expect(nativeFocus).toHaveBeenCalledWith(heading)
+    expect(focusEvents.mock.calls.map(([event]) => event.target)).toEqual([heading])
+    expect(document.activeElement).toBe(heading)
+  } finally {
+    document.removeEventListener('focusin', focusEvents)
+    if (original) Object.defineProperty(HTMLDialogElement.prototype, 'showModal', original)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  }
+})
+
+it('moves the first Tab to the first dish and wraps both directions within the sheet', () => {
+  setup()
+  const heading = screen.getByRole('heading', { name: 'Serve together' })
+  const first = screen.getByRole('combobox', { name: 'First dish' })
+  expect(document.activeElement).toBe(heading)
+  fireEvent.keyDown(heading, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(button('Cancel'))
+  heading.focus()
+  fireEvent.keyDown(heading, { key: 'Tab' })
+  expect(document.activeElement).toBe(first)
+})
+
 it('wraps Tab around enabled controls and dismisses the list when moving to Clear', () => {
   setup()
   const first = screen.getByRole('combobox', { name: 'First dish' })
+  first.focus()
   fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
   expect(document.activeElement).toBe(button('Cancel'))
   fireEvent.keyDown(button('Cancel'), { key: 'Tab' })
@@ -178,6 +217,38 @@ it('wraps Tab around enabled controls and dismisses the list when moving to Clea
   fireEvent.keyDown(first, { key: 'Tab' })
   expect(screen.queryByRole('listbox')).toBeNull()
   expect(first.nextElementSibling).toBe(button('Clear first dish'))
+})
+
+it.each(['First dish', 'Second dish'])('moves focus off the %s input after a touch selection', label => {
+  setup()
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: label })
+  field.focus()
+  change(label, 'chicken')
+  const option = screen.getByRole('option', { name: chicken.title })
+  fireEvent.pointerDown(option, { pointerType: 'touch' })
+  fireEvent.pointerUp(option, { pointerType: 'touch' })
+  fireEvent.click(option)
+  expect(field.value).toBe(chicken.title)
+  expect(field.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Serve together' }))
+})
+
+it.each(['First dish', 'Second dish'])('retains keyboard focus after a %s selection and reopens it on Clear', label => {
+  setup()
+  const field = screen.getByRole<HTMLInputElement>('combobox', { name: label })
+  field.focus()
+  change(label, 'chicken')
+  fireEvent.keyDown(field, { key: 'Enter' })
+  expect(field.value).toBe(chicken.title)
+  expect(field.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(field)
+  const clear = button('Clear ' + label.toLowerCase())
+  clear.focus()
+  fireEvent.click(clear)
+  expect(field.value).toBe('')
+  expect(field.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(field)
+  expect(screen.getByRole('listbox')).toBeTruthy()
 })
 
 it('navigates, selects and clears by keyboard and consumes native cancel before closing', () => {

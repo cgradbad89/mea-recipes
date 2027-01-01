@@ -135,14 +135,18 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
   const [editingOrder, setEditingOrder] = useState<ScheduleGroups | null>(null)
   const servingDate = useId()
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const pointerDown = useRef(false)
   const scrollAnchor = useRef<{ element: HTMLElement, top: number } | null>(null)
   useLayoutEffect(() => {
     const node = dialog.current!
     const opener = document.activeElement
+    // The native modal's initial focus must never land on a text input.
+    const title = heading.current!
+    title.setAttribute('autofocus', '')
     if (node.showModal) node.showModal()
     else node.setAttribute('open', '')
-    node.querySelector('input')?.focus()
+    if (document.activeElement !== title) title.focus({ preventScroll: true })
     const viewport = window.visualViewport
     function resize() {
       if (!viewport) return
@@ -221,19 +225,26 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
       setPicker(null)
       const nodes = e.currentTarget.querySelectorAll<HTMLElement>('select:enabled,input:enabled,button:enabled')
       const first = nodes[0], last = nodes[nodes.length - 1]
+      if (document.activeElement === heading.current) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
+        return
+      }
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
       if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
     }}>
-    <h2>Serve together</h2>
+    <h2 ref={heading} tabIndex={-1}>Serve together</h2>
     <p>Plan two dishes for the same serving time.</p>
     <div className="cook-fields">{([0, 1] as const).map(slot =>
       <DishPicker key={slot} label={slot ? 'Second dish' : 'First dish'} index={index}
         selected={dishes[slot]} exclude={ids[slot ? 0 : 1]} sidesFirst={slot === 1}
         open={picker === slot} onOpen={() => setPicker(slot)}
-        onSelect={id => {
+        onSelect={(id, fromPointer) => {
           setPicker(null)
           setEditingOrder(null)
           select(slot ? [ids[0], id] : [id, ids[1]])
+          if (fromPointer) heading.current?.focus({ preventScroll: true })
         }} />)}</div>
     <label>Serve at<input type="time" required value={value} aria-describedby={target > 0 ? servingDate : undefined}
       onChange={e => chooseTime(e.target.value)} /></label>

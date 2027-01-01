@@ -11,7 +11,7 @@ type Props = {
   sidesFirst: boolean
   open: boolean
   onOpen: () => void
-  onSelect: (id: string) => void
+  onSelect: (id: string, fromPointer?: boolean) => void
 }
 
 export default function DishPicker({ label, index, selected, exclude, sidesFirst, open, onOpen, onSelect }: Props) {
@@ -63,7 +63,7 @@ export default function DishPicker({ label, index, selected, exclude, sidesFirst
       {heading && <h3>{heading}</h3>}
       {rows.map((recipe, i) => <div key={recipe.id} id={id + '-' + (offset + i)}
         role="option" aria-selected={recipe.id === selected?.id} data-active={active === offset + i}
-        onMouseDown={e => e.preventDefault()} onClick={() => onSelect(recipe.id)}>
+        onMouseDown={e => e.preventDefault()} onClick={() => onSelect(recipe.id, true)}>
         {recipe.title}
       </div>)}
     </div>
