@@ -781,6 +781,9 @@ TTL migration or composite index. This repository does not deploy Firestore rule
    therefore outrank generic produce, dairy, or protein component words. All 11 categories are
    manually selectable. For herb- or ginger-flavored products the product noun determines
    the section, including ginger ale, rosemary bread, ginger paste and parsley flakes.
+   The noun must belong to the same phrase. Leaves, sprigs and preparation or serving
+   phrases after the herb block that rule, so sage fried in butter and mint leaves
+   to decorate cake stay in Produce.
    A teaspoon list beginning with `each` stays intact in Spices & Seasonings when every
    entry is a spice or herb without fresh wording. Parenthetical amount advice such as
    `(or more to taste)` leaves form inference intact. Fresh/dried alternatives keep both

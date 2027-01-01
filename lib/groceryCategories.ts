@@ -320,15 +320,19 @@ function eachSpice(name: string, unit?: string): boolean {
   })
 }
 
-// In a flavored product, the last noun phrase identifies the purchase. Only
-// inspect one phrase, so separate ingredients cannot supply a product noun.
+// After an herb, leaves and sprigs identify the purchase itself. A preparation
+// or serving phrase can name a different food (e.g. "sage fried in butter").
+const PRODUCT_BOUNDARIES = new Set([
+  'and', 'or', 'in', 'into', 'to', 'on', 'onto', 'over', 'for', 'with', 'leaf', 'sprig',
+])
+
 function flavoredProduct(name: string): GroceryCategory | undefined {
   const head = (name || '').split(/[,;(!]/, 1)[0]
   const tokens = ingredientTokens(head)
   const flavor = tokens.findIndex(word => bareProduct(word) || word === 'chive' || word === 'lemongrass')
   if (flavor < 0 || flavor === tokens.length - 1) return
   const product = tokens.slice(flavor + 1)
-  if (product.some(word => ['and', 'or', 'for', 'with'].includes(word))) return
+  if (product.some(word => PRODUCT_BOUNDARIES.has(word))) return
 
   const last = product.at(-1)
   if (last === 'ale') return 'Beverages'
