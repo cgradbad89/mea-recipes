@@ -1354,7 +1354,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
 
             <div className="flex items-center flex-wrap justify-end gap-1">
               {user && (
-                <button onClick={() => setShowEdit(true)} aria-label="Edit recipe">
+                <button onClick={event => { event.currentTarget.focus({ preventScroll: true }); setShowEdit(true) }} aria-label="Edit recipe">
                   <Pencil size={18} />
                 </button>
               )}

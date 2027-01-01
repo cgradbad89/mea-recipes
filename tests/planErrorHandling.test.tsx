@@ -205,6 +205,23 @@ describe('plan write errors', () => {
 
 
 describe('planner movement and grocery feedback', () => {
+  it('opens a native meal sheet, restores focus after dismissal and hands off to confirmation', async () => {
+    render(<PlanPage />)
+    const opener = await screen.findByRole('button', { name: 'Test Recipe — open actions' })
+    for (const action of ['backdrop', 'cancel', 'remove']) {
+      fireEvent.click(opener)
+      const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Test Recipe' })
+      expect(dialog.open).toBe(true)
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }))
+      if (action === 'backdrop') fireEvent.click(dialog)
+      else if (action === 'cancel') fireEvent(dialog, new Event('cancel', { cancelable: true }))
+      else fireEvent.click(within(dialog).getByRole('button', { name: 'Remove from plan' }))
+      expect(dialog.isConnected).toBe(false)
+      if (action === 'remove') expect(screen.getByRole<HTMLDialogElement>('dialog', { name: 'Remove from plan?' }).open).toBe(true)
+      else expect(document.activeElement).toBe(opener)
+    }
+  })
+
   it('assigns an unscheduled meal through the sheet with its current role', async () => {
     render(<PlanPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Test Recipe — open actions' }))

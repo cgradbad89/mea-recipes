@@ -1,5 +1,6 @@
 'use client'
 
+import { useDialogFocus } from '@/hooks/useDialogFocus'
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react'
@@ -275,23 +276,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
   // Batch 5.2: tapping a tile opens this action sheet (replaces the inline action row
   // + the per-tile day/week dropdowns).
   const [sheetFor, setSheetFor] = useState<string | null>(null)
-  const sheetRef = useRef<HTMLDivElement>(null)
-  const sheetOpenerRef = useRef<HTMLElement | null>(null)
-  useEffect(() => {
-    if (!sheetFor) return
-    const sheet = sheetRef.current
-    sheet?.querySelector<HTMLButtonElement>('[data-sheet-close]')?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); setSheetFor(null); return }
-      if (event.key !== 'Tab' || !sheet) return
-      const items = Array.from(sheet.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled])'))
-      if (!items.length) return
-      if (event.shiftKey && document.activeElement === items[0]) { event.preventDefault(); items[items.length - 1].focus() }
-      else if (!event.shiftKey && document.activeElement === items[items.length - 1]) { event.preventDefault(); items[0].focus() }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown); sheetOpenerRef.current?.focus() }
-  }, [sheetFor])
+  const sheetDialog = useDialogFocus(() => setSheetFor(null))
   const [ratingPromptFor, setRatingPromptFor] = useState<string | null>(null)
   const [ratingReadbackPending, setRatingReadbackPending] = useState<string | null>(null)
   const [savingRating, setSavingRating] = useState(false)
@@ -892,7 +877,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     const content = recipe && !metasLoading && currentWeek && !isCooked
       ? parseRecipeContent(overrides?.content || recipe.content) : null
     const canStart = content && (content.ingredients.length > 0 || content.instructions?.length > 0)
-    const open = (element: HTMLElement) => { sheetOpenerRef.current = element; setPlanActionError(''); setSheetFor(id) }
+    const open = (element: HTMLElement) => { element.focus({ preventScroll: true }); setPlanActionError(''); setSheetFor(id) }
     return (
       <div key={id} className="plan-row">
         <div draggable
@@ -965,9 +950,10 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
       {/* Tile action sheet (Batch 5.2) — bottom sheet on mobile, centered modal on
           desktop. Actions reuse the plan writers. */}
       {sheetEntry && (
-        <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="plan-sheet-title">
-          <div className="absolute inset-0 bg-ink/80 backdrop-blur-sm animate-fade-in" onClick={() => setSheetFor(null)} />
-          <div ref={sheetRef} className="plan-sheet relative w-full sm:max-w-md bg-surface border border-border rounded-t-3xl sm:rounded-3xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
+        <dialog {...sheetDialog} aria-labelledby="plan-sheet-title"
+          className="plan-sheet-layer fixed inset-0 items-end sm:items-center justify-center sm:p-4"
+          onClick={event => { if (event.target === event.currentTarget) setSheetFor(null) }}>
+          <div className="plan-sheet relative w-full sm:max-w-md bg-surface border border-border rounded-t-3xl sm:rounded-3xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
             {/* Header — thumbnail + name so it's clear which tile you're acting on */}
             <div className="flex items-center gap-3 p-4 border-b border-border shrink-0">
               <RecipeImage
@@ -982,13 +968,13 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
                 <h2 id="plan-sheet-title" className="plan-sheet-title">{metas[sheetEntry.recipeID]?.overrides?.title || sheetRecipe?.title || 'Recipe unavailable'}</h2>
                 <p className="plan-sheet-subtitle">{sheetEntry.day && weekDateSet.has(sheetEntry.day) ? new Date(sheetEntry.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) : 'Unscheduled'} · {sheetEntry.role === 'main' ? 'Main' : 'Side'}</p>
               </div>
-              <button data-sheet-close onClick={() => setSheetFor(null)} aria-label="Close" className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all shrink-0">
+              <button onClick={() => setSheetFor(null)} aria-label="Close" className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all shrink-0">
                 <X size={16} />
               </button>
             </div>
 
+            {planActionError && <p role="alert" className="rounded-xl px-3 py-2 text-sm">{planActionError}</p>}
             <div className="overflow-y-auto p-4 space-y-4">
-              {planActionError && <p role="alert" className="rounded-xl px-3 py-2 text-sm">{planActionError}</p>}
               {!sheetRecipe && <button className="btn-ghost" onClick={() => void refetchRecipes().catch(() => {})}>Retry</button>}
               {/* 1. View recipe — first, since tapping the tile no longer navigates */}
               <Link
@@ -1095,7 +1081,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Post-cook rating prompt */}

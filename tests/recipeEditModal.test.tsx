@@ -430,6 +430,41 @@ describe('RecipeEditModal async completion and retry', () => {
 })
 
 describe('RecipeEditModal keyboard access', () => {
+  it('keeps native cancel inside the editor until discard and returns focus on close', () => {
+    const view = render(<button>Open editor</button>)
+    const opener = screen.getByRole('button')
+    opener.focus()
+    const trigger = <button>Open editor</button>
+    view.rerender(<>{trigger}<RecipeEditModal recipe={recipe('Seafood')} meta={null}
+      onClose={() => view.rerender(trigger)} onSaved={vi.fn()} /></>)
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+    expect(dialog.open).toBe(true)
+    fireEvent.change(titleControl(), { target: { value: 'Unsaved' } })
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false)
+    expect(dialog.contains(screen.getByRole('alert'))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(titleControl().value).toBe('Unsaved')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it.each(['save', 'reset'])('blocks native cancel during %s', async action => {
+    const write = pending<void>()
+    mocks.saveRecipeMeta.mockReturnValueOnce(write.promise)
+    const props = renderModal('Seafood', { overrides: { title: 'Edited' } })
+    if (action === 'reset') {
+      fireEvent.click(screen.getByRole('button', { name: 'Reset to original' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Click again to reset' }))
+    } else fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false)
+    expect(props.onClose).not.toHaveBeenCalled()
+    write.reject(new Error('offline'))
+    expect(dialog.contains(await screen.findByRole('alert'))).toBe(true)
+  })
+
   it('focuses the close control, wraps focus, and asks before discarding edits on Escape', () => {
     const props = renderModal('Seafood')
     const dialog = screen.getByRole('dialog', { name: 'Edit Recipe' })
@@ -494,7 +529,7 @@ describe('RecipeEditModal accessible names and labels', () => {
     }
     for (const label of document.querySelectorAll<HTMLLabelElement>('label[for]')) {
       expect(label.control, label.textContent!).not.toBeNull()
-      expect(label.closest('[role=dialog]')!.contains(label.control)).toBe(true)
+      expect(label.closest('dialog')!.contains(label.control)).toBe(true)
     }
     second.unmount()
     first.rerender(<RecipeEditModal recipe={recipe('Seafood')} meta={null} onClose={vi.fn()} onSaved={vi.fn()} />)

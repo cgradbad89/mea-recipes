@@ -558,6 +558,9 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .plan-prompt .btn-primary.bg-red-500 { background: #a42f25; }
 .plan-page [role=alert] { color: #8b3026; background: #fff2ed; }
 .plan-page button { touch-action: manipulation; }
+.plan-sheet-layer { margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; background: transparent; }
+.plan-sheet-layer[open] { display: flex; }
+.plan-sheet-layer::backdrop { background: rgb(15 13 10 / .8); backdrop-filter: blur(4px); }
 .plan-sheet { color: #202a24; }
 .plan-sheet-title { font: 500 23px/1.15 var(--serif); overflow-wrap: anywhere; }
 .plan-sheet-subtitle { margin-top: 5px; color: #61584c; font-size: 13px; }
@@ -1500,16 +1503,18 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 
 /* R10-12: the private recipe editor is a pantry sheet like Add recipe and Help me choose. Only the
    fields scroll; the actions stay inside the visible sheet on short screens. */
-.recipe-editor-layer { background: #12251ac2; backdrop-filter: blur(4px); }
+.recipe-editor::backdrop { background: #12251ac2; backdrop-filter: blur(4px); }
 .recipe-editor {
   --pantry-bg: #fcfaf6; --pantry-surface: #fffefa; --pantry-ink: #162f22; --pantry-green: #104829;
   --pantry-border: #d8d9ce; --sage: #e3ecdd; --dim: #536255; --serif: Georgia, var(--font-cormorant), serif;
 }
 .recipe-editor {
-  display: flex; flex-direction: column; max-height: min(90dvh, 100%); overflow: hidden; min-width: 0;
+  position: fixed; inset: 0; padding: 0; margin: auto; max-height: 90dvh; overflow: hidden; min-width: 0;
   background: var(--pantry-bg); color: var(--pantry-ink); color-scheme: light; border-radius: 20px;
   border: 1px solid var(--pantry-border); font-family: var(--font-dm-sans), system-ui, sans-serif;
 }
+.recipe-editor[open] { display: flex; flex-direction: column; }
+@media (max-width: 767px) { .recipe-editor { margin-bottom: 16px; } }
 .recipe-editor :is(.bg-surface, .bg-card) { background: #fffefa; }
 .recipe-editor .border-border { border-color: var(--pantry-border); }
 .recipe-editor .text-cream { color: var(--pantry-ink); }
@@ -1534,11 +1539,10 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 .recipe-editor-actions > .flex-1 { flex: 1 1 0; min-width: 0; }
 .recipe-editor .tag, .recipe-editor .tag-amber { background: #f8ead0; color: #754500; border-color: #e7c892; }
 @media (max-width: 650px) {
-  .recipe-editor-layer { padding: 0; }
-  .recipe-editor { max-width: 100%; max-height: 91dvh; border-radius: 20px 20px 0 0; }
+  .recipe-editor { margin-bottom: 0; max-width: 100%; max-height: 91dvh; border-radius: 20px 20px 0 0; }
   .recipe-editor h2 { font-size: 24px; }
 }
-@media (max-height: 420px) { .recipe-editor { max-height: 100dvh; } .recipe-editor-layer { padding: 0; } }
+@media (max-height: 420px) { .recipe-editor { max-height: 100dvh; margin-bottom: 0; } }
 
 /* Opt light panels into state colors explicitly, including fixed sheets.
    Account actions with hover:bg-card still switch to a dark background. */

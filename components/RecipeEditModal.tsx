@@ -2,6 +2,7 @@
 
 import { useId, useState, useEffect, useMemo, useRef } from 'react'
 import { X, Save, RotateCcw, Loader2, Check } from 'lucide-react'
+import { useDialogFocus } from '@/hooks/useDialogFocus'
 import { saveRecipeMeta } from '@/lib/userdata'
 import { useAuth } from '@/lib/AuthContext'
 import type { Recipe } from '@/types/recipe'
@@ -63,12 +64,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
   const [saveError, setSaveError] = useState('')
   const [privateSaved, setPrivateSaved] = useState(false)
   const [resetSaved, setResetSaved] = useState(false)
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null
-    dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus()
-    return () => previous?.focus()
-  }, [])
   const latestMetaRef = useRef(meta)
   const savedIntentRef = useRef<NonNullable<RecipeMeta['overrides']>>({})
   useEffect(() => { latestMetaRef.current = meta }, [meta])
@@ -100,6 +95,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
 
   const handleSave = async () => {
     if (!user || saving || resetting || resetSaved) return
+    setShowDiscardWarning(false)
     setSaving(true)
     setSaveError('')
     // Only changed controls belong in the patch. Keep own undefined values as
@@ -164,6 +160,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
 
   const handleReset = async () => {
     if (!user || saving || resetting) return
+    setShowDiscardWarning(false)
     setResetting(true)
     setConfirmReset(false)
     setSaveError('')
@@ -201,16 +198,10 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
 
   const hasOverrides = meta?.overrides && Object.keys(meta.overrides).some(key => key !== 'servings')
 
+  const dialog = useDialogFocus(handleClose)
   return (
-    <div className="recipe-editor-layer fixed inset-0 z-50 flex items-end md:items-center justify-center p-4 animate-fade-in">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={scopeId} onKeyDown={e => {
-        if (e.key === 'Escape') { e.preventDefault(); handleClose(); return }
-        if (e.key !== 'Tab') return
-        const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]'))
-        if (!controls.length) return
-        if (e.shiftKey && document.activeElement === controls[0]) { e.preventDefault(); controls[controls.length - 1].focus() }
-        else if (!e.shiftKey && document.activeElement === controls[controls.length - 1]) { e.preventDefault(); controls[0].focus() }
-      }} className="recipe-editor w-full max-w-[min(42rem,calc(100vw-2rem))] animate-slide-up">
+    <dialog {...dialog} aria-labelledby={titleId} aria-describedby={scopeId}
+      className="recipe-editor w-full max-w-[min(42rem,calc(100vw-2rem))] animate-slide-up">
         <div className="recipe-editor-head flex items-center justify-between gap-3 p-5 border-b border-border">
           <div>
             <h2 id={titleId} className="font-display text-2xl text-cream font-light">Edit Recipe</h2>
@@ -292,7 +283,7 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
         <div className="recipe-editor-foot">
           {/* Unsaved changes warning */}
           {showDiscardWarning && (
-            <div className="bg-amber/10 border border-amber/20 rounded-xl p-3 flex items-center justify-between gap-3 animate-fade-in">
+            <div role="alert" className="bg-amber/10 border border-amber/20 rounded-xl p-3 flex items-center justify-between gap-3 animate-fade-in">
               <p className="text-amber text-xs font-body">You have unsaved changes. Discard them?</p>
               <div className="flex gap-2 shrink-0">
                 <button onClick={() => setShowDiscardWarning(false)} className="text-xs font-body text-cream hover:text-amber">Keep editing</button>
@@ -319,7 +310,6 @@ export default function RecipeEditModal({ recipe, meta, onClose, onSaved }: Prop
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </dialog>
   )
 }

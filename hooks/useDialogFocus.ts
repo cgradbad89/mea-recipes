@@ -1,26 +1,41 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, type KeyboardEvent, type SyntheticEvent } from 'react'
 
-/** Keep focus in a mounted dialog and restore it to the opening control. */
+const controls = 'button:enabled, input:enabled:not([type="hidden"]), select:enabled, textarea:enabled, a[href], [tabindex="0"]'
+
+/** Open on mount, even for a conditionally rendered sheet. Keep the ref stable
+ * across edits so a new close handler never restarts the modal or moves focus. */
 export function useDialogFocus(onClose: () => void) {
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const onCloseRef = useRef(onClose)
-  useEffect(() => { onCloseRef.current = onClose }, [onClose])
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const dialog = dialogRef.current
-    dialog?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onCloseRef.current(); return }
-      if (event.key !== 'Tab' || !dialog) return
-      const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]'))
-      if (!controls.length) return
-      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls[controls.length - 1].focus() }
-      else if (!event.shiftKey && document.activeElement === controls[controls.length - 1]) { event.preventDefault(); controls[0].focus() }
+  const ref = useCallback((dialog: HTMLDialogElement | null) => {
+    if (!dialog) return
+    const previous = document.activeElement
+    if (dialog.showModal) dialog.showModal()
+    else dialog.open = true
+    dialog.querySelector<HTMLElement>(controls)?.focus({ preventScroll: true })
+    return () => {
+      dialog.close?.()
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true })
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('keydown', onKeyDown); previous?.focus() }
   }, [])
-  return dialogRef
+
+  function onCancel(event: SyntheticEvent<HTMLDialogElement>) {
+    event.preventDefault()
+    onClose()
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key === 'Escape') return onCancel(event)
+    if (event.key !== 'Tab') return
+    const items = event.currentTarget.querySelectorAll<HTMLElement>(controls)
+    const first = items[0], last = items[items.length - 1]
+    if (!first) return
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next.focus()
+    }
+  }
+
+  return { ref, onCancel, onKeyDown }
 }
