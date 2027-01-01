@@ -1,10 +1,9 @@
 import { groceryForm, type GroceryNoun } from './groceryForms'
 import { normalizeNoun, parseIngredient, parseQuantityNumber, unitCanonical } from './ingredientParser'
-import { PREPARATION } from './recipePreparationClause'
+import { PURCHASE_PREPARATION, withoutPurchaseNotes } from './groceryPurchaseNotes'
 
-const EXTRA_PREPARATION = '(?:(?:finely|thinly|roughly|lightly|freshly) )?(?:crushed|smashed|melted|softened|drained)'
 const SERVING = '(?:for (?:garnish|serving)|to taste)'
-const PURCHASE_STEP = `(?:${PREPARATION}|${EXTRA_PREPARATION}|divided|${SERVING}|plus more(?: ${SERVING})?)`
+const PURCHASE_STEP = `(?:${PURCHASE_PREPARATION}|divided|${SERVING}|plus more(?: ${SERVING})?)`
 const PURCHASE_CLAUSE = new RegExp(
   `^(.+?)[,;]\\s*${PURCHASE_STEP}(?:(?:\\s+and\\s+|[,;]\\s*)${PURCHASE_STEP})*\\.?$`, 'i',
 )
@@ -26,14 +25,13 @@ export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun
       }
     }
     name = form.name
-  }
-  const clause = !form && name.match(PURCHASE_CLAUSE)
-  if (clause) {
-    const base = clause[1].trim()
+  } else {
+    const cleaned = withoutPurchaseNotes(name)
+    const base = cleaned.match(PURCHASE_CLAUSE)?.[1].trim() ?? cleaned
     // A spoonful of crushed red pepper is a spice, distinct from a whole pepper.
     // Saved names without quantity/unit retain the same product identity.
     const spiceMeasure = ['M:teaspoon', 'M:tablespoon'].includes(unitCanonical(unit) ?? '') || (!unit && !quantity)
-    name = /^red pepper$/i.test(base) && spiceMeasure && /\bcrushed\b/i.test(name.slice(clause[1].length))
+    name = /^red pepper$/i.test(base) && spiceMeasure && /\bcrushed\b/i.test(name.slice(base.length))
       ? 'crushed red pepper'
       : base
   }

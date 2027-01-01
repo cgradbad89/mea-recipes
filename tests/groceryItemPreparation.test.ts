@@ -274,6 +274,29 @@ describe('recipe purchase identities', () => {
   })
 })
 
+describe('trailing grocery notes', () => {
+  it.each([
+    [['3 cloves garlic', '2 garlic cloves, minced (about 1 tablespoon)'], '5 cloves garlic'],
+    [['2 cloves garlic (minced)'], '2 cloves garlic'],
+    [['1 medium yellow onion, chopped (about 1 cup)'], '1 medium yellow onion'],
+    [['2 teaspoons kosher salt (such as Diamond Crystal)'], '2 teaspoons kosher salt (such as Diamond Crystal)'],
+    [['2 garlic cloves (peeled and minced) (approx. ½ tbsp)'], '2 cloves garlic'],
+    [['1 teaspoon red pepper (crushed)'], '1 teaspoon crushed red pepper'],
+    [['1 onion (or shallot)'], '1 onion (or shallot)'],
+    [['1 can tomatoes (14 ounce)'], '1 can tomatoes (14 ounce)'],
+    [['1 can tomatoes (14 ounce), drained (about 1 1/2 cups)'], '1 can tomatoes (14 ounce)'],
+    [['1 onion (about 1 cup or shallot)'], '1 onion (about 1 cup or shallot)'],
+    [['1 onion (Vidalia)'], '1 onion (Vidalia)'],
+    [['1 bunch basil (Thai)'], '1 bunch basil (Thai)'],
+    [['1 teaspoon oregano (such as Example Brand)'], '1 teaspoon oregano (such as Example Brand)'],
+    [['1 bunch parsley (14 ounce)'], '1 bunch parsley (14 ounce)'],
+  ])('cleans only preparation and equivalent notes for %j', (lines, expected) => {
+    const items = prepareRecipeGroceryItems(lines)
+    expect(items).toHaveLength(1)
+    expect(formatGroceryAmount(items[0]) + ' ' + items[0].name).toBe(expected)
+  })
+})
+
 describe('herb and ginger purchase counts', () => {
   it.each([
     [['4 (4-inch) sprigs fresh rosemary'], '4 sprigs fresh rosemary'],

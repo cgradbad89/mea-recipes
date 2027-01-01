@@ -1,4 +1,5 @@
 import { parseGroceryIngredient } from './groceryAmounts'
+import { withoutPurchaseNotes } from './groceryPurchaseNotes'
 import { HERB_COUNTS, unitCanonical } from './ingredientParser'
 
 export interface GroceryNoun {
@@ -14,6 +15,8 @@ const FRESH_CUE = /\b(?:chopped|minced|grated|torn|sliced|sprigs?|bunch(?:es)?|s
 const FORM = /\b(fresh|dried|ground|powdered|rubbed)\b/i
 // Amount advice can be ignored without discarding actual form or product alternatives.
 const AMOUNT_NOTE = /\(\s*(?:or\s+)?(?:(?:more(?: or less)?|less)(?:,?\s+(?:to taste|as needed))?|to taste|as needed)\s*\)/g
+// Existing form, yield and serving hints do not identify a different herb.
+const FORM_NOTE = /^(?:(?:fresh|dried|ground|powdered|rubbed)[, ]*|(?:optional|for garnish|note|chiffonade|loosely packed|no stems|a few stems|from|about)\b.*|[\d/]+ cups? packed|[\d½]+-inch .+)$/
 const NEGATED = /\b(?:not|never|no)\s+(fresh|dried|ground|powdered|rubbed)\b/gi
 const DISTINCT = /\b(?:pastes?|pickled?|pickles|sauces?|blends?|powders?|seasonings?|pesto|vinaigrette|dressing|oil|juice|butter|syrup|tea|beer|ale|extract|seeds?|bay leaves|bay leaf)\b/i
 
@@ -97,6 +100,10 @@ export function groceryForm(item: GroceryNoun, raw = item.name): {
   if (variety === 'garlic' && product !== 'chives') return
   if (base !== `${variety ? variety + ' ' : ''}${product}` && !(product === 'chives' && base === 'chive')) return
   const category = inferForm(product, noun, amount)
+  // Keep unknown trailing qualifiers (including varieties and package sizes)
+  // out of the bare herb identity. Use the full noun above for freshness cues.
+  const note = withoutPurchaseNotes(noun).match(/\(([^()]*)\)\.?$/)?.[1].trim()
+  if (note && !FORM_NOTE.test(note)) return { name: withoutPurchaseNotes(item.name), category }
   const qualified = variety ? `${variety.replace('flat leaf', 'flat-leaf')} ${product}` : product
   const name = category === 'Produce' ? `fresh ${qualified}` : spiceName(qualified)
   return { name, category, ...(unit && name !== item.name ? { unit } : {}) }
