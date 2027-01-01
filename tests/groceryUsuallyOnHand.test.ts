@@ -154,3 +154,10 @@ it('matches a historical preparation-name preference in both directions', () => 
   expect(isUsuallyOnHand({ name: 'butter, divided' }, buildSavedGroceryIdentityLookup([saved('butter', true)]))).toBe(true)
   expect(isUsuallyOnHand({ name: 'garlic' }, buildSavedGroceryIdentityLookup([saved('garlic cloves, minced', true)]))).toBe(true)
 })
+
+it('matches the extended cooking clauses while keeping crushed pepper spice distinct', () => {
+  expect(isUsuallyOnHand({ name: 'butter' }, buildSavedGroceryIdentityLookup([saved('butter, melted', true)]))).toBe(true)
+  const spices = buildSavedGroceryIdentityLookup([saved('red pepper, crushed', true)])
+  expect(isUsuallyOnHand({ name: 'crushed red pepper' }, spices)).toBe(true)
+  expect(isUsuallyOnHand({ name: 'red pepper' }, spices)).toBe(false)
+})

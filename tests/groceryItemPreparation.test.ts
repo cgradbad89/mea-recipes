@@ -220,6 +220,15 @@ describe('recipe purchase identities', () => {
     [['1 garlic clove'], '1', 'clove', 'garlic'],
     [['1 cup butter, divided', '200 g butter'], '1 cup + 200 g', '', 'butter'],
     [['1 cup noodles, or rice noodles'], '1', 'cup', 'noodles, or rice noodles'],
+    [['3 cloves garlic, minced', '1 garlic clove, crushed'], '4', 'cloves', 'garlic'],
+    [['1 tablespoon butter, melted', '2 tablespoons butter, softened'], '3', 'tablespoons', 'butter'],
+    [['1 cup green onions, sliced, plus more for garnish'], '1', 'cup', 'green onions'],
+    [['1 can black beans, rinsed and drained'], '1', 'can', 'black beans'],
+    [['2 cloves garlic, smashed'], '2', 'cloves', 'garlic'],
+    [['1 cup flour, plus more'], '1', 'cup', 'flour'],
+    [['1 cup rice, plus more for serving'], '1', 'cup', 'rice'],
+    [['1 teaspoon salt, plus more to taste'], '1', 'teaspoon', 'salt'],
+    [['1 cup green onions, sliced, plus more for sandwiches'], '1', 'cup', 'green onions, sliced, plus more for sandwiches'],
   ])('prepares %j as a purchase', (lines, quantity, unit, name) => {
     const items = prepareRecipeGroceryItems(lines)
     expect(items).toEqual([expect.objectContaining({ quantity, unit, name })])
@@ -235,13 +244,31 @@ describe('recipe purchase identities', () => {
     ['ground cloves', 'garlic'],
     ['cloves', 'garlic'],
     ['onion, sliced for sandwiches', 'onion'],
+    ['crushed red pepper', 'red pepper'],
+    ['crushed tomatoes', 'tomatoes'],
   ])('keeps %s and %s separate', (first, second) => {
     expect(prepareRecipeGroceryItems([first, second]).map(item => item.name)).toEqual([first, second])
+  })
+
+  it('keeps crushed red pepper spice purchased by the spoonful separate from a whole pepper', () => {
+    expect(prepareRecipeGroceryItems(['1 teaspoon red pepper, crushed', '1 red pepper'])).toEqual([
+      expect.objectContaining({ name: 'crushed red pepper', normalizedName: 'crushed red pepper', quantity: '1', unit: 'teaspoon', category: 'Spices & Seasonings' }),
+      expect.objectContaining({ name: 'red pepper', normalizedName: 'red pepper', quantity: '1', unit: '', category: 'Produce' }),
+    ])
+  })
+
+  it('leaves unknown clauses and leading purchase qualifiers intact', () => {
+    expect(prepareRecipeGroceryItems(['1 cup crushed tomatoes, plus more for another dish'])).toEqual([
+      expect.objectContaining({ name: 'crushed tomatoes, plus more for another dish' }),
+    ])
   })
 
   it('leaves the shared manual and recommendation preparation unchanged', () => {
     expect(prepareGroceryItem({ raw: '3 garlic cloves, minced' })).toMatchObject({
       name: 'garlic cloves, minced', unit: '', quantity: '3',
+    })
+    expect(prepareGroceryItem({ raw: '1 tablespoon butter, melted' })).toMatchObject({
+      name: 'butter, melted', unit: 'tablespoon', quantity: '1',
     })
   })
 })

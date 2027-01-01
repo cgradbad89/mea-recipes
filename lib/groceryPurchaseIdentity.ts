@@ -1,7 +1,9 @@
 import { normalizeNoun, parseQuantityNumber, unitCanonical } from './ingredientParser'
 import { PREPARATION } from './recipePreparationClause'
 
-const PURCHASE_STEP = `(?:${PREPARATION}|divided|for (?:garnish|serving)|to taste)`
+const EXTRA_PREPARATION = '(?:(?:finely|thinly|roughly|lightly|freshly) )?(?:crushed|smashed|melted|softened|drained)'
+const SERVING = '(?:for (?:garnish|serving)|to taste)'
+const PURCHASE_STEP = `(?:${PREPARATION}|${EXTRA_PREPARATION}|divided|${SERVING}|plus more(?: ${SERVING})?)`
 const PURCHASE_CLAUSE = new RegExp(
   `^(.+?)[,;]\\s*${PURCHASE_STEP}(?:(?:\\s+and\\s+|[,;]\\s*)${PURCHASE_STEP})*\\.?$`, 'i',
 )
@@ -15,14 +17,27 @@ interface PurchaseName {
 /** Clean a recipe purchase name (or historical saved name), preserving product qualifiers. */
 export function purchaseIdentity({ name, quantity = '', unit = '' }: PurchaseName) {
   name = (name || '').trim()
-  name = name.match(PURCHASE_CLAUSE)?.[1].trim() ?? name
+  const clause = name.match(PURCHASE_CLAUSE)
+  if (clause) {
+    const base = clause[1].trim()
+    // A spoonful of crushed red pepper is a spice, distinct from a whole pepper.
+    // Saved names without quantity/unit retain the same product identity.
+    const spiceMeasure = ['M:teaspoon', 'M:tablespoon'].includes(unitCanonical(unit) ?? '') || (!unit && !quantity)
+    name = /^red pepper$/i.test(base) && spiceMeasure && /\bcrushed\b/i.test(name.slice(clause[1].length))
+      ? 'crushed red pepper'
+      : base
+  }
   if ((!unit || unitCanonical(unit) === 'C:clove') && /^(?:garlic cloves?|cloves? garlic)$/i.test(name)) {
     name = 'garlic'
     if (quantity) unit = 'cloves'
   }
-  if (/^garlic$/i.test(name) && unitCanonical(unit) === 'C:clove') {
-    const count = parseQuantityNumber(quantity)
-    if (count !== null) unit = count === 1 ? 'clove' : 'cloves'
+  const count = parseQuantityNumber(quantity)
+  if (count !== null) {
+    if (/^garlic$/i.test(name) && unitCanonical(unit) === 'C:clove') {
+      unit = count === 1 ? 'clove' : 'cloves'
+    } else if (/^tablespoons?$/i.test(unit)) {
+      unit = count === 1 ? 'tablespoon' : 'tablespoons'
+    }
   }
   return { name, normalizedName: normalizeNoun(name), quantity, unit }
 }
