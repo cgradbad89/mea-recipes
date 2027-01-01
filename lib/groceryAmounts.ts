@@ -1,5 +1,6 @@
 import {
-  formatUSQuantity, groceryFraction, groceryMeasurement, mixedNumber, parseIngredient, sumGroceryMeasures,
+  formatUSQuantity, groceryFraction, groceryMeasurement, HERB_COUNTS, mixedNumber, parseIngredient,
+  parseQuantityNumber, sumGroceryMeasures,
   type ParsedIngredient, type QtyUnit,
 } from './ingredientParser'
 
@@ -35,9 +36,25 @@ export function quantityForEdit(exact: string, unit: string) {
   return { exact, text: value ? formatUSQuantity(value) : exact }
 }
 
+const DISPLAY_UNITS = [['cup', 'cups'], ...HERB_COUNTS]
+
+/** Apply agreement after kitchen splits so stored and generated sums use
+ * the same rule. Leave ranges, unknown units and edit values alone. */
+export function formatGroceryAmount(amount: QtyUnit): string {
+  return kitchenAmount(amount).split('+').map(part => {
+    const match = part.match(/^(.+\s)([a-z]+)(\.?\s*)$/i)
+    if (!match) return part
+    const pair = DISPLAY_UNITS.find(units => units.includes(match[2].toLowerCase()))
+    if (!pair) return part
+    const count = parseQuantityNumber(match[1])
+    if (count === null) return part
+    return match[1] + pair[count > 1 ? 1 : 0] + match[3]
+  }).join('+')
+}
+
 /** Prefer an exact kitchen split. If any remainder cannot be expressed,
  * display the entire amount in its original unit. */
-export function formatGroceryAmount({ quantity, unit }: QtyUnit): string {
+function kitchenAmount({ quantity, unit }: QtyUnit): string {
   const original = [quantity, unit].filter(Boolean).join(' ')
   const measure = groceryMeasurement(unit)
   if (!measure || !kitchen[measure.key]) return original

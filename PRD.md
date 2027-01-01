@@ -963,7 +963,11 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     pounds use halves and quarters. Other totals split into exact smaller measures when
     possible. If an exact split fails, keep whole numbers and the simple US fractions above.
     Display other US amounts as decimals rounded half up to two places, dropping trailing
-    zeros. Single measures keep their unit spelling. The edit field shows the single-unit
+    zeros. Single measures keep their unit spelling except for cup, sprig, bunch, stem,
+    leaf, piece and handful. In list rows and cleanup previews, each displayed amount
+    (including each part of a sum) takes the plural above 1 and the singular at or below 1.
+    Ranges and nonnumeric amounts retain their spelling. This never rewrites stored units
+    or changes the unit in the editor. The edit field shows the single-unit
     value and retains the exact quantity for steps and saves. Saving an unchanged row
     skips the write, including for historical values such as `33/100`.
     As a final recipe-add defense, recognized shared subheaders,

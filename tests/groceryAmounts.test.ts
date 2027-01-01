@@ -3,6 +3,26 @@ import { formatGroceryAmount } from '@/lib/groceryAmounts'
 import { prepareRecipeGroceryItems } from '@/lib/groceryItemPreparation'
 import { mergeQuantities, parseIngredient, parseQuantityNumber, stepGroceryQuantity } from '@/lib/ingredientParser'
 
+describe('display-only grocery unit agreement', () => {
+  it.each([
+    ['2', 'cup', '2 cups'], ['1', 'cups', '1 cup'], ['1/2', 'cup', '1/2 cup'],
+    ['1 1/2', 'cup', '1 1/2 cups'], ['2', 'bunch', '2 bunches'], ['2', 'leaf', '2 leaves'],
+    ['1', 'sprigs', '1 sprig'], ['2', 'stem', '2 stems'], ['2', 'piece', '2 pieces'],
+    ['2', 'handful', '2 handfuls'], ['0', 'pieces', '0 piece'], ['½', 'leaves', '½ leaf'],
+    ['4 sprig + 1 teaspoon', '', '4 sprigs + 1 teaspoon'],
+    ['1 1/2 cup + 1 bunches + 2 leaf', '', '1 1/2 cups + 1 bunch + 2 leaves'],
+    ['2 1/8', 'cup', '2 cups + 2 tbsp'],
+  ])('shows %s %s as %s', (quantity, unit, expected) => {
+    expect(formatGroceryAmount(Object.freeze({ quantity, unit }))).toBe(expected)
+  })
+
+  it('keeps the stored unit after adding two cups of almond milk', () => {
+    const [item] = prepareRecipeGroceryItems(['1 cup almond milk', '1 cup almond milk'])
+    expect(formatGroceryAmount(item) + ' ' + item.name).toBe('2 cups almond milk')
+    expect(item).toMatchObject({ quantity: '2', unit: 'cup' })
+  })
+})
+
 describe('exact grocery measurements', () => {
   it.each([
     ['0.33 cup milk', '0.33', '0.33 cup'],
@@ -11,7 +31,7 @@ describe('exact grocery measurements', () => {
     ['1.75 cups flour', '1 3/4', '1 3/4 cups'],
     ['1/3 lb beef', '1/3', '1/3 lb'],
     ['1/5 cup oil', '0.2', '0.2 cup'],
-    ['1.005 cup milk', '1.005', '1.01 cup'],
+    ['1.005 cup milk', '1.005', '1.01 cups'],
     ['1 cup + 2 tbsp oil', '1 1/8', '1 cup + 2 tbsp'],
     ['1/7 cup + 1 tbsp oil', '23/112', '0.21 cup'],
   ])('stores and displays %s separately', (raw, stored, shown) => {
@@ -23,7 +43,7 @@ describe('exact grocery measurements', () => {
   it('adds to an existing decimal without inferring a nearby kitchen fraction', () => {
     const total = mergeQuantities({ quantity: '1.13', unit: 'cup' }, { quantity: '1', unit: 'cup' })
     expect(total.quantity).toBe('2.13')
-    expect(formatGroceryAmount(total)).toBe('2.13 cup')
+    expect(formatGroceryAmount(total)).toBe('2.13 cups')
   })
 
   it('sums three 0.33 cup amounts exactly', () => {
@@ -69,8 +89,8 @@ describe('exact grocery measurements', () => {
   })
 
   it.each([
-    ['1.13', 'cup', '1.13 cup'], ['0.5', 'cup', '1/2 cup'], ['1.33', 'cup', '1.33 cup'],
-    ['33/100', 'cup', '0.33 cup'], ['1/7', 'cups', '0.14 cups'], ['0.5', 'tablespoons', '1/2 tablespoons'],
+    ['1.13', 'cup', '1.13 cups'], ['0.5', 'cup', '1/2 cup'], ['1.33', 'cup', '1.33 cups'],
+    ['33/100', 'cup', '0.33 cup'], ['1/7', 'cups', '0.14 cup'], ['0.5', 'tablespoons', '1/2 tablespoons'],
     ['1.50', 'ml', '1.50 ml'], ['½', 'lb', '1/2 lb'], ['1/3', 'teaspoon', '1/3 teaspoon'],
     ['1-2', 'cups', '1-2 cups'], ['1 cup + 200 g', '', '1 cup + 200 g'],
   ])('renders %s %s without mutating storage', (quantity, unit, shown) => {

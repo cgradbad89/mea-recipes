@@ -499,6 +499,23 @@ it('includes hidden unchecked pantry in the minimal payload, excluding checked i
   expect(m.remove).not.toHaveBeenCalled()
 })
 
+it('inflects list and cleanup amounts without changing the edit unit or writing an unchanged save', async () => {
+  m.rows = [row('Garlic', { quantity: '2' }), row('garlic', { id: 'other', unit: 'cups' })]
+  m.fetch.mockImplementation(async () => new Response('[]'))
+  await mount()
+  expect(screen.getByText('2 cups Garlic')).toBeTruthy()
+  expect(screen.getByText('1 cup garlic')).toBeTruthy()
+  showMore()
+  click('Edit Garlic')
+  expect((screen.getByLabelText('Edit unit') as HTMLInputElement).value).toBe('cup')
+  await act(async () => { click('Save') })
+  expect(m.update).not.toHaveBeenCalled()
+  const dialog = within(await ai())
+  expect(dialog.getByText(/Was 2 cups/)).toBeTruthy()
+  expect(dialog.getByText(/Was 1 cup /)).toBeTruthy()
+  expect(dialog.getByText('Proposed 3 cups Garlic · Produce')).toBeTruthy()
+})
+
 it('shows both original merge members and rejects and restores the whole change', async () => {
   m.rows = [row('Garlic'), row('garlic', { id: 'other', quantity: '2', unit: 'tbsp' })]
   m.fetch.mockImplementation(async () => new Response('[]'))
