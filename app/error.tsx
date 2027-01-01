@@ -16,7 +16,7 @@ export default function ErrorBoundary({
   }, [error])
 
   return (
-    <main className="min-h-[70vh] px-6 py-16 flex items-center justify-center">
+    <main className="warm-page min-h-screen px-6 py-16 flex items-center justify-center">
       <section className="max-w-lg w-full bg-card border border-border rounded-2xl p-8 text-center animate-fade-in">
         <p className="text-amber text-xs font-body font-semibold uppercase tracking-[0.2em] mb-3">
           Kitchen hiccup

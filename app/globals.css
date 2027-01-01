@@ -12,8 +12,8 @@
   }
 
   body {
-    background-color: #0F0D0A;
-    color: #F5F0E8;
+    background-color: #fcfaf6;
+    color: #162f22;
   }
 
   ::selection {
@@ -165,7 +165,7 @@
 .mea-main { min-height: calc(100dvh - 73px); }
 /* Paint the whole listing canvas even when the result set is shorter than the viewport. */
 .mea-main:has(.recipes-listing) { background: #fcfaf6; }
-.mea-main:has(.recipes-listing) > :not(.flex-1) { background: #272015; }
+.mea-main > .bg-amber\/10 { background: #272015; }
 .site-switcher { padding-left: 1rem; }
 .mea-bar, .recipes-listing-inner { width: min(91%,1240px); margin: auto; }
 .mea-bar, .mea-bar nav, .mea-bar nav > *, .mea-brand, .listing-heading, .listing-search, .listing-search > div,
@@ -564,7 +564,7 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .plan-sheet button, .plan-sheet a { min-height: 44px; }
 .plan-sheet [aria-pressed=true] { background: #285c45; color: #fffefa; border-color: #285c45; }
 .plan-sheet [aria-pressed=true] span { color: inherit; }
-.plan-sheet .text-red-400 { color: #a42f25; }
+.plan-page .text-red-400 { color: #a42f25; }
 @media (prefers-reduced-motion: reduce) { .plan-page *, .plan-page *::before, .plan-page *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Grocery • the list stays narrow until there's room for the source column. */
@@ -691,7 +691,6 @@ html:has(.mea-modal[open],.mea-add-layer[open]) { overflow: hidden; }
 .detail-content .btn-primary:hover { background:#1d4432; }
 .detail-content .btn-ghost:hover { background:#edf2e9; color:#1d4432; }
 .detail-content .input-field { background:#fffefa; color:#202a24; border-color:#a89e90; min-width:0; }
-.detail-content .hover\:text-cream:hover { color:#202a24; }
 .detail-content .hover\:bg-card:hover { background:#edf2e9; }
 .detail-content .bg-amber { background-color:#e2b65e; color:#202a24; }
 .detail-content .detail-image { background:#eae5d9; }
@@ -840,7 +839,6 @@ html:has(.detail-assistant[open]) { overflow:hidden; }
 .warm-page :is(.btn-primary):not(.fixed):not(.fixed *):hover { background:#1d4432; }
 .warm-page :is(.btn-ghost):not(.fixed):not(.fixed *) { background:#fffefa; border-color:#bcb2a3; color:#285c45; min-height:44px; }
 .warm-page :is(.btn-ghost):not(.fixed):not(.fixed *):hover { background:#e8eee5; color:#1d4432; }
-.warm-page :is(.hover\:text-cream):not(.fixed):not(.fixed *):hover { color:#202a24; }
 .warm-page :is(.hover\:bg-card,.hover\:bg-surface):not(.fixed):not(.fixed *):hover { background:#e8eee5; }
 .warm-page :is(.bg-amber):not(.fixed):not(.fixed *) { background:#c58229; color:#202a24; }
 .warm-page [role=alert]:not(.fixed):not(.fixed *) { color:#8b3026; background:#fff2ed; border-color:#c99d8e; }
@@ -853,7 +851,6 @@ html:has(.detail-assistant[open]) { overflow:hidden; }
 .warm-page h1 { overflow-wrap:anywhere; }
 .warm-page :is(button,a,input,select,textarea):not(.fixed):not(.fixed *) { touch-action:manipulation; }
 .warm-page button:not(.fixed):not(.fixed *) { min-height:44px; }
-.warm-page button:disabled:not(.fixed):not(.fixed *) { opacity:.65; }
 .warm-page .recharts-text { fill:#61584c; }
 @media (max-width:639px) {
   .warm-page > .p-6 { padding:24px 16px 88px; }
@@ -1542,3 +1539,21 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
   .recipe-editor h2 { font-size: 24px; }
 }
 @media (max-height: 420px) { .recipe-editor { max-height: 100dvh; } .recipe-editor-layer { padding: 0; } }
+
+/* Opt light panels into state colors explicitly, including fixed sheets.
+   Account actions with hover:bg-card still switch to a dark background. */
+:is(.plan-page, .detail-content, .warm-page, .recipe-editor, .add-recipe-dialog, .mea-header)
+  .hover\:text-cream:is(:hover, :focus-visible) { color: #202a24; }
+.mea-account-panel .hover\:bg-card:hover { color: #f5f0e8; }
+:is(.warm-page, .plan-page, .recipe-editor) .hover\:text-amber:hover,
+.warm-page .hover\:text-amber\/80:hover { color: #754500; }
+:is(.plan-page, .detail-content, .recipe-editor) :is(.hover\:text-red-300, .hover\:text-red-400):hover { color: #8b3026; }
+:is(.plan-page, .detail-content, .recipe-editor, .add-recipe-dialog, .warm-page)
+  :is(.text-faint\/40, .text-faint\/60) { color: #61584c; }
+:is(.plan-sheet, .plan-prompt, .recipe-editor, .add-recipe-dialog, .mea-account-panel)
+  :is(.text-amber\/40, .text-amber\/60, .text-amber\/70, .text-amber\/80) { color: #865009; }
+.plan-page .text-green-400 { color: #286448; }
+:is(.warm-page, .plan-page, .detail-content, .recipe-editor, .add-recipe-dialog, .mea-header, .grocery-page, .recipes-listing)
+  :is(button, input, textarea, select):disabled { opacity: 1; cursor: not-allowed; }
+:is(.warm-page, .plan-page, .detail-content, .recipe-editor, .add-recipe-dialog, .mea-header, .grocery-page, .recipes-listing)
+  .btn-primary:disabled { background: #536255; color: white; }

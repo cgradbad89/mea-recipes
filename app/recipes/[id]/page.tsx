@@ -662,10 +662,10 @@ function RecipeLoader({ id }: { id: string }) {
 
   if (!recipe || recipe.id !== id) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
-        <p className="font-display text-3xl text-faint">Recipe not found</p>
+      <div className="warm-page flex flex-col items-center justify-center min-h-screen gap-4">
+        <h1 className="font-display text-3xl">Recipe not found</h1>
         {exit}
-        <button onClick={() => setRecipeLoadAttempt(n => n + 1)}>Retry</button>
+        <button className="btn-primary" onClick={() => setRecipeLoadAttempt(n => n + 1)}>Retry</button>
         <button onClick={() => router.back()} className="btn-ghost">
           Go back
         </button>

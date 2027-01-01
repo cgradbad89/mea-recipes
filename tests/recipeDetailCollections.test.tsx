@@ -30,6 +30,18 @@ import RecipeDetailPage from '@/app/recipes/[id]/page'
 
 afterEach(() => { cleanup(); mocks.user = null; mocks.metas = {}; vi.unstubAllGlobals(); vi.clearAllMocks() })
 
+it('shows the light missing-recipe screen and retries the same recipe', async () => {
+  vi.mocked(getRecipeById).mockResolvedValueOnce(null)
+  render(<RecipeDetailPage />)
+  const title = await screen.findByRole('heading', { name: 'Recipe not found' })
+  expect(title.closest('.warm-page')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Go back' }))
+  expect(mocks.back).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByRole('heading', { name: 'Sample Recipe' })
+  expect(getRecipeById).toHaveBeenCalledTimes(2)
+})
+
 it('keeps the two icon-only collection actions adjacent and independent', async () => {
   render(<RecipeDetailPage />)
   const favorite = await screen.findByRole('button', { name: 'Add to favorites' })

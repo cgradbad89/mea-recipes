@@ -34,7 +34,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-scroll-behavior="smooth" className={`${cormorant.variable} ${dmSans.variable}`}>
-      <body className="bg-ink text-cream font-body antialiased min-h-screen">
+      <body className="font-body antialiased min-h-screen">
         <AuthProvider>
           <AppDataProvider>
             <CookingSessionProvider>
