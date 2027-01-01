@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
@@ -228,7 +229,7 @@ export default function MappingReviewRecipePage() {
             return (
               <div className="text-center py-16 border border-border rounded-2xl">
                 <CheckCircle2 size={40} className="text-amber mx-auto mb-4" aria-hidden="true" />
-                <h1 className="font-display text-3xl text-cream font-light mb-2">{data.recipeTitle}</h1>
+                <h1 className="font-display text-3xl text-cream font-light mb-2">{displayRecipeTitle(data.recipeTitle)}</h1>
                 <p className="text-amber text-sm font-body mb-1">Cooking Mode map approved</p>
                 <p className="text-faint text-sm font-body mb-3">Approval does not activate this map in Cooking Mode; promotion is a separate step.</p>
                 <p className="text-faint text-sm font-body mb-6">
@@ -247,7 +248,7 @@ export default function MappingReviewRecipePage() {
             return (
               <div className="text-center py-16 border border-border rounded-2xl">
                 <RefreshCw size={36} className="text-faint mx-auto mb-4" aria-hidden="true" />
-                <h1 className="font-display text-2xl text-cream font-light mb-2">{data.recipeTitle}</h1>
+                <h1 className="font-display text-2xl text-cream font-light mb-2">{displayRecipeTitle(data.recipeTitle)}</h1>
                 <p className="text-faint text-sm font-body max-w-sm mx-auto">
                   {data.staleProposalId
                     ? 'The recipe changed after this mapping was created. A new mapping proposal is required.'
@@ -262,7 +263,7 @@ export default function MappingReviewRecipePage() {
             return (
               <div className="text-center py-16 border border-border rounded-2xl">
                 <AlertTriangle size={36} className="text-amber/70 mx-auto mb-4" aria-hidden="true" />
-                <h1 className="font-display text-2xl text-cream font-light mb-2">{data.recipeTitle}</h1>
+                <h1 className="font-display text-2xl text-cream font-light mb-2">{displayRecipeTitle(data.recipeTitle)}</h1>
                 <p className="text-faint text-sm font-body max-w-sm mx-auto">
                   {MAPPING_BLOCKED_REASON_COPY[nonReviewBlockers[0]] ?? 'This proposal cannot be reviewed right now.'}
                 </p>
@@ -278,7 +279,7 @@ export default function MappingReviewRecipePage() {
             return (
               <div className="text-center py-16 border border-border rounded-2xl">
                 <CheckCircle2 size={36} className="text-amber mx-auto mb-4" aria-hidden="true" />
-                <h1 className="font-display text-2xl text-cream font-light mb-2">{data.recipeTitle}</h1>
+                <h1 className="font-display text-2xl text-cream font-light mb-2">{displayRecipeTitle(data.recipeTitle)}</h1>
                 <p className="text-faint text-sm font-body max-w-sm mx-auto mb-6">
                   {hadAnyReviewRequired
                     ? 'Review complete — every ingredient on this recipe has a decision.'
@@ -297,7 +298,7 @@ export default function MappingReviewRecipePage() {
             return (
               <div>
                 <div className="flex items-center justify-between mb-4">
-                  <h1 className="font-display text-2xl text-cream font-light">{data.recipeTitle}</h1>
+                  <h1 className="font-display text-2xl text-cream font-light">{displayRecipeTitle(data.recipeTitle)}</h1>
                   <button type="button" onClick={() => setUiPhase('REVIEW')} className="text-xs font-body text-faint hover:text-cream">
                     Back to step review
                   </button>
@@ -336,7 +337,7 @@ export default function MappingReviewRecipePage() {
 
           return (
             <div>
-              <h1 className="font-display text-2xl text-cream font-light mb-4">{data.recipeTitle}</h1>
+              <h1 className="font-display text-2xl text-cream font-light mb-4">{displayRecipeTitle(data.recipeTitle)}</h1>
               <MappingStepReviewCard
                 stepIndex={currentStepIndex}
                 instruction={data.liveSource.instructions[currentStepIndex] ?? ''}

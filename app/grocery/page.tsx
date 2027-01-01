@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode, type KeyboardEvent, useCallback } from 'react'
@@ -1141,7 +1142,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       <p>Includes cooked and unscheduled meals. Partial purchases can’t be preserved.</p>
       {!review.recipes.length && <p role="alert">This plan is empty. Rebuilding may remove all recipe items.</p>}
       {normalizePlanned(review.plan?.plannedRecipeIDs).map(({ recipeID, day }, i) =>
-        <p key={i} className="grocery-choice"><strong>{review.recipes[i]?.title || 'Recipe unavailable'}</strong>
+        <p key={i} className="grocery-choice"><strong>{displayRecipeTitle(review.recipes[i]?.title || 'Recipe unavailable')}</strong>
           {day && day >= review.weekID && day <= weekRange(review.weekID).end ? day : 'Unscheduled'}
           {review.plan?.cookedRecipeIDs?.includes(recipeID) && ' · Cooked'}
         </p>)}

@@ -15,7 +15,7 @@ import {
   triggerCookingModeMappingGeneration,
 } from '@/lib/recipes'
 import { isIngredientSubheader } from '@/lib/recipeContent'
-import { slugify } from '@/lib/utils'
+import { displayRecipeTitle, slugify } from '@/lib/utils'
 import { Loader2, Trash2, Check, ExternalLink, Edit3, X, Save } from 'lucide-react'
 import RecipeImage from '@/components/RecipeImage'
 import { isRecipeCategory, type RecipeCategory } from '@/lib/recipeCategories'
@@ -311,7 +311,7 @@ export function QueueCard({
       <div className="queue-row">
         <RecipeImage src={imageURL} alt="" category={category} className="queue-photo" />
         <div>
-          <h2 id={regionId + '-title'}>{title || 'Untitled recipe'}</h2>
+          <h2 id={regionId + '-title'}>{displayRecipeTitle(title || 'Untitled recipe')}</h2>
           <p>{committed ? 'Published · Queue cleanup pending' : 'Private draft'}</p>
         </div>
         {!committed && (

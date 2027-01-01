@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Loader2 } from 'lucide-react'
 
@@ -46,7 +47,7 @@ export default function MappingApprovalPanel({
       <dl className="grid grid-cols-2 gap-3 text-sm font-body mb-4">
         <div>
           <dt className="text-faint text-xs">Recipe</dt>
-          <dd className="text-cream">{recipeTitle}</dd>
+          <dd className="text-cream">{displayRecipeTitle(recipeTitle)}</dd>
         </div>
         <div>
           <dt className="text-faint text-xs">Instruction steps</dt>

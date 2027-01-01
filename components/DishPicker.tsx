@@ -1,3 +1,4 @@
+import { displayRecipeTitle } from '@/lib/utils'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Recipe } from '@/types/recipe'
 import { type indexRecipes, searchRecipes } from '@/lib/recipeSearch'
@@ -64,7 +65,7 @@ export default function DishPicker({ label, index, selected, exclude, sidesFirst
       {rows.map((recipe, i) => <div key={recipe.id} id={id + '-' + (offset + i)}
         role="option" aria-selected={recipe.id === selected?.id} data-active={active === offset + i}
         onMouseDown={e => e.preventDefault()} onClick={() => onSelect(recipe.id, true)}>
-        {recipe.title}
+        {displayRecipeTitle(recipe.title)}
       </div>)}
     </div>
   }
@@ -74,7 +75,7 @@ export default function DishPicker({ label, index, selected, exclude, sidesFirst
     <div className="dish-input">
       <input ref={input} id={id} role="combobox" aria-autocomplete="list" autoComplete="off"
         aria-expanded={open} aria-controls={id + '-list'} aria-activedescendant={activeId}
-        placeholder="Choose a recipe" value={open ? query : selected?.title ?? ''}
+        placeholder="Choose a recipe" value={open ? query : displayRecipeTitle(selected?.title ?? '')}
         onFocus={e => e.currentTarget.select()}
         onClick={() => { if (!open) search('') }}
         onChange={e => search(e.target.value)}

@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { numericServings } from '@/lib/recipeServings'
 
 import SignInPrompt from '@/components/SignInPrompt'
@@ -265,7 +266,7 @@ function Chooser({ close, catalog }: {
             <Link prefetch={false} key={recipe.id} className="discover-choice" href={`/recipes/${recipe.id}`}
               onClick={() => writeChooserMemory(uid, { ingredient, limit })}>
               <RecipeImage alt="" src={image} category={context.category ?? undefined} className="discover-thumb" />
-              <span><strong>{context.title}</strong><small>{[why, time?.display ?? 'Time unavailable'].filter(Boolean).join(' · ')}</small></span>
+              <span><strong>{displayRecipeTitle(context.title)}</strong><small>{[why, time?.display ?? 'Time unavailable'].filter(Boolean).join(' · ')}</small></span>
               <span>View recipe</span>
             </Link>)
           : <p>No matches. Try a different ingredient or a longer time limit.</p>}
@@ -281,7 +282,7 @@ function DraftReview({ draft, disabled, onChange }: {
 }) {
   const total = getCompleteRecipeTime(draft.prepTime, draft.cookTime)
   return <div className="discover-draft">
-    <h3>{draft.title}</h3>
+    <h3>{displayRecipeTitle(draft.title)}</h3>
     <p>{[draft.cuisine, draft.category, draft.servings && `Serves ${draft.servings}`,
       draft.prepTime && `Prep ${draft.prepTime}`, draft.cookTime && `Cook ${draft.cookTime}`,
       total && `Total ${total.display}`].filter(Boolean).join(' · ')}</p>
@@ -850,7 +851,7 @@ function DiscoverSession() {
         if (previous?.scope.weekScope !== weekScope || previous.status !== 'ready' || previous.ids.includes(recipeID)) return previous
         return { ...previous, ids: [...previous.ids, recipeID] }
       })
-      setPlanNotice(`${r.title} is on the plan for the week of ${planWeek}.`)
+      setPlanNotice(`${displayRecipeTitle(r.title)} is on the plan for the week of ${planWeek}.`)
       try { await refetchCookingHistory() }
       catch { if (task.current()) setPlanNotice('Recipe added. Cooking history could not refresh.') }
     } catch {
@@ -1253,7 +1254,7 @@ function DiscoverSession() {
                 {!recs[key].length && <p>No dishes in this group yet.</p>}
                 {recs[key].map((rec, i) => {
                   const recipe = titleIndex.get(normalizePlanSuggestionTitle(rec.title))
-                  if (!recipe) return <p key={i}>{rec.title} · No unique match in your collection. Refresh suggestions.</p>
+                  if (!recipe) return <p key={i}>{displayRecipeTitle(rec.title)} · No unique match in your collection. Refresh suggestions.</p>
                   const meta = metas[recipe.id]
                   const rating = meta?.rating
                   const count = historyReady
@@ -1295,7 +1296,7 @@ function DiscoverSession() {
         {loadingNew && <p role="status">Finding recipes…</p>}
         {errorNew && <p role="alert">{errorNew}</p>}
         {queued && <div className="discover-notice" role="status">
-          <strong>{queued} is in your private queue.</strong><Link className="discover-text" href="/queue">Review queue</Link>
+          <strong>{displayRecipeTitle(queued)} is in your private queue.</strong><Link className="discover-text" href="/queue">Review queue</Link>
         </div>}
         {ideaTimestamp !== null && <>
           <label className="discover-search"><Search size={20} />
@@ -1312,7 +1313,7 @@ function DiscoverSession() {
                   <span className="discover-motif" data-tone={ideaTone(idea.cuisine)} aria-hidden="true"><Soup size={22} /></span>
                   {[idea.cuisine, idea.category].filter(Boolean).join(' · ')}
                 </small>
-                <h3>{idea.title}</h3>
+                <h3>{displayRecipeTitle(idea.title)}</h3>
                 <p>{idea.description}</p>
                 <div className="discover-actions">
                   <button className="discover-soft" disabled={!!addingToQueue || loadingNew} onClick={() => handleAddNewToQueue(idea)}>
@@ -1380,7 +1381,7 @@ function DiscoverSession() {
           {/* Currently planned banner */}
           <div className="discover-notice">
             {planCurrentRecipes.length > 0 ? (
-              <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => r.context.title).join(', ')}</span></>
+              <>Currently planned: <span className="text-muted">{planCurrentRecipes.map(r => displayRecipeTitle(r.context.title)).join(', ')}</span></>
             ) : !planError && (weekPlanLoading || catalogLoading) ? (
               'Loading recipes for this week…'
             ) : !planError ? (
@@ -1397,7 +1398,7 @@ function DiscoverSession() {
           {savedWeekRecipes.filter(item => item.week === planWeek).map(item => (
             <div className="discover-notice" key={item.id}>
               <strong>Saved!</strong>
-              <Link className="discover-text" href={`/recipes/${item.id}`}>{item.title}</Link>
+              <Link className="discover-text" href={`/recipes/${item.id}`}>{displayRecipeTitle(item.title)}</Link>
               {currentWeekPlan?.ids.includes(item.id) ? <span>On this plan</span> :
                 <button className="discover-soft" disabled={!currentWeekPlan || !catalog || !!planAddingRecipeId || missingPlannedRecipe}
                   onClick={() => handlePlanAddToWeek(item.id)}>Add to plan</button>}
@@ -1491,7 +1492,7 @@ function DiscoverSession() {
                 return (
                   <div key={s.title} className="bg-card border border-border rounded-2xl p-4">
                     <div className="flex items-start justify-between gap-3 mb-2">
-                      <h4 className="font-body font-medium text-cream text-sm">{s.title}</h4>
+                      <h4 className="font-body font-medium text-cream text-sm">{displayRecipeTitle(s.title)}</h4>
                       <div className="flex gap-1 min-w-0">
                         {s.cuisine && <span className="tag-amber capitalize text-[10px]">{s.cuisine}</span>}
                       </div>

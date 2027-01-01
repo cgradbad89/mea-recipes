@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import PrivateComments from '@/components/PrivateComments'
 
 import { createPortal } from 'react-dom'
@@ -288,7 +289,7 @@ function RecipeAssistant({
         <div className="detail-row">
           <RecipeImage src={image} alt="" category={recipe.category} className="w-[52px] h-[52px] rounded-xl shrink-0" />
           <div className="flex-1">
-            <strong>{recipe.title}</strong>
+            <strong>{displayRecipeTitle(recipe.title)}</strong>
             {yieldCount && <p>{yieldCount} servings</p>}
           </div>
           {!!messages.length && (
@@ -1415,7 +1416,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
             <div className="detail-image">
               <RecipeImage
                 src={displayRecipe.imageURL}
-                alt={title}
+                alt={displayRecipeTitle(title)}
                 category={category}
                 recipeID={id}
                 className="absolute inset-0 w-full h-full"
@@ -1427,7 +1428,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
               <div className="detail-category">
                 {[category, cuisine, hasOverrides && 'edited'].filter(Boolean).join(' · ')}
               </div>
-              <h1>{title}</h1>
+              <h1>{displayRecipeTitle(title)}</h1>
               <div className="detail-facts">
                 <span>
                   <Clock size={16} />
@@ -1788,7 +1789,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
           onStart={draft => void openPair(session?.sessionId ?? null, draft)} />}
         {replacing && session && replacement && <CookingPrompt
           title={matching && !replacement.draft ? 'Restart this recipe?' : 'Replace this session?'} close={() => setReplacement(undefined)}>
-          <p>Starting again clears progress and timers for {previousTitle || 'your previous recipe'}.</p>
+          <p>Starting again clears progress and timers for {displayRecipeTitle(previousTitle || 'your previous recipe')}.</p>
           {(!matching || replacement.draft) && <button onClick={() => {
             if (notesDirty && !noteRefreshPending && !window.confirm('Leave without saving your note and rating?')) return
             setReplacement(undefined)

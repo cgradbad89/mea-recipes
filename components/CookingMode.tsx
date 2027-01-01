@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { useState, useEffect, useId, useRef, useMemo } from 'react'
 import { Check, Timer, Pause, Play, RotateCcw, X, Sparkles, ListChecks, Minimize2, Plus } from 'lucide-react'
 import { useLayoutEffect } from 'react'
@@ -496,7 +497,7 @@ export default function CookingMode({
       {pair && paired && <div className="cook-row cook-switch">
         {([0, 1] as const).map(slot => <button key={slot} aria-pressed={active === slot}
           className={active === slot ? 'cook-primary' : 'cook-outline'} onClick={() => switchTo(slot)}>
-          {pair.recipes[slot].title}</button>)}
+          {displayRecipeTitle(pair.recipes[slot].title)}</button>)}
         <button className="cook-outline" onClick={() => { setNow(Date.now()); setPanel('schedule') }}>Schedule</button>
       </div>}
       <div className={'cook-grid' + (!ingredients.length || !count ? ' cook-single' : '')}>
@@ -506,7 +507,7 @@ export default function CookingMode({
         <section className={largeText ? 'cook-current cook-large' : 'cook-current'}>
           <div className="cook-row">
             <span className="cook-photo" />
-            <div className="cook-title"><h2>{title}</h2>
+            <div className="cook-title"><h2>{displayRecipeTitle(title)}</h2>
               {!!count && <p>Step {currentStep + 1} of {count}</p>}
             </div>
             {onAskStep && !!count && <button className="cook-accent" onClick={e => onAskStep(currentStep, e.currentTarget)}>
@@ -567,11 +568,11 @@ export default function CookingMode({
       }}>
       {timers.map(t => {
         const slot = paired?.dishes[1].timers.includes(t) ? 1 : 0
-        const label = pair ? 'Dish ' + (slot + 1) + ' · ' + pair.recipes[slot].title + ' · ' + t.label : t.label
+        const label = pair ? 'Dish ' + (slot + 1) + ' · ' + displayRecipeTitle(pair.recipes[slot].title) + ' · ' + t.label : t.label
         return <div className="cook-row cook-timer" key={t.id} role="group" aria-label={label} title={label}>
           <div className="cook-timer-info">
             <span className="cook-timer-name">{pair ? 'Dish ' + (slot + 1) + ' · ' + t.label : t.label}</span>
-            {pair && <span className="cook-timer-dish">{pair.recipes[slot].title}</span>}
+            {pair && <span className="cook-timer-dish">{displayRecipeTitle(pair.recipes[slot].title)}</span>}
             <b role="timer">{t.status === 'finished' ? 'Done!' : formatClock(remainingMsOf(t))}</b>
             {t.status === 'paused' && <span className="cook-timer-state"> Paused</span>}
           </div>
@@ -602,7 +603,7 @@ export default function CookingMode({
       <p>Check equipment and overlapping tasks.</p>
       <ScheduleSections rows={schedule} order={groupSchedule(schedule)} dishes={scheduleDishes}
         serveAt={paired.serveAt} now={now} times={scheduleTimes} showMinutes control={({ slot }, dish) =>
-          <button aria-label={`View ${dish.title}`} onClick={() => switchTo(slot)}>View</button>} />
+          <button aria-label={`View ${displayRecipeTitle(dish.title)}`} onClick={() => switchTo(slot)}>View</button>} />
       <p>Serve both dishes · <ScheduleTime at={paired.serveAt} reference={schedule[0]?.at ?? paired.serveAt} /></p>
       <button onClick={dismiss}>Back to cooking</button>
     </CookDialog>}
@@ -633,7 +634,7 @@ export default function CookingMode({
       close={dismiss} end={end} savingRef={saving} signedIn={!!onMarkCooked} />}
     {panel === 'finish' && !paired && <CookDialog title="Dinner’s ready" close={dismiss} sheetClass="cook-finish">
       <div className="cook-sheet-body">
-        <strong>{title}</strong>
+        <strong>{displayRecipeTitle(title)}</strong>
         <p>Finishing clears progress and stops all timers.</p>
         {onMarkCooked && <>
           <p>Mark cooked updates your meal plan and cooking history.</p>
@@ -776,7 +777,7 @@ function PairFinish({ session, pair, close, end, savingRef, signedIn }: {
           <label><input type="checkbox" checked={selected[i] || dish.saved}
             aria-describedby={errors[i] ? ids + '-error-' + i : dish.occurredAt && !busy && !dish.saved ? ids + '-note-' + i : undefined}
             aria-invalid={errors[i] ? true : undefined}
-            onChange={() => select(selected.map((v, j) => j === i ? !v : v))} />{title}</label>
+            onChange={() => select(selected.map((v, j) => j === i ? !v : v))} />{displayRecipeTitle(title)}</label>
           {dish.saved ? <strong>Saved</strong> : <>
             {errors[i] ? <p role="alert" id={ids + '-error-' + i}>{errors[i]}</p> : dish.occurredAt && !busy &&
               <p id={ids + '-note-' + i}>Save unconfirmed. Retry for {formatScheduleTimestamp(dish.occurredAt)}.</p>}

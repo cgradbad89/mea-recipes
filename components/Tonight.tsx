@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { ChefHat, Clock, Sparkles, Sunset } from 'lucide-react'
@@ -133,7 +134,7 @@ function TodayPlan({ uid, week, today, retry }: {
       category={personal?.category ?? recipe.category} className="tonight-image" />
     <div className="tonight-copy">
       <strong><Sunset size={18} /> Tonight</strong>
-      <Link href={`/recipes/${id}`}>{title}</Link>
+      <Link href={`/recipes/${id}`}>{displayRecipeTitle(title)}</Link>
       {time && <p><Clock size={16} /> {time.display}</p>}
     </div>
     <Link className="tonight-start" href={`/recipes/${id}#cook`}><ChefHat size={19} /> Start cooking</Link>
@@ -207,9 +208,9 @@ function Resume({ session, end, storageAvailable }: {
       <div className="tonight-copy">
         <strong><ChefHat size={18} />Cooking now</strong>
         {valid ? <>
-          <Link href={href}>{personal?.title || recipe.title}</Link>
+          <Link href={href}>{displayRecipeTitle(personal?.title || recipe.title)}</Link>
           {session.version === 2 && <p>Serve together · {session.dishes.map(d =>
-            metas[d.recipeId]?.overrides?.title || recipes.find(r => r.id === d.recipeId)?.title).join(' + ')}</p>}
+            displayRecipeTitle(metas[d.recipeId]?.overrides?.title || recipes.find(r => r.id === d.recipeId)?.title || '')).join(' + ')}</p>}
           {!!parsed.instructions.length && <p>Step {stepIndex + 1} of {parsed.instructions.length}</p>}
           {timers.map(t => <p key={t.id}>{t.label} · {t.endsAt === null
             ? t.status === 'paused' ? countdown(t.remainingMs) + ' paused' : 'Done!'

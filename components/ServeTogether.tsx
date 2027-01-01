@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import DishPicker from './DishPicker'
 import { indexRecipes } from '@/lib/recipeSearch'
@@ -57,7 +58,7 @@ export function ScheduleSections({ rows, order, dishes, serveAt, now, times, sho
       <b>{at !== null ? <><ScheduleTime at={at} reference={serveAt} />{at < now && ' · Past'}</> :
         minutes === null ? 'Missing estimate' : 'Waiting for estimate'}</b>
       <div>{dish.steps[stepIndex]}
-        <p>{dish.title} · Step {stepIndex + 1}{showMinutes && minutes !== null && ` · ${minutes} min`}
+        <p>{displayRecipeTitle(dish.title)} · Step {stepIndex + 1}{showMinutes && minutes !== null && ` · ${minutes} min`}
           {times[slot][stepIndex].origin === 'instruction' && ' · Instruction estimate'}
           {dependency && ` · Needs step ${dependency.stepIndex + 1} estimate`}</p></div>
       {control(row, dish)}
@@ -81,8 +82,8 @@ export function ScheduleSections({ rows, order, dishes, serveAt, now, times, sho
         'You can leave durations blank and cook with a partial schedule.'}</p>
       {dishes.map((dish, slot) => {
         const steps = order.missing.filter(row => row.slot === slot)
-        return steps.length > 0 && <div key={dish.id} role="group" aria-label={dish.title}>
-          <h5>{dish.title}</h5>
+        return steps.length > 0 && <div key={dish.id} role="group" aria-label={displayRecipeTitle(dish.title)}>
+          <h5>{displayRecipeTitle(dish.title)}</h5>
           {steps.map(renderRow)}
         </div>
       })}
@@ -264,7 +265,7 @@ export function ServeTogether({ recipes, initialId, onStart, onClose }: ServeTog
         serveAt={target} now={now} times={draft.times} control={({ stepIndex, minutes }, dish) => {
           const key = durationKey(dish.id, stepIndex)
           const raw = edits.get(key) ?? String(minutes ?? '')
-          const label = `${dish.title} step ${stepIndex + 1} minutes`
+          const label = `${displayRecipeTitle(dish.title)} step ${stepIndex + 1} minutes`
           return <label data-duration-field>
             <input inputMode="numeric" value={raw} aria-label={label} aria-invalid={!!raw && minutes === null}
               onFocus={() => setEditingOrder(order => order ?? groups)}

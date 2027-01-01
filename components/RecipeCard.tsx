@@ -249,13 +249,13 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
   const picker = !hidePlanPicker && showPlanPicker && (
     <div
       ref={popoverRef}
-      role="dialog" aria-modal={warm || undefined} aria-label={`Add ${recipe.title} to plan`}
+      role="dialog" aria-modal={warm || undefined} aria-label={`Add ${displayRecipeTitle(recipe.title)} to plan`}
       onClick={e => e.stopPropagation()}
       style={warm ? undefined : { position: 'fixed', top: popoverPos?.top, left: popoverPos?.left }}
       className="recipe-plan-picker z-[100] bg-surface border border-border rounded-xl shadow-lg p-3 w-48 animate-fade-in"
     >
       <div className="flex items-center justify-between mb-2">
-        <p className="text-cream text-xs font-body font-medium">{destination || warm ? recipe.title : 'Add to plan'}</p>
+        <p className="text-cream text-xs font-body font-medium">{destination || warm ? displayRecipeTitle(recipe.title) : 'Add to plan'}</p>
         <button
           onClick={e => { e.preventDefault(); e.stopPropagation(); dismiss() }}
           aria-label="Close add to plan"
@@ -344,19 +344,19 @@ export default function RecipeCard({ recipe, meta, compact = false, warm = false
         </div>
       </Link>
       {warm && <button className="listing-heart" disabled={saving || favoritesLoading || !!favoritesError}
-        aria-label={favorite ? `Remove ${recipe.title} from Favorites` : `Add ${recipe.title} to Favorites`}
+        aria-label={favorite ? `Remove ${displayRecipeTitle(recipe.title)} from Favorites` : `Add ${displayRecipeTitle(recipe.title)} to Favorites`}
         aria-pressed={favorite} onClick={() => void save(toggleFavorite)}>
         <Heart size={18} fill={favorite ? 'currentColor' : 'none'} />
       </button>}
       {saveError && <p role="alert">{saveError}</p>}
       <button onClick={handleToggleWantToTry} disabled={warm && (saving || wantToTryLoading || !!wantToTryError)}
-        aria-label={wanted ? `Remove ${recipe.title} from Want to Try` : `Mark ${recipe.title} as Want to Try`}
+        aria-label={wanted ? `Remove ${displayRecipeTitle(recipe.title)} from Want to Try` : `Mark ${displayRecipeTitle(recipe.title)} as Want to Try`}
         aria-pressed={wanted} title={wanted ? 'Remove from Want to Try' : 'Want to Try'}
         className={`recipe-bookmark hidden sm:flex absolute z-10 rounded-full flex items-center justify-center ${warm ? 'warm-bookmark' : 'bottom-3 right-3 w-10 h-10 sm:w-8 sm:h-8 bg-ink/60 text-muted hover:bg-amber hover:text-ink'} ${wanted ? (warm ? 'is-wanted' : 'bg-amber text-ink') : ''}`}>
         {wanted && !warm ? <BookmarkCheck size={18} /> : <Bookmark size={18} fill={wanted ? 'currentColor' : 'none'} />}
       </button>
       {!hidePlanPicker && <button ref={buttonRef} onClick={handleOpenPicker} title={user ? 'Add to plan' : 'Sign in to add to plan'}
-        aria-label={user ? `Add ${recipe.title} to plan` : `Sign in to add ${recipe.title} to plan`}
+        aria-label={user ? `Add ${displayRecipeTitle(recipe.title)} to plan` : `Sign in to add ${displayRecipeTitle(recipe.title)} to plan`}
         aria-expanded={showPlanPicker} disabled={!user || invalidDestination || (warm && adding)} aria-haspopup="dialog"
         className={warm ? 'warm-plan-button' : `absolute top-3 right-3 z-10 w-8 h-8 rounded-full flex items-center justify-center bg-ink/60 text-muted ${!user ? 'opacity-50 cursor-not-allowed' : ''}`}>
         {added ? <Check size={20} /> : <CalendarPlus size={warm ? 21 : 16} />}{warm && preset && <span>Add</span>}

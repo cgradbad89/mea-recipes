@@ -6,12 +6,19 @@ export function slugify(text: string): string {
   return legacyRecipeSlug(text.normalize('NFKD').replace(/\p{M}/gu, ''))
 }
 
+const MINOR_TITLE_WORDS = new Set(['a', 'an', 'and', 'at', 'but', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with'])
+const RECIPE_TITLE_ACRONYMS = new Set(['BBQ', 'BLT', 'NYC', 'NYT', 'PB', 'GF', 'IP'])
+
+/** Format exclusively uppercase recipe titles at the presentation boundary. */
 export function displayRecipeTitle(title: string): string {
-  const allCaps = title === title.toUpperCase()
-  const acronyms = /^(BBQ|BLT|NYC|NYT|PB|GF|IP)$/i
-  return title.replace(/[\p{L}][\p{L}'’]*/gu, word => {
-    if (acronyms.test(word)) return word.toUpperCase()
-    if (!allCaps && word !== word.toLowerCase()) return word
-    return word[0].toLocaleUpperCase() + word.slice(1).toLocaleLowerCase()
+  if (!/\p{L}/u.test(title) || /\p{Ll}/u.test(title)) return title
+  const words = [...title.matchAll(/\p{L}[\p{L}\p{M}'’]*/gu)]
+  const first = words[0]?.index
+  const last = words.at(-1)?.index
+  return title.replace(/\p{L}[\p{L}\p{M}'’]*/gu, (word, offset: number) => {
+    if (RECIPE_TITLE_ACRONYMS.has(word)) return word
+    const lower = word.toLowerCase()
+    if (offset !== first && offset !== last && MINOR_TITLE_WORDS.has(lower)) return lower
+    return lower.replace(/^(?:[odl]['’])?\p{L}/u, prefix => prefix.toUpperCase())
   })
 }

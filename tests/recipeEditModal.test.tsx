@@ -557,3 +557,16 @@ describe('RecipeEditModal accessible names and labels', () => {
     opener.remove()
   })
 })
+
+it('opens and saves an uppercase recipe title without rewriting it', async () => {
+  const title = 'GARLIC BUTTER HERB STEAK BITES WITH POTATOES'
+  const shared = { ...recipe('Seafood'), title }
+  const onSaved = vi.fn()
+  render(<RecipeEditModal recipe={shared} meta={null} onClose={vi.fn()} onSaved={onSaved} />)
+  expect(titleControl().value).toBe(title)
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+  expect(mocks.saveRecipeMeta).toHaveBeenCalledWith('user-1', shared.id, { overrides: {} })
+  expect(titleControl().value).toBe(title)
+  expect(shared.title).toBe(title)
+})

@@ -1,3 +1,4 @@
+import { displayRecipeTitle } from '@/lib/utils'
 import Link from 'next/link'
 import { AlertTriangle, ChevronRight, RefreshCw } from 'lucide-react'
 import { MAPPING_QUEUE_STATUS_COPY, MAPPING_BLOCKED_REASON_COPY } from '@/lib/mappingReviewRiskCopy'
@@ -23,7 +24,7 @@ export default function MappingReviewQueueCard({ entry }: { entry: MappingReview
       className="recipe-card flex items-center justify-between gap-4 p-5 hover:border-amber/30"
     >
       <div className="min-w-0">
-        <h3 className="font-display text-xl text-cream font-light truncate">{entry.recipeTitle}</h3>
+        <h3 className="font-display text-xl text-cream font-light truncate">{displayRecipeTitle(entry.recipeTitle)}</h3>
         <div className="flex items-center gap-2 mt-2 flex-wrap">
           <span className={STATUS_TONE[entry.status] ?? 'tag'}>{copy.label}</span>
           {showProgress && (

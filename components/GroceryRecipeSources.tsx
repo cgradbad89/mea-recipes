@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import { memo, useId, useState } from 'react'
 
 type GroceryRecipeReference = Readonly<{
@@ -29,11 +30,11 @@ function RecipeSourceLink({ reference, ingredientName, className = '' }: {
       href={reference.href}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`${reference.title} — recipe for ${ingredientName} (opens in a new tab)`}
-      title={reference.title}
+      aria-label={`${displayRecipeTitle(reference.title)} — recipe for ${ingredientName} (opens in a new tab)`}
+      title={displayRecipeTitle(reference.title)}
       className={`block min-w-0 truncate rounded-sm text-amber underline decoration-amber/60 hover:text-amber-glow hover:whitespace-normal hover:break-words focus:whitespace-normal focus:break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber ${className}`}
     >
-      {reference.title}
+      {displayRecipeTitle(reference.title)}
     </a>
   )
 }

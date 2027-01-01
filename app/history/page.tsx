@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useLayoutEffect, useMemo, useRef } from 'react'
@@ -273,7 +274,7 @@ export default function HistoryPage() {
                       <div className="aspect-square rounded-xl overflow-hidden bg-card">
                         <RecipeImage
                           src={metas[recipe.id]?.overrides?.imageURL || recipe.imageURL}
-                          alt={recipe.title}
+                          alt={displayRecipeTitle(recipe.title)}
                           category={metas[recipe.id]?.overrides?.category ?? recipe.category}
                           recipeID={recipe.id}
                           className="w-full h-full group-hover:scale-105 transition-transform duration-300"
@@ -281,7 +282,7 @@ export default function HistoryPage() {
                         />
                       </div>
                       <p className="text-faint text-xs font-body line-clamp-2 group-hover:text-cream transition-colors">
-                        {recipe.title}
+                        {displayRecipeTitle(recipe.title)}
                       </p>
                     </Link>
                   ))}

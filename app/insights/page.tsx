@@ -1,5 +1,6 @@
 'use client'
 
+import { displayRecipeTitle } from '@/lib/utils'
 import SignInPrompt from '@/components/SignInPrompt'
 
 import { useMemo, useState, useEffect } from 'react'
@@ -269,7 +270,7 @@ export default function InsightsPage() {
                   <RecipeImage src={recipe.imageURL} alt="" category={metas[recipe.id]?.overrides?.category ?? recipe.category} recipeID={recipe.id} className="w-full h-full" emojiClassName="text-lg" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-cream text-sm font-body truncate">{recipe.title}</p>
+                  <p className="text-cream text-sm font-body truncate">{displayRecipeTitle(recipe.title)}</p>
                   <p className="text-faint text-xs font-body capitalize">{recipe.cuisine}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -299,7 +300,7 @@ export default function InsightsPage() {
                   <RecipeImage src={recipe.imageURL} alt="" category={metas[recipe.id]?.overrides?.category ?? recipe.category} recipeID={recipe.id} className="w-full h-full group-hover:scale-105 transition-transform" emojiClassName="text-xl" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-cream text-xs font-body truncate group-hover:text-amber transition-colors">{recipe.title}</p>
+                  <p className="text-cream text-xs font-body truncate group-hover:text-amber transition-colors">{displayRecipeTitle(recipe.title)}</p>
                   <div className="flex items-center gap-1 mt-0.5">
                     {Array.from({ length: rating }).map((_, i) => (
                       <span key={i} className="text-amber text-xs">★</span>
