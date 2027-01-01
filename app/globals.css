@@ -1564,7 +1564,8 @@ html:has(.cooking-mode[open], .cook-sheet[open]), body:has(.cooking-mode[open]) 
 
 .dish-picker { min-width: 0; margin-bottom: 14px; }
 .dish-input { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.dish-input input { min-width: 0; margin: 0; color: var(--pantry-ink); }
+.dish-input input { flex: 1; min-width: 0; margin: 0; color: var(--pantry-ink); }
+.dish-input button { flex: none; white-space: nowrap; }
 .dish-input input::placeholder { color: var(--dim); }
 .dish-picker [role=listbox] {
   max-height: min(280px, calc(var(--visible-height, 100dvh) * .45));
