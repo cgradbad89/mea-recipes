@@ -1836,6 +1836,9 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     copy browser storage. Guests cook in memory without logging. Blocked storage loses recovery
     on reload. Without hashing, a new standalone cook lasts only until close.
 
+    A second tap on the same timer preset within one second is ignored. Other presets, steps,
+    dishes, custom timers and explicit restarts remain independent.
+
     Original parsed amounts stay independent of the detail preview. Step Ask AI reuses the authenticated
     recipe assistant with a visible step number and count in the user turn. Only an explicit send or
     retry makes a request. All existing recipe, message and UTF-8 body limits include context. No

@@ -300,6 +300,20 @@ export default function CookingMode({
     } catch { /* audio failed — visual + vibrate still cover it */ }
   }
 
+  // The same duration can be intentional on another step or dish. Only debounce
+  // the preset button itself, leaving custom timers and explicit restarts alone.
+  const presetStarts = useRef(new Map<string, number>())
+  const startPreset = (preset: number | 'manual', label: string, seconds: number) => {
+    const key = [sessionId, active, currentStep, preset, seconds].join(':')
+    const now = performance.now()
+    for (const [id, startedAt] of presetStarts.current) {
+      if (now - startedAt >= 1000) presetStarts.current.delete(id)
+    }
+    if (presetStarts.current.has(key)) return
+    presetStarts.current.set(key, now)
+    startTimer(label, seconds)
+  }
+
   // Multiple concurrent timers: starting one never stops another.
   const startTimer = (label: string, seconds: number) => {
     if (progress.timers.length >= 64) return
@@ -514,11 +528,11 @@ export default function CookingMode({
               !stepDurations[currentStep]?.some(d => d.seconds === paired.dishes[active].times[currentStep].minutes! * 60) &&
               <button className="cook-accent" onClick={() => {
                 const seconds = paired.dishes[active].times[currentStep].minutes! * 60
-                startTimer(formatTimerLabel(seconds), seconds)
+                startPreset('manual', formatTimerLabel(seconds), seconds)
               }}>Start {paired.dishes[active].times[currentStep].minutes} min</button>}
             {stepDurations[currentStep]?.map((d, i) =>
               <button key={i} className="cook-accent" aria-label={`Start ${d.label} timer`}
-                onClick={() => startTimer(d.label, d.seconds)}><Timer size={18} />Start {d.label}</button>)}
+                onClick={() => startPreset(i, d.label, d.seconds)}><Timer size={18} />Start {d.label}</button>)}
             <button onClick={() => setPanel('custom')}><Plus size={18} />Custom timer</button>
           </div>
           {!!prepared.length && <div aria-label={`Prepared components for step ${currentStep + 1}`}>
