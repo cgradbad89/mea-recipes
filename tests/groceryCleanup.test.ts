@@ -127,6 +127,18 @@ const grocery = (index: number, overrides: Partial<GroceryItem> = {}): GroceryIt
 })
 
 describe('bounded grocery cleanup plans', () => {
+  it.each([
+    ['chicken breasts (about 8 ounces)', 'chicken breasts (about 1 1/2 pounds)'],
+    ['chicken breasts', 'chicken breasts'],
+  ])('recomputes the complete weight from the original rows when merging %s', async (other, expected) => {
+    const items = [grocery(0, { name: 'chicken breasts (about 1 pound)', quantity: '2' }), grocery(1, { name: other })]
+    const plan = await requestGroceryCleanup(items, async () => [])
+    expect(plan.changes).toMatchObject([{ action: 'merge', quantity: '3', name: expected }])
+    expect(buildGroceryCleanupGroups(plan)).toHaveLength(1)
+    plan.changes[0].name = items[0].name
+    expect(() => buildGroceryCleanupGroups(plan)).toThrow()
+  })
+
   it.each([0, 1])('discards the entire plan and stops subsequent batches when batch %s is filtered', async filteredBatch => {
     const items = [grocery(999, { isChecked: true }), ...Array.from({ length: 250 }, (_, index) => grocery(index))]
     const before = structuredClone(items)

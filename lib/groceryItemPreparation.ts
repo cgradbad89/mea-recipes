@@ -4,10 +4,10 @@
 // via parsedOverride. Only the grocery boundary combines leading measures.
 
 import { parseGroceryIngredient } from './groceryAmounts'
-import { normalizeNoun, mergeQuantities, groceryQuantity } from './ingredientParser'
+import { normalizeNoun, groceryQuantity } from './ingredientParser'
 import { categorizeIngredient, type GroceryCategory } from './groceryCategories'
 import { isExplicitUrl, isIngredientSubheader } from './recipeContent'
-import { purchaseIdentity } from './groceryPurchaseIdentity'
+import { mergePurchases, purchaseIdentity } from './groceryPurchaseIdentity'
 
 export interface PrepareGroceryItemInput {
   /** The raw ingredient line (recipe path) or the typed item name (manual path). */
@@ -98,7 +98,7 @@ export function prepareRecipeGroceryItems(ingredients: string[]): PreparedGrocer
     const prepared = { ...parsed, ...purchase, category: categorizeIngredient(purchase.name, purchase) }
     const existing = byIdentity.get(prepared.normalizedName)
     if (existing) {
-      Object.assign(existing, purchaseIdentity({ ...existing, ...mergeQuantities(existing, prepared) }))
+      Object.assign(existing, mergePurchases(existing, prepared))
     } else {
       byIdentity.set(prepared.normalizedName, prepared)
     }

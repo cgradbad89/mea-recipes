@@ -28,6 +28,7 @@ import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
 import { formatGroceryAmount, quantityForEdit } from '@/lib/groceryAmounts'
 import { parseIngredient, stepGroceryQuantity, groceryQuantity, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { groceryForm } from '@/lib/groceryForms'
+import { combinedPurchaseName } from '@/lib/groceryPurchaseNotes'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
   USUALLY_ON_HAND_SECTION,
@@ -692,9 +693,10 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       // A formerly unitless bare name can change form when it acquires a unit.
       // Prefer the typed wording that still describes the merged purchase.
       const changesForm = groceryIdentity({ name: target.name, ...merged }) !== noun
+      const mergedName = combinedPurchaseName(changesForm ? [name, target.name] : [target.name, name])
       await updateDoc(doc(db, 'users', user.uid, ...path, target.id), {
         ...merged,
-        ...(changesForm ? { name } : {}),
+        ...(mergedName !== target.name ? { name: mergedName } : {}),
         ...(target.isChecked ? { isChecked: false } : {}),
         ...(manualSection ? { manualSection } : {}),
         ...(target.needThisTrip ? { needThisTrip: true } : {}),

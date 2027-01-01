@@ -274,6 +274,38 @@ describe('recipe purchase identities', () => {
   })
 })
 
+describe('approximate shopping weights', () => {
+  const chicken = '2 chicken breasts (about 1 pound)'
+  it.each([
+    [[chicken], chicken],
+    [[chicken, chicken], '4 chicken breasts (about 2 pounds)'],
+    [[chicken, '1 chicken breasts'], '3 chicken breasts'],
+    [['1 chicken breasts', chicken], '3 chicken breasts'],
+    [[chicken, '1 chicken breasts', chicken], '5 chicken breasts'],
+    [['1 medium head cauliflower (about 2 ½ pounds)'], '1 medium head cauliflower (about 2 ½ pounds)'],
+    [['1 medium yellow onion, chopped (about 1 cup)'], '1 medium yellow onion'],
+    [['1 fillet (about 8 ounces)', '1 fillet (about 1 pound)'], '2 fillet (about 1 1/2 pounds)'],
+    [['1 bag kale (about 500 g)', '1 bag kale (about 1 kg)'], '2 bag kale (about 1.5 kg)'],
+    [['1 bag kale (about ½ pound)', '1 bag kale (about 8 oz)'], '2 bag kale (about 1 pound)'],
+    [['2 carrots, chopped (about 5 oz)', '1 carrot (about 3 oz)'], '3 carrots (about 8 oz)'],
+    [['1 bunch parsley (about 1 ounce)'], '1 bunch fresh parsley (about 1 ounce)'],
+    [['2 cloves garlic (about 5 g)', '1 garlic clove (about 1 ounce)'], '3 cloves garlic'],
+  ])('prepares %j with only complete weight totals', (lines, expected) => {
+    const items = prepareRecipeGroceryItems(lines)
+    expect(items).toHaveLength(1)
+    expect(formatGroceryAmount(items[0]) + ' ' + items[0].name).toBe(expected)
+  })
+
+  it.each(['pound', 'lb', 'lbs', 'ounce', 'oz', 'gram', 'g', 'kilogram', 'kg'])('keeps %s as purchase information', unit => {
+    const name = `chicken breasts (about 1 ${unit})`
+    expect(prepareRecipeGroceryItems(['2 ' + name])).toMatchObject([{ name, normalizedName: 'chicken breast' }])
+  })
+
+  it.each(['cup', 'tsp', 'tablespoon', 'mL', 'L', 'quart', 'pt', 'gal'])('drops %s as a volume equivalent', unit => {
+    expect(prepareRecipeGroceryItems([`1 onion, chopped (about 1 ${unit})`])).toMatchObject([{ name: 'onion' }])
+  })
+})
+
 describe('trailing grocery notes', () => {
   it.each([
     [['3 cloves garlic', '2 garlic cloves, minced (about 1 tablespoon)'], '5 cloves garlic'],

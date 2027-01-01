@@ -269,6 +269,21 @@ describe('direct grocery writer → real persisted state', () => {
     expect(await automatic()).toMatchObject(expected)
   })
 
+  it.each([
+    ['2 chicken breasts (about 1 pound)', '2 chicken breasts (about 1 pound)', '4', 'chicken breasts (about 2 pounds)'],
+    ['2 chicken breasts (about 1 pound)', '1 chicken breasts', '3', 'chicken breasts'],
+    ['1 chicken breasts', '2 chicken breasts (about 1 pound)', '3', 'chicken breasts'],
+  ])('keeps weight totals consistent across Add, retry and Rebuild for %s then %s', async (a, b, quantity, name) => {
+    sdk.recipes = [recipe('recipe-a', [a]), recipe('recipe-b', [b])]
+    await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', [a])
+    await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-b', [b])
+    await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-b', [b])
+    const expected = [{ name, quantity, unit: '', sourceRecipeIDs: ['recipe-a', 'recipe-b'] }]
+    expect(await automatic()).toMatchObject(expected)
+    await rebuild(['recipe-a', 'recipe-b'])
+    expect(await automatic()).toMatchObject(expected)
+  })
+
   it('repeated unchanged requests stay idempotent while different recipes add their complete contribution', async () => {
     const lines = ['1 tbsp olive oil', '2 tbsp olive oil']
     await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', lines)

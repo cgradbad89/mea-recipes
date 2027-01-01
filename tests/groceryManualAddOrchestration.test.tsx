@@ -209,6 +209,18 @@ it('keeps a deliberately chosen Other for a recognized item', async () => {
   expect(mocks.setDoc.mock.calls[0][1]).toMatchObject({ name: 'milk', manualSection: 'Other' })
 })
 
+it.each([
+  ['2 chicken breasts (about 1 pound)', 'chicken breasts (about 2 pounds)'],
+  ['2 chicken breasts', 'chicken breasts'],
+])('updates the weight on an existing manual row after adding %s', async (name, expected) => {
+  mocks.items = [{ id: 'chicken', name: 'chicken breasts (about 1 pound)', quantity: '2', unit: '',
+    isManual: true, isChecked: false, sourceRecipeIDs: [] }]
+  await openAddForm()
+  fillAndSubmit({ name })
+  await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalledOnce())
+  expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({ name: expected, quantity: '4', unit: '' })
+})
+
 it('keeps the count in a typed manual noun exactly once', async () => {
   await openAddForm()
   fillAndSubmit({ name: '1 large bunch parsley' })

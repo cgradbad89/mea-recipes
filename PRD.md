@@ -1011,9 +1011,14 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     when identifying counts. Manual rows keep the typed noun without duplicating its count.
     Add, Rebuild, manual matching, saved shortcuts, display, pantry preferences and cleanup use
     the resolved form. AI suggestions cannot combine forms or override a manual section.
-    Ignore trailing parentheses containing only recognized preparation steps or an approximate
-    equivalent (e.g. “about 1 tablespoon”) before cleaning comma-separated preparation and
-    normalizing garlic cloves. Preserve brand, variety, alternative and package-size qualifiers,
+    Ignore trailing parentheses containing only recognized preparation steps or approximate
+    volumes (e.g. “about 1 tablespoon”) before cleaning comma-separated preparation.
+    Keep approximate weights in the purchase name, outside the product matching key. Preserve
+    the original notation for a single line. When combining contributions within a recipe,
+    on the list, during Rebuild or in cleanup, sum the weights with the grocery measurement
+    rules only when every contribution has a weight. Otherwise omit the note from the total.
+    Garlic counted in cloves ignores approximate weights too.
+    Preserve brand, variety, alternative and package-size qualifiers,
     including bare measures such as “(14 ounce)”. Herb form selection still uses preparation cues.
     A recipe already recorded against a bare historical product cannot contribute it again
     under a new form. Rebuild can separate historical contributions from source ingredients.

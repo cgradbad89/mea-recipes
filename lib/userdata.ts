@@ -27,11 +27,11 @@ import {
   normalizePersistedGroceryCategory,
   type GroceryCategory,
 } from './groceryCategories'
-import { normalizeNoun, mergeQuantities } from './ingredientParser'
+import { normalizeNoun } from './ingredientParser'
 import { prepareRecipeGroceryItems } from './groceryItemPreparation'
 import { bareProduct, groceryForm } from './groceryForms'
 import { savedPreferenceIdentity } from './groceryUsuallyOnHand'
-import { purchaseIdentity } from './groceryPurchaseIdentity'
+import { mergePurchases, purchaseIdentity } from './groceryPurchaseIdentity'
 import {
   commitFirestoreBatches,
   FIRESTORE_SAFE_BATCH_SIZE,
@@ -942,11 +942,8 @@ function prepareReplacement(
       const existing = desiredByIdentity.get(identity)
       if (existing) {
         if (existing.sourceRecipeIDs.includes(recipeID)) continue
-        const merged = mergeQuantities(
-          { quantity: existing.quantity, unit: existing.unit },
-          { quantity, unit },
-        )
-        const purchase = purchaseIdentity({ ...existing, ...merged })
+        const purchase = mergePurchases(existing, prepared)
+        existing.name = purchase.name
         existing.quantity = purchase.quantity
         existing.unit = purchase.unit
         existing.sourceRecipeIDs = [...existing.sourceRecipeIDs, recipeID]
@@ -1147,7 +1144,7 @@ export async function addRecipeIngredientsToGrocery(
           const purchase = purchaseIdentity(row)
           const add = match === id && !alreadyAdded
           const merged = add
-            ? purchaseIdentity({ ...purchase, ...mergeQuantities(purchase, { quantity, unit }) })
+            ? mergePurchases(purchase, { name, quantity, unit })
             : purchase
           // Retain ambiguous historical source evidence until a rebuild can split it.
           if (bareProduct(row.name) && purchaseIdentity({ ...merged, name: row.name }).normalizedName === noun) {

@@ -6,6 +6,7 @@ import {
   type GroceryCategory,
 } from './groceryCategories'
 import { groceryForm } from './groceryForms'
+import { combinedPurchaseName, splitPurchaseWeight } from './groceryPurchaseNotes'
 import { parseGroceryIngredient } from './groceryAmounts'
 import { mergeQuantities, normalizeNoun, groceryMeasurement } from './ingredientParser'
 import { FIRESTORE_SAFE_BATCH_SIZE } from './chunkItems'
@@ -77,6 +78,7 @@ interface GroceryIdentity {
 }
 
 function itemIdentity(name: string, amount?: GroceryCleanupItem): GroceryIdentity {
+  name = splitPurchaseWeight(name).name
   const form = groceryForm({ ...amount, name })
   if (form) {
     const key = normalizeNoun(form.name)
@@ -186,6 +188,9 @@ function cleanupName(item: GroceryCleanupItem, proposed?: string): string {
 // fresh peer. Keep a name supplied by the shopper that still resolves correctly.
 function mergedName(items: GroceryCleanupItem[], total: { quantity: string; unit: string }, proposed?: string) {
   const original = items[0]
+  if (items.some(item => splitPurchaseWeight(item.name).weight)) {
+    return combinedPurchaseName(items.map(item => cleanupSource(item).name))
+  }
   const form = groceryForm(original)
   if (!form) return cleanupName(original, proposed)
   for (const item of items) {
@@ -424,7 +429,7 @@ function cleanupFacts(items: readonly GroceryItem[]): Map<GroceryItem, CleanupFa
   return new Map(items.map(item => [item, {
     identity: itemIdentity(item.name, item),
     source: cleanupSource(item),
-    annotations: annotations(item.name),
+    annotations: annotations(splitPurchaseWeight(item.name).name),
     category: normalizePersistedGroceryCategory(item.manualSection, item.name, item),
     metadata: metadataSignature(item),
   }]))
@@ -597,8 +602,10 @@ export function buildGroceryCleanupGroups(
       const expected = change.action === 'merge'
         ? mergedChange(plan.items, [change.originalIndex, ...change.mergedWith], facts, change)
         : normalizedChange(plan.items, change)
+      const verifyName = groceryForm(members[0]) || members.some(item => splitPurchaseWeight(item.name).weight) ||
+        splitPurchaseWeight(change.name).weight
       if (change.quantity !== expected.quantity || change.unit !== expected.unit ||
-        change.category !== expected.category || (groceryForm(members[0]) && change.name !== expected.name)) invalidCleanup()
+        change.category !== expected.category || (verifyName && change.name !== expected.name)) invalidCleanup()
     }
     if (!rejectedIndices.has(index)) groups.push({ items: members, change })
   })

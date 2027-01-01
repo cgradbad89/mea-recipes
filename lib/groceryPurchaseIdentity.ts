@@ -1,6 +1,6 @@
 import { groceryForm, type GroceryNoun } from './groceryForms'
-import { normalizeNoun, parseIngredient, parseQuantityNumber, unitCanonical } from './ingredientParser'
-import { PURCHASE_PREPARATION, withoutPurchaseNotes } from './groceryPurchaseNotes'
+import { mergeQuantities, normalizeNoun, parseIngredient, parseQuantityNumber, unitCanonical, type QtyUnit } from './ingredientParser'
+import { combinedPurchaseName, PURCHASE_PREPARATION, splitPurchaseWeight, withoutPurchaseNotes } from './groceryPurchaseNotes'
 
 const SERVING = '(?:for (?:garnish|serving)|to taste)'
 const PURCHASE_STEP = `(?:${PURCHASE_PREPARATION}|divided|${SERVING}|plus more(?: ${SERVING})?)`
@@ -10,8 +10,10 @@ const PURCHASE_CLAUSE = new RegExp(
 
 /** Clean a recipe purchase name (or historical saved name), preserving product qualifiers. */
 export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun, raw?: string) {
-  name = (name || '').trim()
-  const form = groceryForm({ name, quantity, unit }, raw)
+  const original = (name || '').trim()
+  const split = splitPurchaseWeight(original)
+  name = split.name
+  const form = groceryForm({ name, quantity, unit }, split.weight ? name : raw)
   if (form) {
     unit = form.unit ?? unit
     // A trailing measure was part of the old noun. Preserve it when replacing
@@ -47,5 +49,17 @@ export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun
       unit = count === 1 ? 'tablespoon' : 'tablespoons'
     }
   }
-  return { name, normalizedName: normalizeNoun(name), quantity, unit }
+  const normalizedName = normalizeNoun(name)
+  if (split.weight && !(normalizedName === 'garlic' && unitCanonical(unit) === 'C:clove')) {
+    name = name === split.name ? original : `${name} ${split.note}`
+  }
+  return { name, normalizedName, quantity, unit }
+}
+
+type Purchase = QtyUnit & { name: string }
+
+/** Merge two already resolved purchases, then refresh count-unit spelling. */
+export function mergePurchases(left: Purchase, right: Purchase) {
+  const name = combinedPurchaseName([left.name, right.name])
+  return purchaseIdentity({ name, ...mergeQuantities(left, right) })
 }
