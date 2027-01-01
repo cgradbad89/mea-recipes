@@ -872,8 +872,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
     const recipe = recipes[id]
     const isCooked = cookedSet.has(id)
     const overrides = metas[id]?.overrides
-    const sharedTitle = recipe?.title || 'Recipe unavailable'
-    const title = displayRecipeTitle((recipe && overrides?.title) || sharedTitle)
+    const title = displayRecipeTitle((recipe && overrides?.title) || recipe?.title || '') || 'Recipe unavailable'
     const cuisine = overrides?.cuisine || recipe?.cuisine
     const content = recipe && !metasLoading && currentWeek && !isCooked
       ? parseRecipeContent(overrides?.content || recipe.content) : null
@@ -933,7 +932,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
           >
             <h3 className="font-display text-2xl text-cream font-light mb-2">Remove from plan?</h3>
             <p className="text-faint text-sm font-body mb-5">
-              This will remove &quot;{displayRecipeTitle(metas[confirmRemoveFor]?.overrides?.title || recipes[confirmRemoveFor]?.title || 'this recipe')}&quot; from your week plan.
+              This will remove &quot;{displayRecipeTitle(metas[confirmRemoveFor]?.overrides?.title || recipes[confirmRemoveFor]?.title || '') || 'this recipe'}&quot; from your week plan.
             </p>
             <div className="flex gap-2 justify-end">
               <button onClick={() => setConfirmRemoveFor(null)} className="btn-ghost text-sm">Cancel</button>
@@ -966,7 +965,7 @@ function SelectedWeek({ weekID, today }: { weekID: string; today: string }) {
                 emojiClassName="text-xl"
               />
               <div className="flex-1 min-w-0">
-                <h2 id="plan-sheet-title" className="plan-sheet-title">{displayRecipeTitle(metas[sheetEntry.recipeID]?.overrides?.title || sheetRecipe?.title || 'Recipe unavailable')}</h2>
+                <h2 id="plan-sheet-title" className="plan-sheet-title">{displayRecipeTitle(metas[sheetEntry.recipeID]?.overrides?.title || sheetRecipe?.title || '') || 'Recipe unavailable'}</h2>
                 <p className="plan-sheet-subtitle">{sheetEntry.day && weekDateSet.has(sheetEntry.day) ? new Date(sheetEntry.day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) : 'Unscheduled'} · {sheetEntry.role === 'main' ? 'Main' : 'Side'}</p>
               </div>
               <button onClick={() => setSheetFor(null)} aria-label="Close" className="w-9 h-9 rounded-full flex items-center justify-center bg-card border border-border text-faint hover:text-cream transition-all shrink-0">

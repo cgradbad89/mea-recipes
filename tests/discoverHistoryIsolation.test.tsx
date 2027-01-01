@@ -158,7 +158,7 @@ async function requestB(warm = false, empty = false) {
   if (empty) expect(screen.queryByText(/Cooked during/)).toBeNull()
   await click('New ideas')
   await click(warm ? 'Refresh' : 'Suggest new recipes to try')
-  expect.soft(screen.queryByText('Idea ' + source)).toBeTruthy()
+  expect.soft(screen.queryByText('Idea ' + (empty ? 'Empty' : 'B'))).toBeTruthy()
   expect(posts.slice(count)).toEqual([
     { owner: 'B', url: recommendations, body: {
       recipes, cookCounts: empty ? {} : { b: 1 }, ratings: { b: 4.5 }, favorites: ['b'],
@@ -320,7 +320,7 @@ it('never reads or removes old namespaces, including on a fresh root, and clears
   await release(0, 'B')
   expect(screen.queryAllByText(/Pick a/)).toHaveLength(0)
   await click('New ideas')
-  expect(screen.queryByText('Idea a')).toBeNull()
+  expect(screen.queryByText('Idea A')).toBeNull()
   first.unmount()
   invalidateRecipeCache()
   const view = await open('B')
@@ -336,7 +336,7 @@ it('never reads or removes old namespaces, including on a fresh root, and clears
   expectFacts()
   expect(screen.getAllByText(/Pick b/)).toHaveLength(2)
   await click('New ideas')
-  expect(screen.getByText('Idea b')).toBeTruthy()
+  expect(screen.getByText('Idea B')).toBeTruthy()
   await click('For you')
   await click('Clear suggestions')
   expect(localStorage.getItem(recKey)).toBeNull()

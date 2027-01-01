@@ -144,10 +144,10 @@ describe('grocery recipe provenance integration', () => {
     const before = structuredClone(mocks.items)
     render(<GroceryPage />)
 
-    await screen.findByRole('link', { name: /Recipe b/ })
-    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a'])
+    await screen.findByRole('link', { name: /Recipe B/ })
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe B', 'Recipe A'])
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
-    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe b', 'Recipe a', 'Recipe c'])
+    expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.textContent)).toEqual(['Recipe B', 'Recipe A', 'Recipe C'])
     expect(mocks.items).toEqual(before)
     expectNoChangesApplied()
     expectNoSourceRequests()
@@ -162,7 +162,7 @@ describe('grocery recipe provenance integration', () => {
     mocks.items = [item(0, { sourceRecipeIDs: ['document-a', secondDocumentID, 'legacy-id'] })]
     render(<GroceryPage />)
 
-    await screen.findAllByRole('link', { name: /Shared recipe title/ })
+    await screen.findAllByRole('link', { name: /Shared Recipe Title/ })
     expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.getAttribute('href'))).toEqual([
       recipeUrl('document-a'), recipeUrl(encodeURIComponent(secondDocumentID)),
     ])
@@ -175,18 +175,18 @@ describe('grocery recipe provenance integration', () => {
     mocks.recipes = [recipe('a', { title: 'Original canonical title' })]
     mocks.items = [item(0, { sourceRecipeIDs: ['a', 'b'] })]
     const view = render(<GroceryPage />)
-    expect(await screen.findByRole('link', { name: /Original canonical title/ })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /Original Canonical Title/ })).toBeTruthy()
 
     mocks.metas = { a: { overrides: { title: 'My preferred title' } } as RecipeMeta }
     view.rerender(<GroceryPage />)
-    expect(screen.getByRole('link', { name: /My preferred title/ }).getAttribute('href')).toBe(recipeUrl('a'))
-    expect(screen.queryByRole('link', { name: /Original canonical title/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /My Preferred Title/ }).getAttribute('href')).toBe(recipeUrl('a'))
+    expect(screen.queryByRole('link', { name: /Original Canonical Title/ })).toBeNull()
 
     mocks.metas = {}
     mocks.recipes = [recipe('a', { title: 'Updated canonical title' }), recipe('b')]
     view.rerender(<GroceryPage />)
-    expect(screen.getByRole('link', { name: /Updated canonical title/ }).getAttribute('href')).toBe(recipeUrl('a'))
-    expect(screen.getByRole('link', { name: /Recipe b/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Updated Canonical Title/ }).getAttribute('href')).toBe(recipeUrl('a'))
+    expect(screen.getByRole('link', { name: /Recipe B/ })).toBeTruthy()
     expect(screen.queryByText(/recipe unavailable/i)).toBeNull()
     expectNoChangesApplied()
     expectNoSourceRequests()
@@ -236,9 +236,9 @@ describe('grocery recipe provenance integration', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /Show checked/ }))[0])
     expect(await screen.findByRole('checkbox', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('link', { name: /Recipe a/ }))
+    fireEvent.click(screen.getByRole('link', { name: /Recipe A/ }))
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
-    fireEvent.click(screen.getByRole('link', { name: /Recipe c/ }))
+    fireEvent.click(screen.getByRole('link', { name: /Recipe C/ }))
     expect(screen.getByRole('checkbox', { name: 'Mark Ingredient number0 unchecked' })).toBeTruthy()
     expect(mocks.items[0].isChecked).toBe(true)
     expect(screen.queryByPlaceholderText('qty')).toBeNull()
@@ -279,11 +279,11 @@ describe('grocery recipe provenance integration', () => {
     mocks.recipes = ['a', 'b', 'c'].map(id => recipe(id))
     mocks.items = [item(0, { sourceRecipeIDs: ['a'] })]
     render(<GroceryPage />)
-    expect(await screen.findByRole('link', { name: /Recipe a/ })).toBeTruthy()
+    expect(await screen.findByRole('link', { name: /Recipe A/ })).toBeTruthy()
 
     const reloaded = item(0, { sourceRecipeIDs: ['a', 'b', 'c'], quantity: '3' })
     await act(async () => { mocks.onItems!([reloaded]) })
-    expect(screen.getByRole('link', { name: /Recipe b/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Recipe B/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Show 1 more recipe for Ingredient number0/i }))
     expect(screen.getAllByRole('link', { name: /recipe for/ }).map(link => link.getAttribute('href'))).toEqual(['a', 'b', 'c'].map(recipeUrl))
     expect(reloaded.sourceRecipeIDs).toEqual(['a', 'b', 'c'])

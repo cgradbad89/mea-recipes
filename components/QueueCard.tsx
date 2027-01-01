@@ -311,7 +311,7 @@ export function QueueCard({
       <div className="queue-row">
         <RecipeImage src={imageURL} alt="" category={category} className="queue-photo" />
         <div>
-          <h2 id={regionId + '-title'}>{displayRecipeTitle(title || 'Untitled recipe')}</h2>
+          <h2 id={regionId + '-title'}>{displayRecipeTitle(title) || 'Untitled recipe'}</h2>
           <p>{committed ? 'Published · Queue cleanup pending' : 'Private draft'}</p>
         </div>
         {!committed && (

@@ -741,9 +741,9 @@ describe('Discover weekly plan suggestions', () => {
     vi.mocked(fetch).mockResolvedValueOnce(planResponse({ existing: [], new: [newIdea('New side')] }))
     render(<DiscoverPage />)
     await suggest()
-    await screen.findByText('New side')
+    await screen.findByText('New Side')
     act(() => publish(['planned']))
-    expect(screen.queryByText('New side')).toBeNull()
+    expect(screen.queryByText('New Side')).toBeNull()
     expect(fetch).toHaveBeenCalledOnce()
     await suggest()
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
@@ -773,11 +773,11 @@ describe('Discover weekly plan suggestions', () => {
     await suggest()
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     await act(async () => old.resolve(planResponse({ existing: [], new: [newIdea('Old week')] })))
-    expect(screen.queryByText('Old week')).toBeNull()
+    expect(screen.queryByText('Old Week')).toBeNull()
     expect(screen.getByRole('button', { name: 'Suggesting...' })).toBeTruthy()
     expect(planRequest(1).plannedRecipes[0].recipeId).toBe('candidate')
     await act(async () => next.resolve(planResponse({ existing: [], new: [newIdea('New week')] })))
-    expect(await screen.findByText('New week')).toBeTruthy()
+    expect(await screen.findByText('New Week')).toBeTruthy()
   })
 
   it('isolates mode, restores its cache and ignores stale errors', async () => {
@@ -794,7 +794,7 @@ describe('Discover weekly plan suggestions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
     expect(screen.queryByRole('link', { name: 'Candidate Dish' })).toBeNull()
     await suggest()
-    expect(await screen.findByText('New mode idea')).toBeTruthy()
+    expect(await screen.findByText('New Mode Idea')).toBeTruthy()
     expect(planRequest(2)).toMatchObject({ mode: 'new', candidates: [] })
     await act(async () => old.reject(new Error('Stale provider failure')))
     expect(screen.queryByText('Stale provider failure')).toBeNull()
@@ -826,19 +826,19 @@ describe('Discover weekly plan suggestions', () => {
       .mockReturnValueOnce(old.promise)
     const { rerender } = render(<DiscoverPage />)
     await suggest()
-    await screen.findByText('First account cached')
+    await screen.findByText('First Account Cached')
     await suggest()
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     mocks.user = { ...mocks.user, uid: 'user-2' }
     rerender(<DiscoverPage />)
-    expect(screen.queryByText('First account cached')).toBeNull()
+    expect(screen.queryByText('First Account Cached')).toBeNull()
     await act(async () => old.resolve(planResponse({ existing: [], new: [newIdea('First account late')] })))
-    expect(screen.queryByText('First account late')).toBeNull()
+    expect(screen.queryByText('First Account Late')).toBeNull()
     expect(mocks.subscribeWeekPlan).toHaveBeenLastCalledWith('user-2', expect.any(String), expect.any(Function), expect.any(Function))
     mocks.user = { ...mocks.user, uid: 'user-1' }
     rerender(<DiscoverPage />)
-    expect(screen.queryByText('First account cached')).toBeNull()
-    expect(screen.queryByText('First account late')).toBeNull()
+    expect(screen.queryByText('First Account Cached')).toBeNull()
+    expect(screen.queryByText('First Account Late')).toBeNull()
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
@@ -871,17 +871,17 @@ describe('Discover weekly plan suggestions', () => {
     const { rerender } = render(<DiscoverPage />)
     fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
     await suggest()
-    expect(await screen.findByText('ZZ initially visible idea')).toBeTruthy()
+    expect(await screen.findByText('ZZ Initially Visible Idea')).toBeTruthy()
     expect(planRequest().existingRecipeTitles).toHaveLength(500)
     expect(planRequest().existingRecipeTitles).not.toContain('ZZ Shared Dish')
     expect(planRequest().existingRecipeTitles).not.toContain('ZZ Effective Dish')
-    expect(screen.queryByText('ZZ SHARED dish')).toBeNull()
-    expect(screen.queryByText('zz Effective Dish')).toBeNull()
+    expect(screen.queryByText('ZZ SHARED Dish')).toBeNull()
+    expect(screen.queryByText('Zz Effective Dish')).toBeNull()
     mocks.recipes = [...mocks.recipes, recipe('recent', 'ZZ initially visible idea')]
     rerender(<DiscoverPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Both' }))
     fireEvent.click(screen.getByRole('button', { name: 'New recipes' }))
-    expect(screen.queryByText('ZZ initially visible idea')).toBeNull()
+    expect(screen.queryByText('ZZ Initially Visible Idea')).toBeNull()
     expect(screen.getByText('No recipe suggestions found for this week.')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe('')
     expect(fetch).toHaveBeenCalledOnce()
@@ -902,7 +902,7 @@ describe('Discover weekly plan suggestions', () => {
     render(<DiscoverPage />)
     await suggest()
     expect(await screen.findByText('Refresh Discover to use the current recipe suggestions.')).toBeTruthy()
-    expect(screen.queryByText('Old contract idea')).toBeNull()
+    expect(screen.queryByText('Old Contract Idea')).toBeNull()
   })
 
   it('reports an irreducibly oversized payload without sending it', async () => {
@@ -1389,7 +1389,7 @@ describe('Discover additional ingredient matches', () => {
     expect(screen.queryByRole('heading', { name: 'From your collection' })).toBeNull()
     reveal()
     expect(additionalLinks()).toEqual(['/recipes/a', '/recipes/ai-1', '/recipes/ai-2'])
-    expect(screen.getByRole('heading', { name: 'A new pie' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'A New Pie' })).toBeTruthy()
   })
 
   it('keeps a failed AI generation error visible while browsing', async () => {
@@ -1554,7 +1554,7 @@ describe('Discover additional ingredient matches', () => {
     reveal()
     const card = within(section()).getByRole('link', { name: 'Avocado dish a' }).parentElement!
     fireEvent.click(within(card).getByRole('button', { name: 'Add to plan' }))
-    await screen.findByText('Planned dish, Avocado dish a')
+    await screen.findByText('Planned Dish, Avocado Dish A')
     expect(mocks.addRecipeToWeekPlan).toHaveBeenCalledWith('user-1', mocks.subscribeWeekPlan.mock.calls[0][1], 'a', 'main')
     expect(mocks.refetchCookingHistory).toHaveBeenCalledOnce()
     expect(screen.queryByRole('region', { name: heading })).toBeNull()
@@ -2081,13 +2081,13 @@ describe('Discover views and owner boundaries', () => {
   it('uses private times, ingredients and title and reports the actual match', () => {
     mocks.metas = { Rice: { overrides: { content: recipe('a', 'a', '2 carrots').content, title: 'Private dish', cookTime: '35 min' } } }
     go('#choose')
-    expect(screen.queryByText('Private dish')).toBeNull()
+    expect(screen.queryByText('Private Dish')).toBeNull()
     click('Under 45 min')
     change(screen.getByLabelText('Ingredient'), 'basil')
-    expect(screen.queryByText('Private dish')).toBeNull()
+    expect(screen.queryByText('Private Dish')).toBeNull()
     change(screen.getByLabelText('Ingredient'), 'carrot')
     expect(screen.getByText(/carrot.*40 min/i)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /Private dish/ }).getAttribute('href')).toBe('/recipes/Rice')
+    expect(screen.getByRole('link', { name: /Private Dish/ }).getAttribute('href')).toBe('/recipes/Rice')
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -2234,7 +2234,7 @@ describe('Discover views and owner boundaries', () => {
     expect(button('Get Suggestions')).toBeTruthy()
     click('New ideas')
     expect(button('Suggest new recipes to try')).toBeTruthy()
-    expect(screen.queryByText('Not usable')).toBeNull()
+    expect(screen.queryByText('Not Usable')).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -2246,10 +2246,10 @@ describe('Discover views and owner boundaries', () => {
     const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw Error('quota') })
     try {
       click('Refresh')
-      await screen.findByText(suggestion.title)
+      await screen.findByText('Lime Noodles')
       expect(localStorage.getItem(ideaKey)).toBeNull()
       expect(localStorage.getItem(recKey)).toBeTruthy()
-      expect(screen.queryByText('Previous idea')).toBeNull()
+      expect(screen.queryByText('Previous Idea')).toBeNull()
       expect(screen.queryByRole('alert')).toBeNull()
     } finally {
       write.mockRestore()
@@ -2272,11 +2272,11 @@ describe('Discover views and owner boundaries', () => {
   it('filters all four local idea fields, preserves row identity and the provider query', () => {
     cache(ideaKey, [{ ...suggestion, title: 'Other', cuisine: '', category: '', description: '' }, suggestion])
     go('#new-ideas')
-    const row = screen.getByText('Lime noodles')
+    const row = screen.getByText('Lime Noodles')
     const field = screen.getByLabelText('Search new ideas')
     for (const term of ['GINGER', 'Thai', 'Sides', 'noodles']) {
       change(field, term)
-      expect(screen.getByText('Lime noodles')).toBe(row)
+      expect(screen.getByText('Lime Noodles')).toBe(row)
       expect(screen.queryByText('Other')).toBeNull()
     }
     const link = screen.getByRole('link', { name: 'Find recipe' })
@@ -2318,7 +2318,7 @@ describe('Discover views and owner boundaries', () => {
     expect(mocks.createRecipe).not.toHaveBeenCalled()
     view.unmount()
     go('#new-ideas')
-    expect(screen.queryByText('Lime noodles')).toBeNull()
+    expect(screen.queryByText('Lime Noodles')).toBeNull()
   })
 
   it('never queues a prior owner’s delayed generation', async () => {
@@ -2332,7 +2332,7 @@ describe('Discover views and owner boundaries', () => {
     view.rerender(<DiscoverPage />)
     await act(async () => pending.resolve(Response.json(suggestion)))
     expect(mocks.addToQueue).not.toHaveBeenCalled()
-    expect(screen.queryByText('Lime noodles')).toBeNull()
+    expect(screen.queryByText('Lime Noodles')).toBeNull()
   })
 
   it('retains the prompt through a failed generation and an explicit retry', async () => {
@@ -2484,7 +2484,7 @@ describe('Discover cache and late completions', () => {
     localStorage.setItem(key('user-1'), JSON.stringify({ data, timestamp: 12345, identity: 'old' }))
     localStorage.setItem(key('other'), JSON.stringify({ data, timestamp: 12345, identity: aiConfig.AI_CACHE_ID }))
     render(<DiscoverPage />)
-    expect(screen.queryByText('Stale soup')).toBeNull()
+    expect(screen.queryByText('Stale Soup')).toBeNull()
     expect(screen.getByText('Suggest new recipes to try')).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
   })

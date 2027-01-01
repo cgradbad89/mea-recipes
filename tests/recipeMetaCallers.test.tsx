@@ -138,7 +138,7 @@ describe('actual RecipeMeta page callers → real persisted state', () => {
     ['rating/note', 'Plan note', { rating: 4, note: 'Plan note' }],
   ] as const)('Plan sends %s and preserves overrides and any omitted existing note', async (_name, note, patch) => {
     render(<PlanPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Personal title — open actions' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Personal Title — open actions' }))
     fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
     const noteControl = await screen.findByPlaceholderText('Any notes? (optional)')
     if (note) fireEvent.change(noteControl, { target: { value: note } })
@@ -157,7 +157,7 @@ async function saveDetailNote() {
   fireEvent.click(screen.getByRole('button', { name: 'Save Notes' }))
 }
 async function openPlanRating() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Personal title — open actions' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Personal Title — open actions' }))
   fireEvent.click(screen.getByRole('button', { name: 'Mark cooked' }))
   const dialog = await screen.findByRole('dialog', { name: 'Rate recipe' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Set rating to 4 stars' }))

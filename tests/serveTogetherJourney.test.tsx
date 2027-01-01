@@ -153,18 +153,18 @@ it('preserves catalog order, filters instructions and ranks title matches within
   ])
   const names = () => screen.getAllByRole('option').map(row => row.textContent)
   fireEvent.click(screen.getByLabelText('First dish'))
-  expect(names()).toEqual([chicken.title, rice.title, 'Beans', 'Garlic sauce', 'Garlic soup'])
+  expect(names()).toEqual([chicken.title, rice.title, 'Beans', 'Garlic Sauce', 'Garlic Soup'])
   expect(screen.queryByText('Sides')).toBeNull()
   change('First dish', 'garlic')
-  expect(names()).toEqual(['Garlic sauce', 'Garlic soup', chicken.title, 'Beans'])
+  expect(names()).toEqual(['Garlic Sauce', 'Garlic Soup', chicken.title, 'Beans'])
   change('Second dish', 'garlic')
-  expect(names()).toEqual(['Garlic sauce', 'Beans', 'Garlic soup', chicken.title])
+  expect(names()).toEqual(['Garlic Sauce', 'Beans', 'Garlic Soup', chicken.title])
   const sides = within(screen.getByRole('group', { name: 'Sides' }))
   expect(sides.getByRole('option', { name: 'Beans' })).toBeTruthy()
   const other = within(screen.getByRole('group', { name: 'Other recipes' }))
-  fireEvent.click(other.getByRole('option', { name: 'Garlic soup' }))
+  fireEvent.click(other.getByRole('option', { name: 'Garlic Soup' }))
   fireEvent.click(screen.getByLabelText('First dish'))
-  expect(names()).not.toContain('Garlic soup')
+  expect(names()).not.toContain('Garlic Soup')
 })
 
 it('opens with native autofocus on the heading and never focuses a text input', () => {
@@ -525,7 +525,7 @@ it('connects both dishes, step AI, private notes, hidden timers, listing Resume 
   click('2 cups water')
   click('Next step')
   click('Start 20m timer')
-  click('My basil chicken')
+  click('My Basil Chicken')
   click('Step 3')
   click('Start 6m timer')
   const before = stored()
@@ -654,15 +654,15 @@ it('keeps every dish’s countdown, name and controls in the tray while titles a
     await launch()
     click('Next step')
     click('Start 20m timer')
-    click(recipes[0].title)
+    click(chicken.title + ' with a Very Long Descriptive Title That Keeps Going and Going'.repeat(3))
     click('Step 3')
     click('Start 6m timer')
     const tray = mode().getByRole('group', { name: 'Timers, 2' })
     expect(screen.getByRole('dialog', { name: 'Cooking mode' }).querySelector('.cook-scroll')!.contains(tray)).toBe(false)
     const rows = within(tray).getAllByRole('group')
     expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
-      expect.stringMatching(/^Dish 1 · Jasmine Rice with a very long.* · 20m$/),
-      expect.stringMatching(/^Dish 2 · Thai Basil Chicken with a very long.* · 6m$/),
+      expect.stringMatching(/^Dish 1 · Jasmine Rice with a Very Long.* · 20m$/),
+      expect.stringMatching(/^Dish 2 · Thai Basil Chicken with a Very Long.* · 6m$/),
     ])
     for (const row of rows) {
       expect(within(row).getByRole('timer').textContent).toMatch(/^\d+:\d\d$/)

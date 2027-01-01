@@ -64,7 +64,7 @@ it('resolves today before looking at cooked history and uses the personal title'
   mock.title = 'Ginger rice'
   render(<Tonight />)
   emit(['legacy', { ...meal, recipeID: 'old', day: monday }, meal], ['old'])
-  expect(screen.getByText('Ginger rice').getAttribute('href')).toBe('/recipes/rice')
+  expect(screen.getByText('Ginger Rice').getAttribute('href')).toBe('/recipes/rice')
   expect(start()?.getAttribute('href')).toBe('/recipes/rice#cook')
   expect(screen.queryByText(/min|servings|Resume/i)).toBeNull()
 })

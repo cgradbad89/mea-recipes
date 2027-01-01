@@ -413,7 +413,7 @@ it('retains an unsaved note across a private content refresh', async () => {
   fireEvent.change(screen.getByLabelText('Recipe notes'), { target: { value: 'Still typing' } })
   mocks.metas = { sample: { overrides: { title: 'New personal title' }, note: 'Earlier' } }
   view.rerender(<RecipeDetailPage />)
-  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('New personal title')
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('New Personal Title')
   expect(screen.getByDisplayValue('Still typing')).toBeTruthy()
 })
 

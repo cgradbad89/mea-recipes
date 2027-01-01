@@ -394,8 +394,8 @@ describe('step workspace', () => {
       expect(within(row).getByRole('button', { name: 'Cancel timer' })).toBeTruthy()
     }
     // Each control keeps a meaningful name and the Cooking Mode title stays in the scroller only.
-    expect(tray.textContent).not.toContain('Slow braised')
-    expect(dialog.querySelector('.cook-scroll')!.textContent).toContain('Slow braised')
+    expect(tray.textContent).not.toContain('Slow Braised')
+    expect(dialog.querySelector('.cook-scroll')!.textContent).toContain('Slow Braised')
   })
   it('lets one timer pause, resume and dismiss without touching its siblings', () => {
     vi.useFakeTimers()

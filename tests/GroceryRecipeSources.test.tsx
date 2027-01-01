@@ -156,12 +156,13 @@ describe('grocery recipe sources', () => {
     render(<GroceryRecipeSources {...props({
       display: { references: [reference(17, title)], unresolvedCount: 0 },
     })} />)
-    const link = screen.getByRole('link', { name: `${title} — recipe for olive oil (opens in a new tab)` })
-    expect(link.textContent).toBe(title)
-    expect(link.getAttribute('title')).toBe(title)
+    const shown = 'Slow-Roasted Autumn Vegetables with Toasted Walnuts, Lemon Dressing, and Fresh Garden Herbs'
+    const link = screen.getByRole('link', { name: `${shown} — recipe for olive oil (opens in a new tab)` })
+    expect(link.textContent).toBe(shown)
+    expect(link.getAttribute('title')).toBe(shown)
     expect(link.getAttribute('href')).toBe('https://mea-recipes.vercel.app/recipes/recipe-17')
     link.focus()
     expect(document.activeElement).toBe(link)
-    expect(link.textContent).toBe(title)
+    expect(link.textContent).toBe(shown)
   })
 })

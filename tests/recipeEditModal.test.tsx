@@ -558,8 +558,11 @@ describe('RecipeEditModal accessible names and labels', () => {
   })
 })
 
-it('opens and saves an uppercase recipe title without rewriting it', async () => {
-  const title = 'GARLIC BUTTER HERB STEAK BITES WITH POTATOES'
+it.each([
+  'GARLIC BUTTER HERB STEAK BITES WITH POTATOES',
+  'chicken wild rice',
+  'Bbq chicken',
+])('opens and saves the authored title %j without rewriting it', async title => {
   const shared = { ...recipe('Seafood'), title }
   const onSaved = vi.fn()
   render(<RecipeEditModal recipe={shared} meta={null} onClose={vi.fn()} onSaved={onSaved} />)

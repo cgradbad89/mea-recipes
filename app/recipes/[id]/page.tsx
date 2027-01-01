@@ -1789,7 +1789,7 @@ function RecipeDetail({ id, initial, intent, consume }: {
           onStart={draft => void openPair(session?.sessionId ?? null, draft)} />}
         {replacing && session && replacement && <CookingPrompt
           title={matching && !replacement.draft ? 'Restart this recipe?' : 'Replace this session?'} close={() => setReplacement(undefined)}>
-          <p>Starting again clears progress and timers for {displayRecipeTitle(previousTitle || 'your previous recipe')}.</p>
+          <p>Starting again clears progress and timers for {displayRecipeTitle(previousTitle || '') || 'your previous recipe'}.</p>
           {(!matching || replacement.draft) && <button onClick={() => {
             if (notesDirty && !noteRefreshPending && !window.confirm('Leave without saving your note and rating?')) return
             setReplacement(undefined)

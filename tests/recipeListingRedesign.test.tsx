@@ -141,7 +141,7 @@ describe('Recipes listing redesign', () => {
       expect(screen.getAllByRole('article')).toHaveLength(27)
       fireEvent.change(screen.getByRole('textbox', { name: 'Search recipes and ingredients' }), { target: { value: 'zebra' } })
       await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1))
-      expect(screen.getByText('Zebra cake')).toBeTruthy()
+      expect(screen.getByText('Zebra Cake')).toBeTruthy()
     } finally {
       mocks.recipes = defaultRecipes
     }
