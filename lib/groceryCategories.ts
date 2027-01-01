@@ -1,3 +1,5 @@
+import { groceryForm, type GroceryNoun } from './groceryForms'
+
 // Grocery categories are owned by the MEA Recipes web application. The former
 // iOS client is deprecated and is not a compatibility constraint.
 export const GROCERY_CATEGORIES = [
@@ -49,7 +51,7 @@ const RULES: { keywords: string[]; category: GroceryCategory }[] = [
       'beansprout', 'snap pea', 'snow pea', 'bell pepper',
       'red bell pepper', 'green bell pepper', 'yellow bell pepper', 'orange bell pepper',
       'red pepper', 'green pepper', 'sweet pepper', 'anaheim pepper', 'poblano pepper',
-      'pasilla pepper', 'mulato pepper', 'pepperoncini pepper', 'pepperoncini',
+      'fresh pasilla pepper', 'fresh mulato pepper', 'pepperoncini pepper', 'pepperoncini',
       'red chilli', 'green chilli', 'thai chilli', 'sliced pepper',
       'jalapeño', 'jalapeno', 'habanero', 'serrano pepper', 'serrano', 'chili pepper',
       'fresh chile', 'fresh chili', 'fresh chilli',
@@ -150,7 +152,7 @@ const RULES: { keywords: string[]; category: GroceryCategory }[] = [
     keywords: [
       'sauce', 'salsa', 'hot sauce', 'sriracha', 'soy sauce', 'fish sauce',
       'oyster sauce', 'hoisin', 'teriyaki', 'worcestershire', 'tabasco',
-      'ketchup', 'mustard', 'mayo', 'mayonnaise', 'ranch', 'dressing',
+      'ketchup', 'mustard', 'stone ground mustard', 'mayo', 'mayonnaise', 'ranch', 'dressing',
       'pasta sauce', 'tomato sauce', 'marinara', 'pesto', 'harissa', 'miso', 'gochujang',
       'chile garlic sauce', 'chili garlic sauce', 'chili bean paste',
       'curry paste', 'chile paste', 'chili paste', 'miso paste', 'chile crisp', 'chili crisp',
@@ -179,7 +181,14 @@ const RULES: { keywords: string[]; category: GroceryCategory }[] = [
       'crushed red pepper',
       'garlic powder', 'onion powder', 'mustard powder', 'poultry seasoning',
       'coriander seed', 'cumin seed', 'mustard seed', 'caraway seed', 'cardamom seed',
-      'celery seed',
+      'celery seed', 'fennel seed', 'fennel powder', 'ground mustard', 'powdered mustard',
+      'ground ginger', 'ginger powder', 'nigella seed', 'poppy seed', 'fenugreek seed',
+      'anise seed', 'annatto powder', 'hatch powder', 'cardamon', 'curry', 'chaat masala',
+      'amchur', 'dry mango powder', 'saffron strand', 'powdered saffron', 'za atar spice',
+      'dried italian herbs', 'italian seasoning', 'mushroom seasoning', 'seasoning blend',
+      'spice blend', 'herb blend', 'pasilla pepper', 'mulato pepper', 'guajillo chili pepper',
+      'dried chilies', 'dried chillies', 'dried red chilies', 'dried red chillies',
+      'dried red chili', 'dried red chilli', 'dried red chile', 'dried chili pepper', 'dried chile pepper',
       'dried oregano', 'dried thyme', 'dried rosemary', 'dried dill', 'dried basil',
       'dried parsley', 'dried sage', 'dried tarragon',
       'salt', 'spice', 'seasoning',
@@ -290,8 +299,9 @@ export function matchGroceryCategory(name: string): GroceryCategoryMatch | null 
   return best
 }
 
-export function categorizeIngredient(name: string): GroceryCategory {
-  return matchGroceryCategory(name)?.category ?? 'Other'
+export function categorizeIngredient(name: string, amount?: Pick<GroceryNoun, 'quantity' | 'unit'>): GroceryCategory {
+  const form = groceryForm({ ...amount, name })
+  return form?.category ?? matchGroceryCategory(name)?.category ?? 'Other'
 }
 
 /**
@@ -305,7 +315,8 @@ export function categorizeIngredient(name: string): GroceryCategory {
 export function normalizePersistedGroceryCategory(
   value: unknown,
   itemName: string,
+  amount?: Pick<GroceryNoun, 'quantity' | 'unit'>,
 ): GroceryCategory {
   if (isGroceryCategory(value)) return value
-  return categorizeIngredient(itemName)
+  return categorizeIngredient(itemName, amount)
 }

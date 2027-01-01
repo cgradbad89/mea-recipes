@@ -115,8 +115,8 @@ export interface SupportingIngredientRule {
 export const SUPPORTING_INGREDIENT_RULES: readonly SupportingIngredientRule[] = Object.freeze([
   // Explicitly preserved purchase forms: frozen, dried, canned, shelf-stable.
   { name: 'preserved-form', pattern: /\b(?:frozen|dried|dry|dehydrated|powder|powdered|shelf-stable|canned|condensed)\b|^(?:can|jar|bottle|box) / },
-  // Ground spices shelved with produce by the category classifier ("ground ginger").
-  { name: 'ground-spice', categories: ['Produce'], pattern: /^ground\b/ },
+  // Keep the same explanation when a ground spice moves out of Produce.
+  { name: 'ground-spice', categories: ['Produce', 'Spices & Seasonings'], pattern: /^ground\b/ },
   // Garlic in every form, including garlic salt and pastes; garlic chives are a fresh herb.
   { name: 'garlic', pattern: /\bgarlic\b/, except: /\bgarlic chive\b/ },
   // Ordinary onions and shallots. Scallions/green/spring onions stay priority.

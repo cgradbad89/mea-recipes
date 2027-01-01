@@ -272,3 +272,62 @@ describe('recipe purchase identities', () => {
     })
   })
 })
+
+describe('grocery forms before aggregation', () => {
+  it.each([
+    ['1 teaspoon parsley', 'dried parsley', 'Spices & Seasonings'],
+    ['1/4 cup parsley, chopped', 'fresh parsley', 'Produce'],
+    ['oregano', 'dried oregano', 'Spices & Seasonings'],
+    ['1 teaspoon oregano, chopped', 'fresh oregano', 'Produce'],
+    ['1 teaspoon ground ginger', 'ground ginger', 'Spices & Seasonings'],
+    ['1 teaspoon ginger, minced', 'fresh ginger', 'Produce'],
+    ['2 tsp ginger', 'fresh ginger', 'Produce'],
+    ['1/4 cup garlic powder', 'garlic powder', 'Spices & Seasonings'],
+    ['3 fresh thyme sprigs or 1 teaspoon dried thyme', 'fresh thyme sprigs or 1 teaspoon dried thyme', 'Produce'],
+    ['1 tsp dried basil or 1 cup fresh basil', 'dried basil or 1 cup fresh basil', 'Spices & Seasonings'],
+    ['1 tbsp ginger (fresh, not dried)', 'fresh ginger', 'Produce'],
+    ['1 cup rubbed sage', 'dried sage', 'Spices & Seasonings'],
+    ['1 tsp fresh fresh basil', 'fresh basil', 'Produce'],
+    ['1 tsp powdered ginger', 'ground ginger', 'Spices & Seasonings'],
+    ['1 cup tarragon', 'fresh tarragon', 'Produce'],
+    ['2 sprigs marjoram', 'fresh marjoram', 'Produce'],
+    ['2 bay leaves', 'bay leaves', 'Spices & Seasonings'],
+    ['1 tsp grated garlic', 'grated garlic', 'Produce'],
+    ['1 tsp chopped parsley and basil', 'chopped parsley and basil', 'Produce'],
+  ])('%s', (line, name, category) => {
+    expect(prepareRecipeGroceryItems([line])).toMatchObject([{ name, category }])
+  })
+
+  it('uses defaults for tablespoons and limits the teaspoon signal to herbs', () => {
+    for (const herb of ['oregano', 'thyme', 'rosemary', 'sage', 'tarragon', 'marjoram']) {
+      expect(prepareRecipeGroceryItems(['1 tbsp ' + herb])[0].name).toBe('dried ' + herb)
+    }
+    for (const herb of ['parsley', 'cilantro', 'basil', 'mint', 'dill', 'chives']) {
+      expect(prepareRecipeGroceryItems(['1 tbsp ' + herb, '1 tsp ' + herb]).map(i => i.name))
+        .toEqual(['fresh ' + herb, 'dried ' + herb])
+    }
+  })
+
+  it('folds equivalent wording while preserving alternatives and distinct products', () => {
+    expect(prepareRecipeGroceryItems(['1 basil', '1 basil leaves', '1 fresh basil', '1 dried basil',
+      '1 fresh or dried basil', 'basil pesto', 'basil paste', 'basil sauce', 'pickled ginger', 'ginger powder']))
+      .toMatchObject([{ name: 'fresh basil', quantity: '3' }, { name: 'dried basil' },
+        { name: 'fresh or dried basil' }, { name: 'basil pesto' }, { name: 'basil paste' },
+        { name: 'basil sauce' }, { name: 'pickled ginger' }, { name: 'ginger powder' }])
+  })
+
+  it.each(['fennel seed', 'ground mustard', 'powdered mustard', 'dried red chilies', 'pasilla peppers',
+    'mulato peppers', 'guajillo chili peppers', 'seasoning blend', 'Italian seasoning herb blend',
+    'nigella seeds', 'poppy seeds', 'fenugreek seeds', 'powdered saffron soaked in milk',
+    'annatto powder', 'cardamon pods', 'hatch powder', 'mushroom seasoning', 'chaat masala',
+    'dried Italian herbs', 'amchur', 'curry', 'fennel powder', "za’atar spice",
+  ])('shelves %s with spices', name => {
+    expect(prepareRecipeGroceryItems(['1 tbsp ' + name])[0].category).toBe('Spices & Seasonings')
+  })
+})
+
+it('preserves a trailing herb measure when the name becomes explicit', () => {
+  expect(prepareRecipeGroceryItems(['Basil 1 tsp', '1 tsp dried basil'])).toMatchObject([
+    { name: 'dried basil', quantity: '2', unit: 'tsp', category: 'Spices & Seasonings' },
+  ])
+})

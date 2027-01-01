@@ -1,4 +1,5 @@
-import { normalizeNoun, parseQuantityNumber, unitCanonical } from './ingredientParser'
+import { groceryForm, type GroceryNoun } from './groceryForms'
+import { normalizeNoun, parseIngredient, parseQuantityNumber, unitCanonical } from './ingredientParser'
 import { PREPARATION } from './recipePreparationClause'
 
 const EXTRA_PREPARATION = '(?:(?:finely|thinly|roughly|lightly|freshly) )?(?:crushed|smashed|melted|softened|drained)'
@@ -8,16 +9,24 @@ const PURCHASE_CLAUSE = new RegExp(
   `^(.+?)[,;]\\s*${PURCHASE_STEP}(?:(?:\\s+and\\s+|[,;]\\s*)${PURCHASE_STEP})*\\.?$`, 'i',
 )
 
-interface PurchaseName {
-  name: string
-  quantity?: string
-  unit?: string
-}
-
 /** Clean a recipe purchase name (or historical saved name), preserving product qualifiers. */
-export function purchaseIdentity({ name, quantity = '', unit = '' }: PurchaseName) {
+export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun, raw?: string) {
   name = (name || '').trim()
-  const clause = name.match(PURCHASE_CLAUSE)
+  const form = groceryForm({ name, quantity, unit }, raw)
+  if (form) {
+    // A trailing measure was part of the old noun. Preserve it when replacing
+    // the noun, using the same parser and quantity rules as leading measures.
+    const trailing = !quantity && !unit && name.match(/^([a-z ]+?)\s+([\d¼½¾⅓⅔][^,]*?\s+[a-z]+\.?)$/i)
+    if (trailing && name !== form.name) {
+      const parsed = parseIngredient(trailing[2] + ' ' + trailing[1])
+      if (parsed.unit && parsed.name === trailing[1]) {
+        quantity = parsed.quantity
+        unit = parsed.unit
+      }
+    }
+    name = form.name
+  }
+  const clause = !form && name.match(PURCHASE_CLAUSE)
   if (clause) {
     const base = clause[1].trim()
     // A spoonful of crushed red pepper is a spice, distinct from a whole pepper.

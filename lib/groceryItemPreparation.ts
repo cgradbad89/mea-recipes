@@ -122,7 +122,7 @@ export function prepareGroceryItem(input: PrepareGroceryItemInput): PreparedGroc
     unit,
     name,
     normalizedName: normalizeNoun(name),
-    category: input.categoryOverride ?? categorizeIngredient(name),
+    category: input.categoryOverride ?? categorizeIngredient(name, { quantity, unit }),
     confidence,
   }
 }
@@ -137,8 +137,8 @@ export function prepareRecipeGroceryItems(ingredients: string[]): PreparedGrocer
   for (const raw of ingredients) {
     const parsed = prepareGroceryItem({ raw, rejectContentArtifacts: true })
     if (!parsed) continue
-    const purchase = purchaseIdentity(parsed)
-    const prepared = { ...parsed, ...purchase, category: categorizeIngredient(purchase.name) }
+    const purchase = purchaseIdentity(parsed, raw)
+    const prepared = { ...parsed, ...purchase, category: categorizeIngredient(purchase.name, purchase) }
     const existing = byIdentity.get(prepared.normalizedName)
     if (existing) {
       Object.assign(existing, purchaseIdentity({ ...existing, ...mergeQuantities(existing, prepared) }))
