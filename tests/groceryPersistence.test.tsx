@@ -498,7 +498,7 @@ describe('all five actual component handlers → real grocery persistence', () =
         { name: 'green chile sauce', quantity: '1', unit: 'cup', sourceRecipeIDs: ['recipe-a'] },
         { name: 'milk', quantity: '½', unit: 'cup', sourceRecipeIDs: ['recipe-a'] },
         { name: 'olive oil', quantity: '3', unit: 'tbsp', sourceRecipeIDs: ['recipe-a'] },
-        { name: 'onion, diced', quantity: '1', unit: '', sourceRecipeIDs: ['recipe-a'] },
+        { name: 'onion', quantity: '1', unit: '', sourceRecipeIDs: ['recipe-a'] },
         { name: 'tomatoes', quantity: '2', unit: '', sourceRecipeIDs: ['recipe-a'] },
       ])
     },

@@ -33,6 +33,7 @@
 import { parseIngredient, normalizeNoun, mergeQuantities } from './ingredientParser'
 import { categorizeIngredient, type GroceryCategory } from './groceryCategories'
 import { isExplicitUrl, isIngredientSubheader } from './recipeContent'
+import { purchaseIdentity } from './groceryPurchaseIdentity'
 
 export interface PrepareGroceryItemInput {
   /** The raw ingredient line (recipe path) or the typed item name (manual path). */
@@ -134,11 +135,13 @@ export function prepareGroceryItem(input: PrepareGroceryItemInput): PreparedGroc
 export function prepareRecipeGroceryItems(ingredients: string[]): PreparedGroceryItem[] {
   const byIdentity = new Map<string, PreparedGroceryItem>()
   for (const raw of ingredients) {
-    const prepared = prepareGroceryItem({ raw, rejectContentArtifacts: true })
-    if (!prepared) continue
+    const parsed = prepareGroceryItem({ raw, rejectContentArtifacts: true })
+    if (!parsed) continue
+    const purchase = purchaseIdentity(parsed)
+    const prepared = { ...parsed, ...purchase, category: categorizeIngredient(purchase.name) }
     const existing = byIdentity.get(prepared.normalizedName)
     if (existing) {
-      Object.assign(existing, mergeQuantities(existing, prepared))
+      Object.assign(existing, purchaseIdentity({ ...existing, ...mergeQuantities(existing, prepared) }))
     } else {
       byIdentity.set(prepared.normalizedName, prepared)
     }

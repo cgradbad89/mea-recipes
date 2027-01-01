@@ -563,3 +563,23 @@ it('Plan restores the rebuild trigger after the changed-recipe catalog refresh f
   expect(document.activeElement).toBe(button('Rebuild grocery list'))
   expect(store.a).toEqual({ manual, old })
 })
+
+it('rebuilds two garlic recipes together and preserves an old-name trip override and manual row', async () => {
+  store.ids = ['r', 'second']
+  store.service = {
+    r: { title: 'Garlic One', content: body('3 garlic cloves, minced') },
+    second: { title: 'Garlic Two', content: body('4 cloves garlic, peeled and chopped') },
+  }
+  store.a = {
+    old: { ...old, name: 'garlic cloves, minced', needThisTrip: true },
+    manual: { ...manual, name: 'garlic' },
+  }
+  await open()
+  await confirm()
+  expect(store.completed).toBe(1)
+  expect(Object.values(store.a)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: 'garlic', quantity: '7', unit: 'cloves', sourceRecipeIDs: ['r', 'second'], needThisTrip: true, isManual: false }),
+    expect.objectContaining({ id: 'manual', name: 'garlic', isManual: true }),
+  ]))
+  expect(Object.values(store.a)).toHaveLength(2)
+})

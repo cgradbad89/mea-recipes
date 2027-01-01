@@ -4,7 +4,7 @@ import {
   normalizePersistedGroceryCategory,
   type GroceryCategory,
 } from './groceryCategories'
-import { normalizeNoun } from './ingredientParser'
+import { purchaseIdentity } from './groceryPurchaseIdentity'
 import type { SavedGroceryItem } from './userdata'
 
 export const USUALLY_ON_HAND_SECTION = 'Usually On Hand' as const
@@ -17,7 +17,7 @@ export interface GroceryDisplayItem {
 }
 
 export function groceryIdentity(name: string): string {
-  return normalizeNoun(name)
+  return purchaseIdentity({ name }).normalizedName
 }
 
 export function buildSavedGroceryIdentityLookup(

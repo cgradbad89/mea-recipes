@@ -316,3 +316,20 @@ describe('Need This Trip plan-rebuild lifecycle', () => {
     }
   })
 })
+
+it('rebuilds garlic variants into one purchase and carries forward an old-name trip override', async () => {
+  firestore.getDocs.mockResolvedValueOnce({ docs: [
+    document('old-garlic', { id: 'old-garlic', name: 'garlic cloves, minced', isManual: false, needThisTrip: true }),
+  ] })
+  await runFixtureRebuild(
+    'user-1', ['recipe-1'], async () => ({
+      content: 'INGREDIENTS\n1 tbsp olive oil\nINSTRUCTIONS\nCook',
+    }),
+    () => ({ ingredients: ['3 garlic cloves, minced', '4 cloves garlic, peeled and chopped'], instructions: [], description: '' }),
+  )
+  expect(firestore.batch.set).toHaveBeenCalledTimes(1)
+  expect(firestore.batch.set).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'garlic' }),
+    expect.objectContaining({ name: 'garlic', quantity: '7', unit: 'cloves', needThisTrip: true }),
+  )
+})

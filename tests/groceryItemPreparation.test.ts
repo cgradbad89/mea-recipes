@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
+import { prepareGroceryItem, prepareRecipeGroceryItems } from '@/lib/groceryItemPreparation'
 
 // ─── Phase 16 — shared helper unit tests ─────────────────────────────────────
 describe('prepareGroceryItem — standard parsing', () => {
@@ -206,5 +206,42 @@ describe('prepareGroceryItem — manual/recipe safeguard asymmetry', () => {
   it('a manual "line" that looks like a subheader or URL is never rejected', () => {
     expect(prepareGroceryItem({ raw: 'Notes:' })).not.toBeNull()
     expect(prepareGroceryItem({ raw: 'https://example.com' })).not.toBeNull()
+  })
+})
+
+describe('recipe purchase identities', () => {
+  it.each([
+    [['3 garlic cloves, minced', '4 cloves garlic, peeled and chopped'], '7', 'cloves', 'garlic'],
+    [['2 tablespoons butter, divided', '1 tablespoon butter'], '3', 'tablespoons', 'butter'],
+    [['1 onion, chopped', '1 onion, thinly sliced'], '2', '', 'onion'],
+    [['4 scallions, thinly sliced, for garnish'], '4', '', 'scallions'],
+    [['2 large white onions, peeled and sliced'], '2', '', 'large white onions'],
+    [['1 clove garlic', '6 garlic cloves'], '7', 'cloves', 'garlic'],
+    [['1 garlic clove'], '1', 'clove', 'garlic'],
+    [['1 cup butter, divided', '200 g butter'], '1 cup + 200 g', '', 'butter'],
+    [['1 cup noodles, or rice noodles'], '1', 'cup', 'noodles, or rice noodles'],
+  ])('prepares %j as a purchase', (lines, quantity, unit, name) => {
+    const items = prepareRecipeGroceryItems(lines)
+    expect(items).toEqual([expect.objectContaining({ quantity, unit, name })])
+  })
+
+  it.each([
+    ['red onion', 'white onion'],
+    ['fresh ginger', 'ground ginger'],
+    ['soy sauce', 'low-sodium soy sauce'],
+    ['diced tomatoes', 'tomatoes'],
+    ['pork', 'ground pork'],
+    ['garlic', 'garlic powder'],
+    ['ground cloves', 'garlic'],
+    ['cloves', 'garlic'],
+    ['onion, sliced for sandwiches', 'onion'],
+  ])('keeps %s and %s separate', (first, second) => {
+    expect(prepareRecipeGroceryItems([first, second]).map(item => item.name)).toEqual([first, second])
+  })
+
+  it('leaves the shared manual and recommendation preparation unchanged', () => {
+    expect(prepareGroceryItem({ raw: '3 garlic cloves, minced' })).toMatchObject({
+      name: 'garlic cloves, minced', unit: '', quantity: '3',
+    })
   })
 })

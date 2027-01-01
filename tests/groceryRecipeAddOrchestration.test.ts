@@ -174,3 +174,34 @@ describe('addRecipeIngredientsToGrocery — new item creation', () => {
     expect(written).not.toHaveProperty('manualSection')
   })
 })
+
+it('merges new garlic into a legacy recipe row, correcting the name and unit', async () => {
+  mockExisting([{
+    id: 'legacy', data: { name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, sourceRecipeIDs: ['first'] },
+  }])
+  await addRecipeIngredientsToGrocery('user-1', 'second', ['4 cloves garlic, peeled and chopped'])
+  expect(firestore.transaction.update).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'legacy' }),
+    expect.objectContaining({ name: 'garlic', quantity: '7', unit: 'cloves', sourceRecipeIDs: ['first', 'second'] }),
+  )
+})
+
+it('checks all legacy purchase matches before adding a recipe quantity again', async () => {
+  mockExisting([
+    { id: 'legacy-one', data: { name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, sourceRecipeIDs: ['first'] } },
+    { id: 'legacy-two', data: { name: 'garlic, peeled and chopped', quantity: '4', unit: 'cloves', isManual: false, sourceRecipeIDs: ['second'] } },
+    { id: 'manual', data: { name: 'garlic cloves, minced', quantity: '9', unit: '', isManual: true, sourceRecipeIDs: [] } },
+  ])
+  await addRecipeIngredientsToGrocery('user-1', 'second', ['4 cloves garlic, peeled and chopped'])
+  expect(firestore.transaction.set).not.toHaveBeenCalled()
+  expect(firestore.transaction.update).toHaveBeenCalledTimes(2)
+  expect(firestore.transaction.update).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'legacy-one' }),
+    expect.objectContaining({ name: 'garlic', quantity: '3', unit: 'cloves' }),
+  )
+  expect(firestore.transaction.update).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'legacy-two' }),
+    expect.objectContaining({ name: 'garlic', quantity: '4', unit: 'cloves' }),
+  )
+  for (const [, patch] of firestore.transaction.update.mock.calls) expect(patch).not.toHaveProperty('sourceRecipeIDs')
+})

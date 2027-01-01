@@ -29,6 +29,7 @@ import {
 } from './groceryCategories'
 import { normalizeNoun, mergeQuantities } from './ingredientParser'
 import { prepareRecipeGroceryItems } from './groceryItemPreparation'
+import { purchaseIdentity } from './groceryPurchaseIdentity'
 import {
   commitFirestoreBatches,
   FIRESTORE_SAFE_BATCH_SIZE,
@@ -804,13 +805,13 @@ export async function getSavedGroceryItems(uid: string): Promise<SavedGroceryIte
     .sort((a, b) => b.timesUsed - a.timesUsed)
 }
 
-async function savedGroceryDocumentsForIdentity(uid: string, name: string) {
-  const identity = normalizeNoun(name)
+async function savedGroceryDocumentsForIdentity(uid: string, name: string, identityForName = normalizeNoun) {
+  const identity = identityForName(name)
   if (!identity) return []
   const snap = await getDocs(savedGroceryItemsPath(uid))
   return snap.docs.filter(savedDocument => {
     const data = savedDocument.data() as { name?: unknown }
-    return typeof data.name === 'string' && normalizeNoun(data.name) === identity
+    return typeof data.name === 'string' && identityForName(data.name) === identity
   })
 }
 
@@ -856,7 +857,7 @@ export async function setSavedGroceryItemUsuallyOnHand(
   category: GroceryCategory,
   usuallyOnHand: boolean,
 ): Promise<SavedGroceryItem> {
-  const existingMatches = await savedGroceryDocumentsForIdentity(uid, name)
+  const existingMatches = await savedGroceryDocumentsForIdentity(uid, name, value => purchaseIdentity({ name: value }).normalizedName)
 
   if (existingMatches.length > 0) {
     await Promise.all(existingMatches.map(savedDocument =>
@@ -912,7 +913,7 @@ function prepareReplacement(
       return false
     }
     if (data.needThisTrip === true) {
-      const identity = normalizeNoun(data.name)
+      const identity = purchaseIdentity(data).normalizedName
       if (identity) overriddenRecipeIdentities.add(identity)
     }
     return true
@@ -941,8 +942,9 @@ function prepareReplacement(
           { quantity: existing.quantity, unit: existing.unit },
           { quantity, unit },
         )
-        existing.quantity = merged.quantity
-        existing.unit = merged.unit
+        const purchase = purchaseIdentity({ ...existing, ...merged })
+        existing.quantity = purchase.quantity
+        existing.unit = purchase.unit
         existing.sourceRecipeIDs = [...existing.sourceRecipeIDs, recipeID]
       } else {
         desiredByIdentity.set(identity, {
@@ -1080,13 +1082,16 @@ export async function addRecipeIngredientsToGrocery(
   // destinations are also read there so overlapping creates conflict and retry.
   const snap = await getDocs(groceryPath(uid))
   const legacyIDs = snap.docs
-    .filter(item => identities.has(normalizeNoun((item.data() as GroceryItem).name)))
+    .filter(item => {
+      const data = item.data() as GroceryItem
+      return !data.isManual && identities.has(purchaseIdentity(data).normalizedName)
+    })
     .map(item => item.id)
 
   await runTransaction(db, async tx => {
     // All state belongs to this attempt; a retry recomputes quantity/source merges.
     const byID = new Map<string, GroceryItem | null>()
-    const byNoun = new Map<string, string>()
+    const byNoun = new Map<string, string[]>()
     const readItem = async (id: string): Promise<GroceryItem | null> => {
       if (byID.has(id)) return byID.get(id)!
       const current = await tx.get(doc(path, id))
@@ -1097,13 +1102,14 @@ export async function addRecipeIngredientsToGrocery(
     for (const id of legacyIDs) {
       const data = await readItem(id)
       if (!data || data.isManual) continue
-      const noun = normalizeNoun(data.name)
-      if (noun && !byNoun.has(noun)) byNoun.set(noun, id)
+      const noun = purchaseIdentity(data).normalizedName
+      if (noun) byNoun.set(noun, [...(byNoun.get(noun) ?? []), id])
     }
 
     const writes: Array<{ id: string; data: DocumentData; isNew: boolean }> = []
     for (const { quantity, unit, name, normalizedName: noun } of preparedItems) {
-      let id = byNoun.get(noun)
+      const matches = byNoun.get(noun) ?? []
+      let id = matches[0]
       let data = id ? byID.get(id) : null
       if (!id) {
         const identity = noun || `${recipeID}-${name.toLowerCase().slice(0, 40)}`
@@ -1112,26 +1118,33 @@ export async function addRecipeIngredientsToGrocery(
         data = id ? await readItem(id) : null
         // Never target manual data or an unrelated identity, even if sanitized
         // IDs collide. Every occupied candidate is read transactionally.
-        while (!id || (data && (data.isManual || normalizeNoun(data.name) !== noun))) {
+        while (!id || (data && (data.isManual || purchaseIdentity(data).normalizedName !== noun))) {
           id = recipeGroceryDocumentID(identity, ++suffix)
           data = await readItem(id)
         }
       }
 
       if (data) {
-        const sources = data.sourceRecipeIDs || []
-        if (sources.includes(recipeID)) continue
-        const merged = mergeQuantities(
-          { quantity: data.quantity || '', unit: data.unit || '' },
-          { quantity, unit },
-        )
-        const patch = {
-          ...merged,
-          sourceRecipeIDs: [...sources, recipeID],
-          updatedAt: serverTimestamp(),
+        // Legacy preparation variants can leave several rows with this identity.
+        // Check every row before adding a recipe contribution. Rebuild can safely
+        // replace the old duplicate rows from their original recipe content.
+        const matchingRows = matches.length ? matches : [id]
+        const alreadyAdded = matchingRows.some(match => byID.get(match)?.sourceRecipeIDs?.includes(recipeID))
+        for (const match of matchingRows) {
+          const row = byID.get(match)!
+          const purchase = purchaseIdentity(row)
+          const add = match === id && !alreadyAdded
+          const merged = add
+            ? purchaseIdentity({ ...purchase, ...mergeQuantities(purchase, { quantity, unit }) })
+            : purchase
+          if (!add && merged.name === row.name && merged.unit === row.unit) continue
+          const patch = {
+            name: merged.name, quantity: merged.quantity, unit: merged.unit,
+            ...(add ? { sourceRecipeIDs: [...(row.sourceRecipeIDs || []), recipeID] } : {}),
+            updatedAt: serverTimestamp(),
+          }
+          writes.push({ id: match, data: patch, isNew: false })
         }
-        writes.push({ id, data: patch, isNew: false })
-        byID.set(id, { ...data, ...patch })
       } else {
         const item: GroceryItem = {
           id, name, quantity, unit, isChecked: false, isManual: false,
@@ -1142,7 +1155,6 @@ export async function addRecipeIngredientsToGrocery(
         } })
         byID.set(id, item)
       }
-      byNoun.set(noun, id)
     }
 
     // Firestore requires every read (including collision candidates) before writes.

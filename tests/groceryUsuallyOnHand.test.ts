@@ -148,3 +148,9 @@ describe('derived grocery sections', () => {
     expect(checked).toMatchObject({ isChecked: true, quantity: '1', unit: 'tsp' })
   })
 })
+
+it('matches a historical preparation-name preference in both directions', () => {
+  expect(isUsuallyOnHand({ name: 'butter' }, buildSavedGroceryIdentityLookup([saved('butter, divided', true)]))).toBe(true)
+  expect(isUsuallyOnHand({ name: 'butter, divided' }, buildSavedGroceryIdentityLookup([saved('butter', true)]))).toBe(true)
+  expect(isUsuallyOnHand({ name: 'garlic' }, buildSavedGroceryIdentityLookup([saved('garlic cloves, minced', true)]))).toBe(true)
+})

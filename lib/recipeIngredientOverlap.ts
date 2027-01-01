@@ -11,6 +11,7 @@ import type { GroceryCategory } from './groceryCategories'
 import { prepareGroceryItem, type PreparedGroceryItem } from './groceryItemPreparation'
 import { isKnownUnit, measurementDimension, normalizeNoun, parseQuantityNumber, unitCanonical } from './ingredientParser'
 import { parseRecipeContent } from './recipeContent'
+import { PREPARATION } from './recipePreparationClause'
 
 export interface IngredientOverlapRecipeInput {
   recipeId: string
@@ -188,7 +189,6 @@ function measuredPackage(raw: string): { container: string; contents: string } |
   return { container: container.toLowerCase().replace(/s$/, ''), contents }
 }
 
-const PREPARATION = '(?:(?:finely|thinly|roughly|lightly|freshly) )?(?:chopped|diced|sliced|minced|peeled|cubed|rinsed|scrubbed|halved|grated|torn|beaten|juiced|zested|separated)'
 const PRODUCE_PREPARATION_SUFFIX = new RegExp(`^(.+?)\\s+${PREPARATION}(?:(?:\\s+and\\s+|,\\s*)${PREPARATION})*\\.?$`, 'i')
 const PREPARATION_CLAUSE = new RegExp(`^(.+?)[,;]\\s*${PREPARATION}(?:(?:\\s+and\\s+|,\\s*)${PREPARATION})*\\.?$`, 'i')
 const PRODUCE_PRODUCT = /^(?:(?:yellow|red|white) onion|onion|avocado|scallion|green onion|shallot|(?:large )?leek|radish|(?:russet |sweet )?potato|fennel(?: bulb)?|celery(?: stalk)?|swiss chard|parsnip|kumquat)$/

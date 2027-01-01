@@ -538,7 +538,7 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     once in `cookedRecipeIDs`. Undo removes only that ID. Replays preserve placements and roles.
     History and Insights read these weeks. Historical food logs, goals and saved foods stay untouched.
 12. **Recipe grocery contributions are complete and isolated.** All legitimate ingredient lines
-    within one recipe request aggregate by normalized identity before persisted source idempotency
+    within one recipe request aggregate by purchase identity before persisted source idempotency
     is applied. A repeated Add does not double an already-contributed identity; a missing identity
     can still be added. Direct Add remains additive, while rebuild replaces from current effective
     personal content (override when present, otherwise shared). Direct Add transactionally reads
@@ -991,6 +991,12 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     no separate preparation path. Verified behavior-preserving via a corpus equivalence audit
     (0 differences across 3,071 grocery-eligible occurrences in 216 recipes) and manual-fixture/
     component regression tests; see `docs/audits/shared-grocery-preparation-pipeline-2026-08-23.md`.
+    **Recipe purchase identity:** recipe-derived grocery names strip only verified trailing preparation or
+    serving clauses. Garlic clove counts normalize in either word order; product qualifiers and alternatives
+    remain distinct. Direct Add and Rebuild share the purchase identity, including old-name Need This Trip
+    overrides and Usually On Hand preferences. Direct Add checks all matching legacy recipe rows before adding
+    a source contribution; Rebuild replaces legacy duplicates from current recipe content. Manual entry and
+    recommendation parsing retain their existing identity rules.
     **Recipe-request accounting:** `prepareRecipeGroceryItems` composes this preparation boundary
     with `mergeQuantities`, folding every legitimate same-identity ingredient line within a recipe
     in source order. Both direct Add and rebuild use that aggregate before checking recipe source
