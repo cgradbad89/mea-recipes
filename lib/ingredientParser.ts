@@ -341,7 +341,7 @@ export function mixedNumber({ n, d }: GroceryFraction): string {
 
 // A reduced denominator with any prime factor besides 2 or 5 has no
 // terminating decimal representation. Preserve the fraction in that case.
-function metricNumber(value: GroceryFraction): string {
+function exactDecimalOrFraction(value: GroceryFraction): string {
   const { n, d } = value
   let divisor = d
   for (const factor of [BigInt(2), BigInt(5)]) {
@@ -367,12 +367,26 @@ export function groceryMeasurement(unit: string) {
   return { key, family, size: BigInt(size) }
 }
 
-/** Only new US measurements are normalized. A historical decimal is never
- * reverse-engineered into a presumed original quantity. */
+const KITCHEN_DENOMINATORS = new Set([2, 3, 4, 8, 16].map(BigInt))
+
+function usNumber(value: GroceryFraction): string {
+  return KITCHEN_DENOMINATORS.has(value.d) ? mixedNumber(value) : exactDecimalOrFraction(value)
+}
+
+/** Keep the original notation of simple fractions, including Unicode. */
 export function groceryQuantity(quantity: string, unit: string): string {
-  if (!quantity.includes('.') || !groceryMeasurement(unit)?.family.startsWith('US')) return quantity
+  if (!groceryMeasurement(unit)?.family.startsWith('US')) return quantity
   const value = groceryFraction(quantity)
-  return value ? mixedNumber(value) : quantity
+  if (!value || (!quantity.includes('.') && KITCHEN_DENOMINATORS.has(value.d))) return quantity
+  return usNumber(value)
+}
+
+/** Single-unit display only. Round the exact ratio half up, including ties like 1.005. */
+export function formatUSQuantity(value: GroceryFraction): string {
+  if (value.d === BigInt(1) || KITCHEN_DENOMINATORS.has(value.d)) return mixedNumber(value)
+  const hundredths = BigInt(100)
+  const rounded = (value.n * hundredths + value.d / BigInt(2)) / value.d
+  return exactDecimalOrFraction({ n: rounded, d: hundredths })
 }
 
 export function stepGroceryQuantity(quantity: string, unit: string, step: -1 | 1): string | null {
@@ -381,8 +395,8 @@ export function stepGroceryQuantity(quantity: string, unit: string, step: -1 | 1
   const n = value.n + BigInt(step) * value.d
   if (n < 0) return null
   const result = { n, d: value.d }
-  return groceryMeasurement(unit)?.family.startsWith('US') || !quantity.includes('.')
-    ? mixedNumber(result) : metricNumber(result)
+  if (groceryMeasurement(unit)?.family.startsWith('US')) return usNumber(result)
+  return quantity.includes('.') ? exactDecimalOrFraction(result) : mixedNumber(result)
 }
 
 /** Sum in the larger input unit, retaining the existing spelling on ties. */
@@ -396,7 +410,7 @@ export function sumGroceryMeasures(left: QtyUnit, right: QtyUnit): QtyUnit | nul
   const size = a.size >= b.size ? a.size : b.size
   const total = reduce(x.n * a.size * y.d + y.n * b.size * x.d, x.d * y.d * size)
   return {
-    quantity: a.family.startsWith('US') ? mixedNumber(total) : metricNumber(total),
+    quantity: a.family.startsWith('US') ? usNumber(total) : exactDecimalOrFraction(total),
     unit: a.size >= b.size ? left.unit : right.unit,
   }
 }

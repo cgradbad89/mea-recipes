@@ -716,12 +716,18 @@ it('remembers the resolved shortcut while leaving the active manual name as type
   expect(m.remember).toHaveBeenCalledWith('A', 'dried parsley', 'Spices & Seasonings')
 })
 
-it.each(['1.13', '19/48'])('saves the original quantity %s without re-parsing its display', async quantity => {
+it.each([
+  ['1.13', '1.13'], ['33/100', '0.33'], ['19/48', '0.4'], ['23/112', '0.21'], ['1.005', '1.01'],
+])('keeps the original quantity %s behind the readable edit field', async (quantity, shown) => {
   m.rows = [row('Garlic', { quantity })]
   await mount()
   showMore()
   click('Edit Garlic')
-  expect((screen.getByLabelText('Edit quantity') as HTMLInputElement).value).toBe(quantity)
+  expect((screen.getByLabelText('Edit quantity') as HTMLInputElement).value).toBe(shown)
+  await act(async () => { click('Save') })
+  expect(m.update).not.toHaveBeenCalled()
+  click('Edit Garlic')
+  fireEvent.change(screen.getByLabelText('Edit item name'), { target: { value: 'Fresh garlic' } })
   await act(async () => { click('Save') })
   expect(m.update).toHaveBeenCalledWith(path + 'Garlic', expect.objectContaining({ quantity, unit: 'cup' }))
 })
@@ -734,9 +740,22 @@ it('steps a mixed number exactly and renders the kitchen amount separately', asy
   click('Edit Garlic')
   const field = screen.getByLabelText('Edit quantity') as HTMLInputElement
   click('Increase quantity')
-  expect(field.value).toBe('1 19/48')
+  expect(field.value).toBe('1.4')
   click('Decrease quantity')
-  expect(field.value).toBe('19/48')
+  expect(field.value).toBe('0.4')
+  click('Increase quantity')
+  await act(async () => { click('Save') })
+  expect(m.update.mock.calls[0][1].quantity).toBe('1 19/48')
+})
+
+it('stores every typed decimal place when replacing a rounded quantity', async () => {
+  m.rows = [row('Garlic', { quantity: '1/7' })]
+  await mount()
+  showMore()
+  click('Edit Garlic')
+  fireEvent.change(screen.getByLabelText('Edit quantity'), { target: { value: '0.145' } })
+  await act(async () => { click('Save') })
+  expect(m.update.mock.calls[0][1].quantity).toBe('0.145')
 })
 
 it('preserves a manual fraction on shortcut reuse and sums any inline shortcut measure', async () => {

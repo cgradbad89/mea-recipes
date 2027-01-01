@@ -946,8 +946,9 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     and cleanup preview/application use `mergeQuantities`. US volume (tsp through gallon),
     US weight (oz and lb), metric volume (mL and L) and metric weight (mg through kg) each
     have an integer scale. Within a family, add exact fractions in the larger input unit.
-    Retain the existing unit spelling on ties. Store US totals as integers or reduced mixed
-    fractions in `quantity`. Metric totals use exact decimals wherever finite. A recurring
+    Retain the existing unit spelling on ties. Store US amounts as whole numbers or fractions
+    for reduced denominators 2, 3, 4, 8 and 16. Otherwise store the exact decimal when it
+    terminates and keep the exact fraction when it repeats. Metric totals use exact decimals wherever finite. A recurring
     result from fractional metric input stays a fraction to avoid losing precision. US/metric
     mixes in the same dimension retain directional conversion into the first unit and
     two-decimal rounding. Matching count units and unitless numbers still sum. Different
@@ -957,8 +958,11 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     `formatGroceryAmount` renders list rows and cleanup previews. Cups use halves, thirds
     and quarters, tablespoons use halves, teaspoons use eighths, quarters and halves, and
     pounds use halves and quarters. Other totals split into exact smaller measures when
-    possible. Single measures keep their unit spelling. The edit form works directly from
-    storage and steps by one without rounding. Display never writes back to Firestore.
+    possible. If an exact split fails, keep whole numbers and the simple US fractions above.
+    Display other US amounts as decimals rounded half up to two places, dropping trailing
+    zeros. Single measures keep their unit spelling. The edit field shows the single-unit
+    value and retains the exact quantity for steps and saves. Saving an unchanged row
+    skips the write, including for historical values such as `33/100`.
     As a final recipe-add defense, recognized shared subheaders,
     empty parsed names, and complete explicit HTTP(S) URLs are skipped before a write/merge.
     Missing quantity and category `Other` are not rejection criteria; plain real-food noun phrases

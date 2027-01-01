@@ -5,6 +5,41 @@ import { mergeQuantities, parseIngredient, parseQuantityNumber, stepGroceryQuant
 
 describe('exact grocery measurements', () => {
   it.each([
+    ['0.33 cup milk', '0.33', '0.33 cup'],
+    ['1.2 pounds beef', '1.2', '1.2 pounds'],
+    ['0.1 tsp cayenne', '0.1', '0.1 tsp'],
+    ['1.75 cups flour', '1 3/4', '1 3/4 cups'],
+    ['1/3 lb beef', '1/3', '1/3 lb'],
+    ['1/5 cup oil', '0.2', '0.2 cup'],
+    ['1.005 cup milk', '1.005', '1.01 cup'],
+    ['1 cup + 2 tbsp oil', '1 1/8', '1 cup + 2 tbsp'],
+    ['1/7 cup + 1 tbsp oil', '23/112', '0.21 cup'],
+  ])('stores and displays %s separately', (raw, stored, shown) => {
+    const [item] = prepareRecipeGroceryItems([raw])
+    expect(item.quantity).toBe(stored)
+    expect(formatGroceryAmount(item)).toBe(shown)
+  })
+
+  it('adds to an existing decimal without inferring a nearby kitchen fraction', () => {
+    const total = mergeQuantities({ quantity: '1.13', unit: 'cup' }, { quantity: '1', unit: 'cup' })
+    expect(total.quantity).toBe('2.13')
+    expect(formatGroceryAmount(total)).toBe('2.13 cup')
+  })
+
+  it('sums three 0.33 cup amounts exactly', () => {
+    const [total] = prepareRecipeGroceryItems(Array(3).fill('0.33 cup milk'))
+    expect(total.quantity).toBe('0.99')
+    expect(formatGroceryAmount(total)).toBe('0.99 cup')
+  })
+
+  it('uses the exact recurring subtotal after display', () => {
+    const [subtotal] = prepareRecipeGroceryItems(['1/7 cup oil', '1 tbsp oil'])
+    expect(formatGroceryAmount(subtotal)).toBe('0.21 cup')
+    expect(mergeQuantities(subtotal, { quantity: '6/7', unit: 'cup' }).quantity).toBe('1 1/16')
+    expect(stepGroceryQuantity('33/100', 'cup', 1)).toBe('1.33')
+  })
+
+  it.each([
     ['1 cup', '2 tbsp', '1 1/8', 'cup', '1 cup + 2 tbsp'],
     ['1/3 cup', '1 tbsp', '19/48', 'cup', '1/3 cup + 1 tbsp'],
     ['1/4 cup', '1 tbsp', '5/16', 'cup', '1/4 cup + 1 tbsp'],
@@ -35,7 +70,7 @@ describe('exact grocery measurements', () => {
 
   it.each([
     ['1.13', 'cup', '1.13 cup'], ['0.5', 'cup', '1/2 cup'], ['1.33', 'cup', '1.33 cup'],
-    ['1/7', 'cups', '1/7 cups'], ['0.5', 'tablespoons', '1/2 tablespoons'],
+    ['33/100', 'cup', '0.33 cup'], ['1/7', 'cups', '0.14 cups'], ['0.5', 'tablespoons', '1/2 tablespoons'],
     ['1.50', 'ml', '1.50 ml'], ['½', 'lb', '1/2 lb'], ['1/3', 'teaspoon', '1/3 teaspoon'],
     ['1-2', 'cups', '1-2 cups'], ['1 cup + 200 g', '', '1 cup + 200 g'],
   ])('renders %s %s without mutating storage', (quantity, unit, shown) => {

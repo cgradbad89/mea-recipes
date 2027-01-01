@@ -1,5 +1,5 @@
 import {
-  groceryFraction, groceryMeasurement, mixedNumber, parseIngredient, sumGroceryMeasures,
+  formatUSQuantity, groceryFraction, groceryMeasurement, mixedNumber, parseIngredient, sumGroceryMeasures,
   type ParsedIngredient, type QtyUnit,
 } from './ingredientParser'
 
@@ -29,8 +29,14 @@ const kitchen: Record<string, { label: string; next?: string; fractions: string[
   ounce:      { label: 'oz', fractions: [] },
 }
 
-/** Read-only kitchen rendering. No tolerance, rounding or guessing a legacy
- * decimal's source. Fall back to the entire original on any leftover amount. */
+/** Keep the exact value behind a rounded field until the shopper types a replacement. */
+export function quantityForEdit(exact: string, unit: string) {
+  const value = groceryMeasurement(unit)?.family.startsWith('US') && groceryFraction(exact)
+  return { exact, text: value ? formatUSQuantity(value) : exact }
+}
+
+/** Prefer an exact kitchen split. If any remainder cannot be expressed,
+ * display the entire amount in its original unit. */
 export function formatGroceryAmount({ quantity, unit }: QtyUnit): string {
   const original = [quantity, unit].filter(Boolean).join(' ')
   const measure = groceryMeasurement(unit)
@@ -57,7 +63,7 @@ export function formatGroceryAmount({ quantity, unit }: QtyUnit): string {
       return parts.join(' + ')
     }
     const smaller = next && groceryMeasurement(next)
-    if (!smaller) return original
+    if (!smaller) return formatUSQuantity(value) + ' ' + unit
     if (whole) {
       parts.push(whole + ' ' + label)
       remaining = rest

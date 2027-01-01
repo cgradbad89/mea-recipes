@@ -25,7 +25,7 @@ import {
 import { Check, Trash2, Sparkles, ChevronDown, ChevronUp, X, Plus, Minus, RefreshCw, Tag, Pencil, House, ListChecks, Ellipsis } from 'lucide-react'
 import { getWeekPlan, readRebuildItems, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
 import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
-import { formatGroceryAmount } from '@/lib/groceryAmounts'
+import { formatGroceryAmount, quantityForEdit } from '@/lib/groceryAmounts'
 import { parseIngredient, stepGroceryQuantity, groceryQuantity, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { groceryForm } from '@/lib/groceryForms'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
@@ -209,7 +209,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   const [clearSnapshot, setClearSnapshot] = useState<string | null>(null)
   const [editingItemId, setEditingItemId] = useState<string | null>(null)
   const [editingItemName, setEditingItemName] = useState('')
-  const [editingItemQuantity, setEditingItemQuantity] = useState('')
+  const [editingItemQuantity, setEditingItemQuantity] = useState({ exact: '', text: '' })
   const [editingItemUnit, setEditingItemUnit] = useState('')
   const [showCheckedItems, setShowCheckedItems] = useState(false)
   const [actionsFor, setActionsFor] = useState<string | null>(null)
@@ -253,7 +253,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   const startEditItem = (item: GroceryItem) => {
     setEditingItemId(item.id)
     setEditingItemName(item.name)
-    setEditingItemQuantity(item.quantity || '')
+    setEditingItemQuantity(quantityForEdit(item.quantity || '', item.unit || ''))
     setEditingItemUnit(item.unit || '')
   }
 
@@ -265,9 +265,13 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     try {
       const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', editingItemId)
       const original = items.find(item => item.id === editingItemId)
-      const quantity = editingItemQuantity.trim()
+      const quantity = editingItemQuantity.exact.trim()
       const unit = editingItemUnit.trim()
       const unchanged = quantity === original?.quantity && unit === original.unit
+      if (unchanged && newName === original.name) {
+        cancelEditItem()
+        return
+      }
       await updateDoc(ref, {
         name: newName,
         quantity: unchanged ? quantity : groceryQuantity(quantity, unit),
@@ -286,7 +290,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     restoreEdit.current = !!editingItemId
     setEditingItemId(null)
     setEditingItemName('')
-    setEditingItemQuantity('')
+    setEditingItemQuantity({ exact: '', text: '' })
     setEditingItemUnit('')
   }
 
@@ -937,8 +941,8 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     const links = <GroceryRecipeSources ingredientName={item.name} isManual={item.isManual}
       {...source} catalogState={recipeCatalogState} />
     const editing = editingItemId === item.id
-    const less = editing ? stepGroceryQuantity(editingItemQuantity, editingItemUnit, -1) : null
-    const more = editing ? stepGroceryQuantity(editingItemQuantity, editingItemUnit, 1) : null
+    const less = editing ? stepGroceryQuantity(editingItemQuantity.exact, editingItemUnit, -1) : null
+    const more = editing ? stepGroceryQuantity(editingItemQuantity.exact, editingItemUnit, 1) : null
     return <div key={item.id} className="grocery-row" aria-busy={saving}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !open) return
@@ -962,10 +966,11 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
             onChange={e => setEditingItemName(e.target.value)} />
           <div className="grocery-line">
             <button type="button" aria-label="Decrease quantity" disabled={less === null}
-              onClick={() => less !== null && setEditingItemQuantity(less)}><Minus /></button>
-            <input aria-label="Edit quantity" placeholder="qty" value={editingItemQuantity} onChange={e => setEditingItemQuantity(e.target.value)} />
+              onClick={() => less !== null && setEditingItemQuantity(quantityForEdit(less, editingItemUnit))}><Minus /></button>
+            <input aria-label="Edit quantity" placeholder="qty" value={editingItemQuantity.text}
+              onChange={e => setEditingItemQuantity({ exact: e.target.value, text: e.target.value })} />
             <button type="button" aria-label="Increase quantity" disabled={more === null}
-              onClick={() => more !== null && setEditingItemQuantity(more)}><Plus /></button>
+              onClick={() => more !== null && setEditingItemQuantity(quantityForEdit(more, editingItemUnit))}><Plus /></button>
             <input aria-label="Edit unit" placeholder="unit" value={editingItemUnit} onChange={e => setEditingItemUnit(e.target.value)} />
           </div>
           <button type="submit" className="grocery-primary" disabled={disabled || !editingItemName.trim()}>Save</button>
