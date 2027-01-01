@@ -9,8 +9,8 @@ import type { Recipe } from '@/types/recipe'
 import type { RecipeMeta } from '@/lib/userdata'
 
 const mocks = vi.hoisted(() => ({ toggleWant: vi.fn(), favorite: vi.fn(), place: vi.fn(), user: null as null | { uid: string }, getPlans: vi.fn(), extraMetas: {} as Record<string, RecipeMeta>, recipes: [
-  { id: 'soup', recipeID: 'soup', title: 'Black Bean Soup', content: 'black beans onion', category: 'Soups, Stews & Chili', cuisine: 'mexican', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '10 min', cookTime: '20 min' },
-  { id: 'noodles', recipeID: 'noodles', title: 'Noodles', content: 'noodles garlic', category: 'Pasta, Noodles & Rice', cuisine: 'asian', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '15 min' },
+  { id: 'soup', recipeID: 'soup', title: 'Black Bean Soup', content: 'INGREDIENTS\nblack beans\nonion\nINSTRUCTIONS\nSimmer until tender.', category: 'Soups, Stews & Chili', cuisine: 'mexican', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '10 min', cookTime: '20 min' },
+  { id: 'noodles', recipeID: 'noodles', title: 'Noodles', content: 'INGREDIENTS\nnoodles\ngarlic\nINSTRUCTIONS\nCook until tender.', category: 'Pasta, Noodles & Rice', cuisine: 'asian', imageURL: '', sourceURL: '', sourceFile: '', labels: '', hasImage: '', created: '', modified: '', prepTime: '15 min' },
 ] as Recipe[] }))
 vi.mock('@/lib/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }))
 vi.mock('@/components/AppDataProvider', () => ({ useAppData: () => ({ recipes: mocks.recipes, metas: { soup: { rating: 4.5 }, ...mocks.extraMetas }, recipesLoading: false, recipesError: '', metasError: '', favorites: new Set(['noodles']), favoritesLoading: false, favoritesError: '', refetchFavorites: vi.fn(), wantToTry: new Set(['soup']), wantToTryLoading: false, wantToTryError: '', refetchWantToTry: vi.fn(), refetchRecipes: vi.fn(), refetchMetas: vi.fn(), isWantToTry: (id: string) => id === 'soup', toggleWantToTry: mocks.toggleWant, toggleFavorite: mocks.favorite }) }))
@@ -584,7 +584,40 @@ describe('Listing return, preferences and ordering', () => {
     expect(window.history.state?.recipeListing).toBeUndefined()
   })
 
-  it('labels default catalog and Fuse order distinctly, retaining explicit alphabetical search', () => {
+  it.each([
+    ['Mapo', ['mapo']],
+    ['ragu', ['mapo']],
+    ['chickpea', ['mapo']],
+    ['tomatoes', ['tomato']],
+    ['berry', ['maple']],
+    ['cookies', ['maple']],
+    ['MÉXICAN soups chickpeas', ['mapo']],
+    ['mapo garlic', []],
+    ['apo', []],
+  ] as const)('matches every prefix across searchable fields for %s', (query, expected) => {
+    mocks.recipes = [
+      { ...defaultRecipes[0], id: 'mapo', title: 'Mapo Ragù', content: 'Ingredients\n1 can chickpeas\nInstructions\nStir in garlic.' },
+      { ...defaultRecipes[0], id: 'maple', title: 'Maple Beans', content: 'Ingredients\nBeans\nBerries\n1 cookie\nInstructions\nServe with mapo.' },
+      { ...defaultRecipes[0], id: 'tomato', title: 'Tomato Soup', content: 'Ingredients\nSalt\nInstructions\nSimmer.' },
+    ]
+    localStorage.setItem('mea_recipes_search', query)
+    render(<RecipesPage />)
+    expect(screen.queryAllByRole('article').map(card => card.dataset.recipeId)).toEqual(expected)
+  })
+
+  it('ranks title hits above ingredients until the user selects another sort', () => {
+    mocks.recipes = [
+      { ...defaultRecipes[0], id: 'dip', title: 'A Dip', content: 'Ingredients\nChickpeas\nInstructions\nBlend.' },
+      { ...defaultRecipes[0], id: 'salad', title: 'Chickpea Salad' },
+    ]
+    localStorage.setItem('mea_recipes_search', 'chickpea')
+    render(<RecipesPage />)
+    expect(ids()).toEqual(['salad', 'dip'])
+    changeSort('az')
+    expect(ids()).toEqual(['dip', 'salad'])
+  })
+
+  it('labels default catalog and best-match order distinctly, retaining explicit alphabetical search', () => {
     render(<RecipesPage />)
     expect(sort().selectedOptions[0].textContent).toBe('Title A–Z')
     expect(Array.from(sort().options).filter(o => !o.hidden && o.textContent?.includes('A–Z'))).toHaveLength(1)

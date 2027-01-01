@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { clearDiscoverSearch, stageDiscoverSearch } from '@/lib/discoverHandoff'
-import Fuse from 'fuse.js'
+import { indexRecipes, searchRecipes } from '@/lib/recipeSearch'
 import { getCompleteRecipeTime } from '@/lib/recipes'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
@@ -226,22 +226,11 @@ function RecipesContent() {
     return () => { active = false }
   }, [history, user, cookedRecentlyIDs, cookedLoadAttempt])
 
-  const fuse = useMemo(() => new Fuse(recipes, {
-    keys: [
-      { name: 'title', weight: 0.5 },
-      { name: 'cuisine', weight: 0.2 },
-      { name: 'category', weight: 0.15 },
-      { name: 'content', weight: 0.15 },
-    ],
-    threshold: 0.35,
-    includeScore: true,
-  }), [recipes])
+  const searching = Boolean(debouncedSearch.trim())
+  const searchIndex = useMemo(() => searching ? indexRecipes(recipes, metas) : null, [searching, recipes, metas])
 
   const { recipes: filtered, counts: cookingMethodCounts } = useMemo(() => {
-    const searchTerm = debouncedSearch.trim()
-    const baseList = searchTerm.length >= 1
-      ? fuse.search(searchTerm).map(r => r.item)
-      : recipes
+    const baseList = searchIndex ? searchRecipes(searchIndex, debouncedSearch, sort === 'default') : recipes
 
     const f = baseList.filter(r => {
       const matchCuisine = cuisine.length === 0 || cuisine.some(c => r.cuisine.toLowerCase() === c.toLowerCase())
@@ -281,7 +270,7 @@ function RecipesContent() {
         const cook = overrides?.cookTime || recipe.cookTime
         return [recipe.id, getCompleteRecipeTime(prep, cook)?.minutes ?? Infinity]
       }))
-      // Stable sort retains catalog or Fuse order within each group, including unknowns.
+      // Stable sort retains catalog order within each group, including unknowns.
       sorted.sort((a, b) => {
         const left = durations.get(a.id)!
         const right = durations.get(b.id)!
@@ -309,7 +298,7 @@ function RecipesContent() {
       })
     }
     return { recipes: sorted, counts }
-  }, [recipes, debouncedSearch, cuisine, category, minRating, source, metas, user, sort, filter, history, timeFilter, cookedRecentlyIDs, favorites, wantToTry, fuse, cookingMethods])
+  }, [recipes, debouncedSearch, cuisine, category, minRating, source, metas, user, sort, filter, history, timeFilter, cookedRecentlyIDs, favorites, wantToTry, searchIndex, cookingMethods])
 
   const recent = !!user && history === 'cookedRecently'
   const error = recipesError || metasError || (recent && cookedRecentlyError)

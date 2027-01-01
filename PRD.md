@@ -30,7 +30,7 @@ credential **linked to the same account** (Batch 7; same uid/data, no separate a
 | Styling | Tailwind CSS | ^3.4.1 |
 | Client SDK | firebase | 12.18.0 |
 | Server SDK | firebase-admin | 14.3.0 |
-| Search | fuse.js | ^7.3.0 |
+| Search | Local word-prefix matching | Built in |
 | Icons | lucide-react | 0.475.0 |
 | Charts | recharts | ^2.12.0 |
 | Utility | clsx | ^2.1.1 |
@@ -557,7 +557,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
 
 1. **Recipe list filtering & live count** — `app/recipes/page.tsx`. A `filtered` `useMemo`
    recomputes on cuisine, category, min-rating, source, time filter, sort, and a 150 ms debounced
-   search term; the input itself remains immediate. Search uses fuse.js starting at one character.
+   search term. Input stays immediate. Every word must match a word prefix in the title,
+   cuisine, category or parsed ingredient lines. Case, accents and simple plurals are ignored.
+   Instructions are excluded. Default search ranks more title hits first, with stable ties.
+   A chosen sort takes precedence over title relevance.
    Recipes and Favorites expose the same exact 12 canonical category filters. Category matching
    applies the already-loaded personal override before the shared value, then uses
    `normalizeRecipeCategory(raw, recipeID)`, so deterministic legacy aliases and mixed legacy
