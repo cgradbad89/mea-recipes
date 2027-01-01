@@ -1,0 +1,58 @@
+import { groceryFraction, groceryMeasurement, mixedNumber, type QtyUnit } from './ingredientParser'
+
+// Only descend from the stored unit. Each step names the smaller unit and
+// the simple fractions available before descending, largest first.
+const kitchen: Record<string, { label: string; next?: string; fractions: string[] }> = {
+  gallon:     { label: 'gal', next: 'quart', fractions: [] },
+  quart:      { label: 'qt', next: 'pint', fractions: [] },
+  pint:       { label: 'pt', next: 'cup', fractions: [] },
+  cup:        { label: 'cup', next: 'tablespoon', fractions: ['3/4', '2/3', '1/2', '1/3', '1/4'] },
+  tablespoon: { label: 'tbsp', next: 'teaspoon', fractions: ['1/2'] },
+  teaspoon:   { label: 'tsp', fractions: ['7/8', '3/4', '5/8', '1/2', '3/8', '1/4', '1/8'] },
+  pound:      { label: 'lb', next: 'ounce', fractions: ['3/4', '1/2', '1/4'] },
+  ounce:      { label: 'oz', fractions: [] },
+}
+
+/** Read-only kitchen rendering. No tolerance, rounding or guessing a legacy
+ * decimal's source. Fall back to the entire original on any leftover amount. */
+export function formatGroceryAmount({ quantity, unit }: QtyUnit): string {
+  const original = [quantity, unit].filter(Boolean).join(' ')
+  const measure = groceryMeasurement(unit)
+  if (!measure || !kitchen[measure.key]) return original
+  const value = groceryFraction(quantity)
+  if (!value) return original
+
+  const parts: string[] = []
+  let current = measure
+  let remaining = value.n * measure.size
+  while (remaining) {
+    const { label, fractions, next } = kitchen[current.key]
+    const scale = current.size * value.d
+    const whole = remaining / scale
+    const rest = remaining % scale
+    const choices = fractions.map(text => {
+      const [n, d] = text.split('/').map(BigInt)
+      return { text, size: scale * n / d, exact: scale * n % d === BigInt(0) }
+    }).filter(choice => choice.exact && choice.size <= rest)
+    const simple = choices.find(choice => choice.size === rest)
+    if (!rest || simple) {
+      if (current === measure) return mixedNumber(value) + ' ' + unit
+      parts.push([whole || '', simple?.text, label].filter(Boolean).join(' '))
+      return parts.join(' + ')
+    }
+    const smaller = next && groceryMeasurement(next)
+    if (!smaller) return original
+    if (whole) {
+      parts.push(whole + ' ' + label)
+      remaining = rest
+    } else if (choices.length) {
+      // Prefer a whole remainder in the next unit (3/8 cup = 1/4 cup
+      // + 2 tbsp), then the largest usable fraction (19/48 = 1/3 + 1 tbsp).
+      const choice = choices.find(c => (rest - c.size) % (smaller.size * value.d) === BigInt(0)) ?? choices[0]
+      parts.push(choice.text + ' ' + label)
+      remaining -= choice.size
+    }
+    current = smaller
+  }
+  return original
+}

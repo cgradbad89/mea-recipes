@@ -936,40 +936,25 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     falls back to whole-line `name` if junk). **Add-merge** (decision: conservative): a new item
     merges into an existing one only on an **exact normalized-noun** match (`normalizeNoun` =
     lowercase + strip punctuation/articles + conservative food singularization with uncountable
-    exceptions, so `"tomatoes"` = `"tomato"` but `"red onion"` ≠ `"onion"`). **Compatible-unit
-    quantity merge** (2026-08-23): exact normalized grocery identities may combine numeric
-    quantities across explicitly compatible measurement units, not only identical ones. Every
-    measurement unit belongs to an explicit dimension — **volume** (teaspoon, tablespoon, cup,
-    milliliter, liter, pint, quart, gallon) or **mass** (milligram, gram, kilogram, ounce,
-    pound) — modeled internally in `ingredientParser.ts` as one base-unit conversion factor per
-    dimension (mL for volume, g for mass; no pairwise table). `mergeQuantities(existing, incoming)`:
-    (a) same canonical unit (or both unitless) + both numeric → **sum**, unchanged from before
-    (`"2 cups"+"1 cup"="3 cups"`); (b) different but same-dimension measurement units + both
-    numeric → the pure helper `convertQuantity(qty, fromUnit, toUnit)` converts the **incoming**
-    quantity into the **existing item's unit**, then sums (`"1 cup"+"8 tbsp"="1.5 cups"`,
-    `"1 kg"+"500 g"="1.5 kg"`) — intentionally **directional/asymmetric**: `"8 tbsp"+"1 cup"="24
-    tbsp"` is the same pair merged in the other order, because the existing item's unit is always
-    authoritative (keeps the list stable instead of reformatting on every add); (c) anything else
-    (cross-dimension — weight↔volume, volume↔count, weight↔count; different countable units;
-    ranges; non-numeric quantities) → **unchanged conservative behavior**, both listed side by side
-    without dropping either (`"1 cup + 200 g"`, `"1 can + 8 oz"`, `"1–2 cups + 1 cup"`). Countable
-    units (can, jar, bag, box, package, bunch, head, clove, ear, stalk, slice, piece, sprig, stick,
-    bottle, loaf) only ever sum on an exact same-unit match — never converted, even to another
-    countable unit. No food-density conversion exists or is planned (weight↔volume is not
-    computable without it). US↔metric volume uses the exact US customary constants (1 US cup =
-    236.5882365 mL, etc.), not a `1 cup ≈ 250 mL` approximation. `formatNumber` rounds once, at
-    the final formatted-quantity step, to at most 2 decimals (`1.50000000000002` never reaches the
-    UI). This merge upgrade required no change to `normalizeNoun`/grocery-identity matching — unit
-    compatibility only affects how an already-identity-matched pair's quantities combine. Manual
-    adds merge only into manual items and recipe adds only into recipe items (the pools stay
-    separate to preserve the rebuild invariant in §5.11); both paths call the same
-    `mergeQuantities`, so this upgrade applies identically to both. `SavedGroceryItem` has no
-    quantity/unit fields and does not participate in quantity merging. "AI Clean Up List" (§5.10)
-    also uses this deterministic quantity logic when reconciling compatible original purchase
-    identities; model-proposed combined amounts are not authoritative. Existing
-    Firestore grocery documents (including any historic `"1 cup + 8 tbsp"`-style compound
-    quantities from before this change) are **not migrated or re-parsed** — this merge behavior
-    only applies to future additions. As a final recipe-add defense, recognized shared subheaders,
+    exceptions, so `"tomatoes"` = `"tomato"` but `"red onion"` ≠ `"onion"`). **Grocery totals.**
+    After purchase identity is established, Add, Rebuild, manual additions, saved shortcuts
+    and cleanup preview/application use `mergeQuantities`. US volume (tsp through gallon),
+    US weight (oz and lb), metric volume (mL and L) and metric weight (mg through kg) each
+    have an integer scale. Within a family, add exact fractions in the larger input unit.
+    Retain the existing unit spelling on ties. Store US totals as integers or reduced mixed
+    fractions in `quantity`. Metric totals use exact decimals wherever finite. A recurring
+    result from fractional metric input stays a fraction to avoid losing precision. US/metric
+    mixes in the same dimension retain directional conversion into the first unit and
+    two-decimal rounding. Matching count units and unitless numbers still sum. Different
+    dimensions, incompatible counts, ranges and nonnumeric quantities remain side by side.
+    Manual and recipe rows remain separate. Shortcuts have no separate amount fields.
+    Only an inline measurement contributes to a shortcut add. Cleanup uses original amounts.
+    `formatGroceryAmount` renders list rows and cleanup previews. Cups use halves, thirds
+    and quarters, tablespoons use halves, teaspoons use eighths, quarters and halves, and
+    pounds use halves and quarters. Other totals split into exact smaller measures when
+    possible. Single measures keep their unit spelling. The edit form works directly from
+    storage and steps by one without rounding. Display never writes back to Firestore.
+    As a final recipe-add defense, recognized shared subheaders,
     empty parsed names, and complete explicit HTTP(S) URLs are skipped before a write/merge.
     Missing quantity and category `Other` are not rejection criteria; plain real-food noun phrases
     remain accepted. **Shared preparation pipeline** (2026-08-23, behavior-preserving
@@ -3005,14 +2990,9 @@ TTL migration or composite index. This repository does not deploy Firestore rule
   `users/{uid}/**` fail PERMISSION_DENIED for custom-token sessions (with or without email
   claims), so client-SDK smoke tests of user-data writes can't run headless. Verify those flows
   in the live app; the admin SDK (API routes) bypasses rules as usual.
-- **Compatible-unit grocery merge is direction-asymmetric by design.** `mergeQuantities` always
-  converts the *incoming* quantity into the *existing* grocery item's unit before summing, so
-  `"1 cup"+"8 tbsp"="1.5 cups"` but the same two lines added in the other order give
-  `"8 tbsp"+"1 cup"="24 tbsp"` — whichever unit reached Firestore first wins and stays stable as
-  more recipes are added. This is intentional (§5.16), not a bug; do not "fix" it by picking a
-  canonical/prettier unit. Historic compound quantities already stored from before 2026-08-23
-  (e.g. a legacy `quantity: "1 cup + 8 tbsp"`, `unit: ""` row) are never re-parsed or migrated —
-  only new merges get the compatible-unit conversion.
+- **Historical grocery amounts.** A rounded value such as `1.13 cup` cannot recover its
+  original measurements. Preserve it on read and unchanged edits. Rebuild from the plan to
+  recalculate recipe rows. Historical side-by-side quantities remain opaque.
 - **`.env.local` private key was paste-mangled once.** `FIREBASE_PRIVATE_KEY` had smart quotes
   (`“…”`) and clipped PEM dashes, making `verifyAuthToken` silently 401 ALL auth-gated routes in
   local dev (prod unaffected — Vercel env was clean). Fixed 2026-06-11. If local API routes 401

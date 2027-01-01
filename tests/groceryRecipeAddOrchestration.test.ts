@@ -75,7 +75,7 @@ describe('addRecipeIngredientsToGrocery — same-unit merge (Case B, unchanged)'
 })
 
 describe('addRecipeIngredientsToGrocery — compatible-unit merge (Case C)', () => {
-  it('converts the incoming quantity into the existing item unit and sums', async () => {
+  it('uses the larger unit and sums', async () => {
     mockExisting([{
       id: 'chicken-broth',
       data: { id: 'chicken-broth', name: 'chicken broth', quantity: '1', unit: 'cup', isManual: false, sourceRecipeIDs: ['recipe-0'] },
@@ -85,7 +85,7 @@ describe('addRecipeIngredientsToGrocery — compatible-unit merge (Case C)', () 
 
     expect(firestore.transaction.update).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ quantity: '1.5', unit: 'cup' }),
+      expect.objectContaining({ quantity: '1 1/2', unit: 'cup' }),
     )
   })
 
@@ -103,7 +103,7 @@ describe('addRecipeIngredientsToGrocery — compatible-unit merge (Case C)', () 
     expect(firestore.transaction.update).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        quantity: '1.5', unit: 'cup', sourceRecipeIDs: ['recipe-0', 'recipe-1'],
+        quantity: '1 1/2', unit: 'cup', sourceRecipeIDs: ['recipe-0', 'recipe-1'],
       }),
     )
     // A narrow transaction update preserves the stored trip flag by omission;

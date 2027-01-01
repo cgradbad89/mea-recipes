@@ -25,7 +25,8 @@ import {
 import { Check, Trash2, Sparkles, ChevronDown, ChevronUp, X, Plus, Minus, RefreshCw, Tag, Pencil, House, ListChecks, Ellipsis } from 'lucide-react'
 import { getWeekPlan, readRebuildItems, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
 import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
-import { parseIngredient, parseQuantityNumber, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
+import { formatGroceryAmount } from '@/lib/groceryAmounts'
+import { parseIngredient, stepGroceryQuantity, groceryQuantity, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { groceryForm } from '@/lib/groceryForms'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
@@ -263,10 +264,14 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     setGroceryError('')
     try {
       const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', editingItemId)
+      const original = items.find(item => item.id === editingItemId)
+      const quantity = editingItemQuantity.trim()
+      const unit = editingItemUnit.trim()
+      const unchanged = quantity === original?.quantity && unit === original.unit
       await updateDoc(ref, {
         name: newName,
-        quantity: editingItemQuantity.trim(),
-        unit: editingItemUnit.trim(),
+        quantity: unchanged ? quantity : groceryQuantity(quantity, unit),
+        unit,
         updatedAt: serverTimestamp(),
       })
       if (live.current) cancelEditItem()
@@ -721,8 +726,10 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       }
       const category = shortcutCategory(saved)
       const manual = category === 'Auto' ? undefined : category
-      await writeManualItem({ name: saved.name, quantity: '', unit: '' }, manual)
-      if (live.current) void remember(saved.name, manual ?? categorizeIngredient(saved.name))
+      const prepared = prepareGroceryItem({ raw: saved.name, categoryOverride: manual })
+      if (!prepared) return
+      await writeManualItem(prepared, manual)
+      if (live.current) void remember(saved.name, prepared.category)
     } catch {
       if (live.current) setGroceryError(remove ? `Couldn’t remove “${saved.name}” from saved items — try again.` :
         `Couldn’t quick-add “${saved.name}” — try again.`)
@@ -930,7 +937,8 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     const links = <GroceryRecipeSources ingredientName={item.name} isManual={item.isManual}
       {...source} catalogState={recipeCatalogState} />
     const editing = editingItemId === item.id
-    const number = editing ? parseQuantityNumber(editingItemQuantity || '0') : null
+    const less = editing ? stepGroceryQuantity(editingItemQuantity, editingItemUnit, -1) : null
+    const more = editing ? stepGroceryQuantity(editingItemQuantity, editingItemUnit, 1) : null
     return <div key={item.id} className="grocery-row" aria-busy={saving}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !open) return
@@ -942,7 +950,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
         <input type="checkbox" checked={item.isChecked} aria-disabled={disabled}
           aria-label={`Mark ${item.name} ${item.isChecked ? 'unchecked' : 'checked'}`}
           onChange={() => { if (!disabled) void run(key, () => toggleItem(item)) }} />
-        <span>{[item.quantity, item.unit, item.name].filter(Boolean).join(' ')}</span>
+        <span>{[formatGroceryAmount(item), item.name].filter(Boolean).join(' ')}</span>
         {saving ? <small role="status">Saving…</small> : recent && <small>Undo</small>}
       </label>
       <div className="grocery-desktop">{links}</div>
@@ -953,11 +961,11 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
           <input autoFocus aria-label="Edit item name" placeholder="name" value={editingItemName}
             onChange={e => setEditingItemName(e.target.value)} />
           <div className="grocery-line">
-            <button type="button" aria-label="Decrease quantity" disabled={number === null || number < 1}
-              onClick={() => setEditingItemQuantity(String((number ?? 1) - 1))}><Minus /></button>
+            <button type="button" aria-label="Decrease quantity" disabled={less === null}
+              onClick={() => less !== null && setEditingItemQuantity(less)}><Minus /></button>
             <input aria-label="Edit quantity" placeholder="qty" value={editingItemQuantity} onChange={e => setEditingItemQuantity(e.target.value)} />
-            <button type="button" aria-label="Increase quantity" disabled={number === null}
-              onClick={() => setEditingItemQuantity(String((number ?? 0) + 1))}><Plus /></button>
+            <button type="button" aria-label="Increase quantity" disabled={more === null}
+              onClick={() => more !== null && setEditingItemQuantity(more)}><Plus /></button>
             <input aria-label="Edit unit" placeholder="unit" value={editingItemUnit} onChange={e => setEditingItemUnit(e.target.value)} />
           </div>
           <button type="submit" className="grocery-primary" disabled={disabled || !editingItemName.trim()}>Save</button>
@@ -1156,9 +1164,9 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
         const originals = [change.originalIndex, ...change.mergedWith].map(index => cleanupPlan.plan.items[index])
         return <div className="grocery-choice" key={i}>
           <strong>{rejected ? 'Rejected' : change.action}</strong>
-          {originals.map(row => <p key={row.id}>Was {row.quantity} {row.unit} <span className="line-through">{row.name}</span> · {getCategory(row)}</p>)}
+          {originals.map(row => <p key={row.id}>Was {formatGroceryAmount(row)} <span className="line-through">{row.name}</span> · {getCategory(row)}</p>)}
           {change.action === 'remove' ? <p>Remove from list</p> :
-            <p>Proposed {change.quantity} {change.unit} {change.name} · {change.category}</p>}
+            <p>Proposed {formatGroceryAmount(change)} {change.name} · {change.category}</p>}
           <button disabled={applyingCleanup} aria-pressed={rejected}
             aria-label={`${rejected ? 'Restore' : 'Reject'} change for ${originals[0].name}`}
             onClick={() => setRejectedChanges(previous => {

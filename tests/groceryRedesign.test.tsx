@@ -500,20 +500,20 @@ it('includes hidden unchecked pantry in the minimal payload, excluding checked i
 })
 
 it('shows both original merge members and rejects and restores the whole change', async () => {
-  m.rows = [row('Garlic'), row('garlic', { id: 'other', quantity: '8', unit: 'tbsp' })]
+  m.rows = [row('Garlic'), row('garlic', { id: 'other', quantity: '2', unit: 'tbsp' })]
   m.fetch.mockImplementation(async () => new Response('[]'))
   await mount()
   const dialog = within(await ai())
-  expect(dialog.getByText(/Was 8 tbsp/)).toBeTruthy()
+  expect(dialog.getByText(/Was 2 tbsp/)).toBeTruthy()
   expect(dialog.getByText(/Was 1 cup/)).toBeTruthy()
-  expect(dialog.getByText(/Proposed 1.5 cup/)).toBeTruthy()
+  expect(dialog.getByText('Proposed 1 cup + 2 tbsp Garlic · Produce')).toBeTruthy()
   click('Reject change for Garlic')
   expect(button('Apply changes').hasAttribute('disabled')).toBe(true)
   click('Restore change for Garlic')
   const apply = button('Apply changes')
   await act(async () => { fireEvent.click(apply); fireEvent.click(apply) })
   expect(m.apply).toHaveBeenCalledOnce()
-  expect(m.apply.mock.calls[0][1].changes[0]).toMatchObject({ action: 'merge', mergedWith: [1] })
+  expect(m.apply.mock.calls[0][1].changes[0]).toMatchObject({ action: 'merge', mergedWith: [1], quantity: '1 1/8', unit: 'cup' })
   expect(m.apply.mock.calls[0][2]).toEqual(new Set())
 })
 
@@ -714,4 +714,38 @@ it('remembers the resolved shortcut while leaving the active manual name as type
   await act(async () => { submit() })
   expect(m.write.mock.calls[0][1].name).toBe('Parsley')
   expect(m.remember).toHaveBeenCalledWith('A', 'dried parsley', 'Spices & Seasonings')
+})
+
+it.each(['1.13', '19/48'])('saves the original quantity %s without re-parsing its display', async quantity => {
+  m.rows = [row('Garlic', { quantity })]
+  await mount()
+  showMore()
+  click('Edit Garlic')
+  expect((screen.getByLabelText('Edit quantity') as HTMLInputElement).value).toBe(quantity)
+  await act(async () => { click('Save') })
+  expect(m.update).toHaveBeenCalledWith(path + 'Garlic', expect.objectContaining({ quantity, unit: 'cup' }))
+})
+
+it('steps a mixed number exactly and renders the kitchen amount separately', async () => {
+  m.rows = [row('Garlic', { quantity: '19/48' })]
+  await mount()
+  expect(screen.getByText('1/3 cup + 1 tbsp Garlic')).toBeTruthy()
+  showMore()
+  click('Edit Garlic')
+  const field = screen.getByLabelText('Edit quantity') as HTMLInputElement
+  click('Increase quantity')
+  expect(field.value).toBe('1 19/48')
+  click('Decrease quantity')
+  expect(field.value).toBe('19/48')
+})
+
+it('preserves a manual fraction on shortcut reuse and sums any inline shortcut measure', async () => {
+  m.rows = [row('Oil', { isManual: true, quantity: '1 1/8' })]
+  m.saved.mockResolvedValue([staple('Oil'), staple('2 tbsp Oil')])
+  await mount()
+  details()
+  await act(async () => { click('Add Oil to list') })
+  expect(m.update.mock.calls[0][1]).toMatchObject({ quantity: '1 1/8', unit: 'cup' })
+  await act(async () => { click('Add 2 tbsp Oil to list') })
+  expect(m.update.mock.calls[1][1]).toMatchObject({ quantity: '1 1/4', unit: 'cup' })
 })

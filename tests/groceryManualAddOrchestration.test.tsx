@@ -126,7 +126,7 @@ describe('manual add — same-unit merge', () => {
 })
 
 describe('manual add — compatible-unit merge', () => {
-  it('converts the incoming quantity into the existing item unit', async () => {
+  it('uses the larger unit', async () => {
     mocks.items = [{
       id: 'chicken-broth', name: 'chicken broth', quantity: '1', unit: 'cup', isChecked: false, isManual: true, manualSection: 'Pantry & Dry Goods', sourceRecipeIDs: [],
     }]
@@ -135,7 +135,17 @@ describe('manual add — compatible-unit merge', () => {
 
     await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalled())
     const [, written] = mocks.updateDoc.mock.calls[0]
-    expect(written).toMatchObject({ quantity: '1.5', unit: 'cup' })
+    expect(written).toMatchObject({ quantity: '1 1/2', unit: 'cup' })
+  })
+
+  it('keeps the original dried form when a merge moves from teaspoons to tablespoons', async () => {
+    mocks.items = [{ id: 'herb', name: 'parsley', quantity: '1', unit: 'tsp', isManual: true, sourceRecipeIDs: [] }]
+    await openAddForm()
+    fillAndSubmit({ name: '1 tbsp dried parsley' })
+    await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalledOnce())
+    expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({
+      name: 'dried parsley', quantity: '1 1/3', unit: 'tbsp',
+    })
   })
 
   it('preserves Need This Trip while merging compatible quantities', async () => {
@@ -148,7 +158,7 @@ describe('manual add — compatible-unit merge', () => {
 
     await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalled())
     const [, written] = mocks.updateDoc.mock.calls[0]
-    expect(written).toMatchObject({ quantity: '1.5', unit: 'cup', needThisTrip: true })
+    expect(written).toMatchObject({ quantity: '1 1/2', unit: 'cup', needThisTrip: true })
   })
 })
 

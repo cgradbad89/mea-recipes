@@ -30,7 +30,7 @@
 // header comment on lib/ingredientParser.ts ("single source of truth for
 // measurement/unit vocabulary").
 
-import { parseIngredient, normalizeNoun, mergeQuantities } from './ingredientParser'
+import { parseIngredient, normalizeNoun, mergeQuantities, groceryQuantity } from './ingredientParser'
 import { categorizeIngredient, type GroceryCategory } from './groceryCategories'
 import { isExplicitUrl, isIngredientSubheader } from './recipeContent'
 import { purchaseIdentity } from './groceryPurchaseIdentity'
@@ -116,6 +116,7 @@ export function prepareGroceryItem(input: PrepareGroceryItemInput): PreparedGroc
 
   quantity = input.quantityOverride?.trim() || quantity
   unit = input.unitOverride?.trim() || unit
+  quantity = groceryQuantity(quantity, unit)
 
   return {
     quantity,

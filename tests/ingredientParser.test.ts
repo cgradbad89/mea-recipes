@@ -120,25 +120,25 @@ describe('mergeQuantities — same canonical unit (Case B, unchanged)', () => {
 })
 
 describe('mergeQuantities — compatible different units (Case C)', () => {
-  it('volume: converts incoming into the existing unit', () => {
+  it('volume: sums in the larger unit', () => {
     expect(mergeQuantities({ quantity: '1', unit: 'cup' }, { quantity: '8', unit: 'tbsp' }))
-      .toEqual({ quantity: '1.5', unit: 'cup' })
+      .toEqual({ quantity: '1 1/2', unit: 'cup' })
     expect(mergeQuantities({ quantity: '8', unit: 'tbsp' }, { quantity: '1', unit: 'cup' }))
-      .toEqual({ quantity: '24', unit: 'tbsp' })
+      .toEqual({ quantity: '1 1/2', unit: 'cup' })
     expect(mergeQuantities({ quantity: '1', unit: 'tbsp' }, { quantity: '3', unit: 'tsp' }))
       .toEqual({ quantity: '2', unit: 'tbsp' })
     expect(mergeQuantities({ quantity: '3', unit: 'tsp' }, { quantity: '1', unit: 'tbsp' }))
-      .toEqual({ quantity: '6', unit: 'tsp' })
+      .toEqual({ quantity: '2', unit: 'tbsp' })
     expect(mergeQuantities({ quantity: '1', unit: 'l' }, { quantity: '500', unit: 'ml' }))
       .toEqual({ quantity: '1.5', unit: 'l' })
     expect(mergeQuantities({ quantity: '500', unit: 'ml' }, { quantity: '1', unit: 'l' }))
-      .toEqual({ quantity: '1500', unit: 'ml' })
+      .toEqual({ quantity: '1.5', unit: 'l' })
     expect(mergeQuantities({ quantity: '1', unit: 'pint' }, { quantity: '1', unit: 'cup' }))
-      .toEqual({ quantity: '1.5', unit: 'pint' })
+      .toEqual({ quantity: '1 1/2', unit: 'pint' })
     expect(mergeQuantities({ quantity: '1', unit: 'quart' }, { quantity: '1', unit: 'pint' }))
-      .toEqual({ quantity: '1.5', unit: 'quart' })
+      .toEqual({ quantity: '1 1/2', unit: 'quart' })
     expect(mergeQuantities({ quantity: '1', unit: 'gallon' }, { quantity: '1', unit: 'quart' }))
-      .toEqual({ quantity: '1.25', unit: 'gallon' })
+      .toEqual({ quantity: '1 1/4', unit: 'gallon' })
   })
 
   it('volume cross-system (US customary ↔ metric)', () => {
@@ -151,15 +151,15 @@ describe('mergeQuantities — compatible different units (Case C)', () => {
     expect(Number(merged2.quantity)).toBeCloseTo(736.59, 2)
   })
 
-  it('mass: converts incoming into the existing unit', () => {
+  it('mass: sums in the larger unit', () => {
     expect(mergeQuantities({ quantity: '1', unit: 'kg' }, { quantity: '500', unit: 'g' }))
       .toEqual({ quantity: '1.5', unit: 'kg' })
     expect(mergeQuantities({ quantity: '500', unit: 'g' }, { quantity: '1', unit: 'kg' }))
-      .toEqual({ quantity: '1500', unit: 'g' })
+      .toEqual({ quantity: '1.5', unit: 'kg' })
     expect(mergeQuantities({ quantity: '1', unit: 'lb' }, { quantity: '8', unit: 'oz' }))
-      .toEqual({ quantity: '1.5', unit: 'lb' })
+      .toEqual({ quantity: '1 1/2', unit: 'lb' })
     expect(mergeQuantities({ quantity: '8', unit: 'oz' }, { quantity: '1', unit: 'lb' }))
-      .toEqual({ quantity: '24', unit: 'oz' })
+      .toEqual({ quantity: '1 1/2', unit: 'lb' })
 
     const merged = mergeQuantities({ quantity: '1', unit: 'kg' }, { quantity: '1', unit: 'lb' })
     expect(merged.unit).toBe('kg')
@@ -168,7 +168,7 @@ describe('mergeQuantities — compatible different units (Case C)', () => {
 
   it('no floating-point garbage in the formatted result', () => {
     const merged = mergeQuantities({ quantity: '1', unit: 'cup' }, { quantity: '8', unit: 'tbsp' })
-    expect(merged.quantity).toBe('1.5')
+    expect(merged.quantity).toBe('1 1/2')
     expect(merged.quantity).not.toMatch(/\d{3,}$/)
   })
 })
@@ -204,19 +204,19 @@ describe('mergeQuantities — non-numeric / ranges (Case E, conservative)', () =
 })
 
 describe('mergeQuantities — multi-recipe accumulation (sequential merges)', () => {
-  it('accumulates 1 cup + 8 tbsp + 4 tbsp → 1.75 cups without drift', () => {
+  it('accumulates 1 cup + 8 tbsp + 4 tbsp → 1 3/4 cups without drift', () => {
     let acc = { quantity: '1', unit: 'cup' }
     acc = mergeQuantities(acc, { quantity: '8', unit: 'tbsp' })
-    expect(acc).toEqual({ quantity: '1.5', unit: 'cup' })
+    expect(acc).toEqual({ quantity: '1 1/2', unit: 'cup' })
     acc = mergeQuantities(acc, { quantity: '4', unit: 'tbsp' })
-    expect(acc).toEqual({ quantity: '1.75', unit: 'cup' })
+    expect(acc).toEqual({ quantity: '1 3/4', unit: 'cup' })
   })
 })
 
-describe('mergeQuantities — merge direction is intentionally asymmetric', () => {
-  it('preserves whichever unit is the EXISTING (first) item, not a "prettier" unit', () => {
+describe('mergeQuantities — merge direction within a family', () => {
+  it('chooses the larger unit in either order', () => {
     expect(mergeQuantities({ quantity: '1', unit: 'cup' }, { quantity: '8', unit: 'tbsp' }).unit).toBe('cup')
-    expect(mergeQuantities({ quantity: '8', unit: 'tbsp' }, { quantity: '1', unit: 'cup' }).unit).toBe('tbsp')
+    expect(mergeQuantities({ quantity: '8', unit: 'tbsp' }, { quantity: '1', unit: 'cup' }).unit).toBe('cup')
   })
 })
 

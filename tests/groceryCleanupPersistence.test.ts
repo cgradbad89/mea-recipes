@@ -290,6 +290,16 @@ describe('safe grocery cleanup persistence', () => {
     expect(sdk.committedSizes).toEqual([2])
   })
 
+  it('previews and persists the same exact total even when the smaller measure survives', async () => {
+    await seed([item('a', { quantity: '2', unit: 'tbsp' }), item('b', { sourceRecipeIDs: ['recipe-b'] })])
+    const plan = await requestGroceryCleanup(await capture(), async () => [])
+    const exact = { quantity: '1 1/8', unit: 'cup' }
+    expect(plan.changes).toMatchObject([{ ...exact, action: 'merge' }])
+    await applyGroceryCleanup(uid, plan)
+    // A freshly subscribed listener can emit its pre-transaction cache first.
+    expect([...(await persisted()).values()]).toMatchObject([{ ...exact, sourceRecipeIDs: ['recipe-a', 'recipe-b'] }])
+  })
+
   it('persists the complete deduplicated source union from three contributors on the original survivor', async () => {
     const metadata = { shoppingNote: { aisle: 4, tags: ['baking'] } }
     await seed([

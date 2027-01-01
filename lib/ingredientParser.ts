@@ -32,7 +32,7 @@ export interface QtyUnit {
 // MEASUREMENT units (volume / weight): quantities in the same measurement unit
 // can be summed on merge ("2 cups" + "1 cup" = "3 cups"), and quantities in
 // DIFFERENT-but-compatible measurement units (same dimension) can be converted
-// and summed ("1 cup" + "8 tbsp" = "1.5 cups" — see convertQuantity/mergeQuantities
+// and summed ("1 cup" + "8 tbsp" = "1 1/2 cups" — see convertQuantity/mergeQuantities
 // below). Each canonical key maps to the surface spellings we recognise, its
 // measurement dimension ('volume' | 'mass'), and its conversion factor into that
 // dimension's base unit (mL for volume, g for mass) — a single base unit avoids
@@ -49,6 +49,9 @@ export interface QtyUnit {
 type MeasurementDimension = 'volume' | 'mass'
 
 interface MeasurementUnitDefinition {
+  family: 'US volume' | 'US weight' | 'metric volume' | 'metric weight'
+  /** Integer scale within the family (tsp, oz, mL or mg). */
+  size: number
   dimension: MeasurementDimension
   /** Multiply a quantity in this unit by `toBase` to get the dimension's base unit. */
   toBase: number
@@ -57,21 +60,29 @@ interface MeasurementUnitDefinition {
 
 const TSP_TO_ML = 4.92892159375
 
-const MEASUREMENT_UNITS: Record<string, MeasurementUnitDefinition> = {
-  teaspoon:   { dimension: 'volume', toBase: TSP_TO_ML, variants: ['teaspoon', 'teaspoons', 'tsp', 'tsps'] },
-  tablespoon: { dimension: 'volume', toBase: TSP_TO_ML * 3, variants: ['tablespoon', 'tablespoons', 'tbsp', 'tbsps', 'tbs'] },
-  cup:        { dimension: 'volume', toBase: TSP_TO_ML * 3 * 16, variants: ['cup', 'cups'] },
-  pint:       { dimension: 'volume', toBase: TSP_TO_ML * 3 * 16 * 2, variants: ['pint', 'pints', 'pt'] },
-  quart:      { dimension: 'volume', toBase: TSP_TO_ML * 3 * 16 * 2 * 2, variants: ['quart', 'quarts', 'qt'] },
-  gallon:     { dimension: 'volume', toBase: TSP_TO_ML * 3 * 16 * 2 * 2 * 4, variants: ['gallon', 'gallons', 'gal'] },
-  milliliter: { dimension: 'volume', toBase: 1, variants: ['milliliter', 'milliliters', 'millilitre', 'millilitres', 'ml'] },
-  liter:      { dimension: 'volume', toBase: 1000, variants: ['liter', 'liters', 'litre', 'litres', 'l'] },
+function measurement(
+  family: MeasurementUnitDefinition['family'], size: number, variants: string[],
+): MeasurementUnitDefinition {
+  const dimension = family.endsWith('volume') ? 'volume' : 'mass'
+  const base = { 'US volume': TSP_TO_ML, 'metric volume': 1, 'US weight': 28.349523125, 'metric weight': 0.001 }
+  return { family, size, dimension, toBase: size * base[family], variants }
+}
 
-  milligram:  { dimension: 'mass', toBase: 0.001, variants: ['milligram', 'milligrams', 'mg'] },
-  gram:       { dimension: 'mass', toBase: 1, variants: ['gram', 'grams', 'g'] },
-  kilogram:   { dimension: 'mass', toBase: 1000, variants: ['kilogram', 'kilograms', 'kg'] },
-  ounce:      { dimension: 'mass', toBase: 28.349523125, variants: ['ounce', 'ounces', 'oz'] },
-  pound:      { dimension: 'mass', toBase: 453.59237, variants: ['pound', 'pounds', 'lb', 'lbs'] },
+const MEASUREMENT_UNITS: Record<string, MeasurementUnitDefinition> = {
+  teaspoon:   measurement('US volume', 1, ['teaspoon', 'teaspoons', 'tsp', 'tsps']),
+  tablespoon: measurement('US volume', 3, ['tablespoon', 'tablespoons', 'tbsp', 'tbsps', 'tbs']),
+  cup:        measurement('US volume', 48, ['cup', 'cups']),
+  pint:       measurement('US volume', 96, ['pint', 'pints', 'pt']),
+  quart:      measurement('US volume', 192, ['quart', 'quarts', 'qt']),
+  gallon:     measurement('US volume', 768, ['gallon', 'gallons', 'gal']),
+  milliliter: measurement('metric volume', 1, ['milliliter', 'milliliters', 'millilitre', 'millilitres', 'ml']),
+  liter:      measurement('metric volume', 1000, ['liter', 'liters', 'litre', 'litres', 'l']),
+
+  milligram:  measurement('metric weight', 1, ['milligram', 'milligrams', 'mg']),
+  gram:       measurement('metric weight', 1000, ['gram', 'grams', 'g']),
+  kilogram:   measurement('metric weight', 1000000, ['kilogram', 'kilograms', 'kg']),
+  ounce:      measurement('US weight', 1, ['ounce', 'ounces', 'oz']),
+  pound:      measurement('US weight', 16, ['pound', 'pounds', 'lb', 'lbs']),
 }
 
 // Back-compat view used elsewhere in this file (unit vocabulary lookups don't
@@ -296,25 +307,102 @@ function joinQtyUnit(qu: QtyUnit): string {
   return [(qu.quantity || '').trim(), (qu.unit || '').trim()].filter(Boolean).join(' ')
 }
 
-/**
- * Combine two quantities for an exact-noun merge (decision #4). Note this only
- * runs once grocery identity is already an exact normalized-noun match — unit
- * compatibility never broadens WHICH items merge (see `normalizeNoun`), only
- * how their quantities combine:
- *  - same canonical unit (or both unitless) AND both numeric → SUM
- *    ("2 cups" + "1 cup" = "3 cups")
- *  - different but compatible MEASUREMENT units (same dimension: volume↔volume
- *    or mass↔mass) AND both numeric → convert incoming into the EXISTING
- *    item's unit, then sum ("1 cup" + "8 tbsp" = "1.5 cups"). The existing
- *    unit's surface spelling is preserved — conversion is intentionally
- *    directional/asymmetric (see convertQuantity); this keeps the list stable
- *    as more recipes are added instead of reformatting on every merge.
- *  - otherwise (incompatible dimensions, countable-vs-countable of a
- *    different kind, non-numeric quantities, or ranges) → list both side by
- *    side, never dropping a value ("2 cups + 3 tbsp", "a handful + 200 g",
- *    "1 cup + 200 g"); the combined text lives in `quantity` with `unit`
- *    cleared so it renders verbatim.
- */
+// Grocery arithmetic only. Keep the shared numeric parser (including its
+// treatment of ranges, Unicode and malformed input) independent of storage.
+export interface GroceryFraction { n: bigint; d: bigint }
+
+function reduce(n: bigint, d: bigint): GroceryFraction {
+  let a = n
+  let b = d
+  while (b) [a, b] = [b, a % b]
+  return { n: n / a, d: d / a }
+}
+
+export function groceryFraction(quantity: string): GroceryFraction | null {
+  if (!Number.isFinite(parseQuantityNumber(quantity))) return null
+  // Separate a joined mixed number before decomposing the vulgar fraction.
+  const value = quantity.trim().replace(/[¼-¾⅐-⅞]/g, glyph => ' ' + glyph.normalize('NFKC').replace('⁄', '/')).trim()
+  if (value.includes('/')) {
+    const [left, denominator] = value.split('/')
+    const [part, whole = '0'] = left.trim().split(/\s+/).reverse()
+    const d = BigInt(denominator)
+    return reduce(BigInt(whole) * d + BigInt(part), d)
+  }
+  const [whole, digits = ''] = value.split('.')
+  return reduce(BigInt(whole + digits), BigInt('1' + '0'.repeat(digits.length)))
+}
+
+export function mixedNumber({ n, d }: GroceryFraction): string {
+  const whole = n / d
+  const remainder = n % d
+  if (!remainder) return String(whole)
+  return (whole ? whole + ' ' : '') + remainder + '/' + d
+}
+
+// A reduced denominator with any prime factor besides 2 or 5 has no
+// terminating decimal representation. Preserve the fraction in that case.
+function metricNumber(value: GroceryFraction): string {
+  const { n, d } = value
+  let divisor = d
+  for (const factor of [BigInt(2), BigInt(5)]) {
+    while (divisor % factor === BigInt(0)) divisor /= factor
+  }
+  if (divisor !== BigInt(1)) return mixedNumber(value)
+  let result = String(n / d)
+  let remainder = n % d
+  if (remainder) result += '.'
+  while (remainder) {
+    remainder *= BigInt(10)
+    result += String(remainder / d)
+    remainder %= d
+  }
+  return result
+}
+
+export function groceryMeasurement(unit: string) {
+  const canonical = unitCanonical(unit)
+  if (!canonical?.startsWith('M:')) return null
+  const key = canonical.slice(2)
+  const { family, size } = MEASUREMENT_UNITS[key]
+  return { key, family, size: BigInt(size) }
+}
+
+/** Only new US measurements are normalized. A historical decimal is never
+ * reverse-engineered into a presumed original quantity. */
+export function groceryQuantity(quantity: string, unit: string): string {
+  if (!quantity.includes('.') || !groceryMeasurement(unit)?.family.startsWith('US')) return quantity
+  const value = groceryFraction(quantity)
+  return value ? mixedNumber(value) : quantity
+}
+
+export function stepGroceryQuantity(quantity: string, unit: string, step: -1 | 1): string | null {
+  const value = groceryFraction(quantity || '0')
+  if (!value) return null
+  const n = value.n + BigInt(step) * value.d
+  if (n < 0) return null
+  const result = { n, d: value.d }
+  return groceryMeasurement(unit)?.family.startsWith('US') || !quantity.includes('.')
+    ? mixedNumber(result) : metricNumber(result)
+}
+
+/** Sum in the larger input unit, retaining the existing spelling on ties. */
+export function sumGroceryMeasures(left: QtyUnit, right: QtyUnit): QtyUnit | null {
+  const a = groceryMeasurement(left.unit)
+  const b = groceryMeasurement(right.unit)
+  if (!a || !b || a.family !== b.family) return null
+  const x = groceryFraction(left.quantity)
+  const y = groceryFraction(right.quantity)
+  if (!x || !y) return null
+  const size = a.size >= b.size ? a.size : b.size
+  const total = reduce(x.n * a.size * y.d + y.n * b.size * x.d, x.d * y.d * size)
+  return {
+    quantity: a.family.startsWith('US') ? mixedNumber(total) : metricNumber(total),
+    unit: a.size >= b.size ? left.unit : right.unit,
+  }
+}
+
+/** Exact measurement totals within a family. Keep the legacy directional
+ * conversion for US/metric mixes and list incompatible amounts side by side. */
 export function mergeQuantities(existing: QtyUnit, incoming: QtyUnit): QtyUnit {
   const eQ = (existing.quantity || '').trim()
   const iQ = (incoming.quantity || '').trim()
@@ -325,6 +413,9 @@ export function mergeQuantities(existing: QtyUnit, incoming: QtyUnit): QtyUnit {
   if (!eQ && !iQ) return { quantity: '', unit: eU || iU }
   if (!iQ) return { quantity: eQ, unit: eU }
   if (!eQ) return { quantity: iQ, unit: iU }
+
+  const exact = sumGroceryMeasures({ quantity: eQ, unit: eU }, { quantity: iQ, unit: iU })
+  if (exact) return exact
 
   const eNum = parseQuantityNumber(eQ)
   const iNum = parseQuantityNumber(iQ)
