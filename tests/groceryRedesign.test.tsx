@@ -296,7 +296,7 @@ it('submits a quick line once while its first write is pending', async () => {
   expect(ref).toBe(path + data.id)
   expect(data).toMatchObject({ name: 'flour', quantity: '2', unit: 'cups', isManual: true, createdAt: 'server', sourceRecipeIDs: [] })
   await act(async () => pending.resolve())
-  expect(m.remember.mock.calls).toEqual([['A', 'flour', 'Other']])
+  expect(m.remember.mock.calls).toEqual([['A', 'flour', 'Pantry & Dry Goods']])
   expect(field().value).toBe('')
 })
 
@@ -678,4 +678,40 @@ it('refuses to clear a document that arrived after confirmation opened', async (
   expect(button('Yes, clear all').hasAttribute('disabled')).toBe(true)
   click('Yes, clear all')
   expect(m.batch).not.toHaveBeenCalled()
+})
+
+it.each(['shortcut', 'suggestion'])('uses Auto for a recognized saved Other via %s', async source => {
+  m.saved.mockResolvedValue([{ ...staple('milk'), defaultCategory: 'Other' }])
+  await mount()
+  if (source === 'shortcut') {
+    details()
+    await act(async () => { click('Add milk to list') })
+  } else {
+    type('mi')
+    click('milk · Auto')
+    await act(async () => { submit() })
+  }
+  expect(m.write.mock.calls[0][1]).not.toHaveProperty('manualSection')
+  expect(m.remember).toHaveBeenCalledWith('A', 'milk', 'Dairy & Eggs')
+})
+
+it('reopens the matching manual form from a saved shortcut and preserves its saved category', async () => {
+  m.rows = [row('parsley', { isManual: true, unit: 'cup' }),
+    row('dried parsley', { isManual: true, unit: 'tsp', isChecked: true })]
+  m.saved.mockResolvedValue([{ ...staple('dried parsley'), defaultCategory: 'Pantry & Dry Goods' }])
+  await mount()
+  details()
+  await act(async () => { click('Add dried parsley to list') })
+  expect(m.update).toHaveBeenCalledWith(path + 'dried parsley', expect.objectContaining({
+    manualSection: 'Pantry & Dry Goods', quantity: '1', unit: 'tsp', isChecked: false,
+  }))
+  expect(m.write).not.toHaveBeenCalled()
+})
+
+it('remembers the resolved shortcut while leaving the active manual name as typed', async () => {
+  await mount()
+  type('1 tsp Parsley')
+  await act(async () => { submit() })
+  expect(m.write.mock.calls[0][1].name).toBe('Parsley')
+  expect(m.remember).toHaveBeenCalledWith('A', 'dried parsley', 'Spices & Seasonings')
 })

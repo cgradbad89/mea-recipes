@@ -843,7 +843,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     checked rows never affect these totals. Recent checks stay reversible until a view reset.
     The collapsed pantry section lives in All. The pantry dialog includes active manual items.
     Until preferences resolve, show unchecked rows and withhold completion. Offer retry on failure.
-    Quick entry keeps Other as the manual default. Explicit quantities, units and category win.
+    Quick entry defaults to Auto and omits `manualSection` on creation. Selecting Other explicitly
+    sets an override. Saved shortcuts and suggestions keep the saved category except that Other
+    becomes Auto for a recognized product. Manual items keep the entered noun. A matching
+    manual add reopens a checked row in the same update as the merged quantity.
     Numeric edit steps affect the draft only. Compound quantities remain editable as text.
 
     Review plan links to `/plan`, preserving the remembered selection. Plan links back to

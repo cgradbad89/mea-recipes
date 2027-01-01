@@ -17,6 +17,7 @@ import { auth, db } from '@/lib/firebase'
 import { useAuth } from '@/lib/AuthContext'
 import { useAppData } from '@/components/AppDataProvider'
 import {
+  categorizeIngredient,
   GROCERY_CATEGORIES,
   MANUAL_CATEGORIES,
   type GroceryCategory,
@@ -40,6 +41,13 @@ import { commitFirestoreBatches, type FirestoreBatchOperation } from '@/lib/fire
 import LoadingErrorRetry from '@/components/LoadingErrorRetry'
 import GroceryRecipeSources from '@/components/GroceryRecipeSources'
 import { requestGroceryCleanup, type GroceryCleanupPlan } from '@/lib/groceryCleanup'
+
+type AddCategory = GroceryCategory | 'Auto'
+
+function shortcutCategory(saved: SavedGroceryItem): AddCategory {
+  return saved.defaultCategory === 'Other' && categorizeIngredient(saved.name) !== 'Other'
+    ? 'Auto' : saved.defaultCategory
+}
 
 function getCategory(item: GroceryItem): GroceryCategory {
   return effectiveGroceryCategory(item)
@@ -192,7 +200,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   const [newItemName, setNewItemName] = useState('')
   const [newItemQty, setNewItemQty] = useState('')
   const [newItemUnit, setNewItemUnit] = useState('')
-  const [newItemCategory, setNewItemCategory] = useState<GroceryCategory>('Other')
+  const [newItemCategory, setNewItemCategory] = useState<AddCategory>('Auto')
   const [addingItem, setAddingItem] = useState(false)
   const [lastCleaned, setLastCleaned] = useState<Date | null>(null)
   const [savedItems, setSavedItems] = useState<SavedGroceryItem[]>([])
@@ -618,7 +626,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     const typedName = newItemName.trim()
     const typedQty = newItemQty.trim()
     const typedUnit = newItemUnit.trim()
-    const category = newItemCategory
+    const category = newItemCategory === 'Auto' ? undefined : newItemCategory
 
     // Parse what the user left implicit. The AI fallback (impure/async, so it
     // stays here rather than in the shared pure helper) fires only when the
@@ -640,58 +648,14 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       unitOverride: typedUnit,
       categoryOverride: category,
     })
-    // typedName is already guaranteed non-empty (guarded above), so prepared
-    // is never null here — the fallback below is defensive only.
-    const finalQuantity = prepared?.quantity ?? ''
-    const finalUnit = prepared?.unit ?? ''
-    const finalName = prepared?.name ?? typedName
-    const purchase = { name: finalName, quantity: finalQuantity, unit: finalUnit }
-    const noun = groceryIdentity(purchase)
-
     try {
-      // Conservative exact-noun merge into an existing MANUAL item only. Recipe
-      // items are managed by rebuild and must not absorb manual quantities, so we
-      // never merge across that boundary (a near-duplicate is safer than a lost
-      // quantity). No exact match → add a new line.
-      const target = latest.current.find(
-        it => it.isManual && !it.id.includes('/') && groceryIdentity(it) === noun,
-      )
-      if (target) {
-        const merged = mergeQuantities(
-          { quantity: target.quantity || '', unit: target.unit || '' },
-          { quantity: finalQuantity, unit: finalUnit },
-        )
-        const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', target.id)
-        await updateDoc(ref, {
-          quantity: merged.quantity,
-          unit: merged.unit,
-          ...(target.needThisTrip === true ? { needThisTrip: true } : {}),
-          updatedAt: serverTimestamp(),
-        })
-        // name / isChecked / manualSection and trip intent on the surviving
-        // item are left intact.
-      } else {
-        const sanitizeId = (s: string) => s.replace(/[/\\]/g, '-').replace(/[^a-zA-Z0-9-_]/g, '-').substring(0, 80)
-        const newId = sanitizeId(finalName.toLowerCase()) + '-' + Date.now()
-        const ref = doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', newId)
-        await setDoc(ref, {
-          id: newId,
-          name: finalName,
-          quantity: finalQuantity,
-          unit: finalUnit,
-          isChecked: false,
-          isManual: true,
-          manualSection: category,
-          sourceRecipeIDs: [],
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      }
+      if (!prepared) return
+      await writeManualItem(prepared, category)
       if (!live.current) return
       setNewItemName('')
       setNewItemQty('')
       setNewItemUnit('')
-      setNewItemCategory('Other')
+      setNewItemCategory('Auto')
       setShowAddItem(false)
     } catch (e) {
       if (!live.current) return
@@ -703,7 +667,38 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     }
     if (!live.current) return
     addInput.current?.focus({ preventScroll: true })
-    void remember(groceryForm(purchase)?.name ?? finalName, category)
+    void remember(groceryForm(prepared)?.name ?? prepared.name, prepared.category)
+  }
+
+  async function writeManualItem(
+    { name, quantity, unit }: Pick<GroceryItem, 'name' | 'quantity' | 'unit'>,
+    manualSection?: GroceryCategory,
+  ) {
+    // A rebuild owns recipe quantities. Only manual rows can absorb a manual add.
+    const noun = groceryIdentity({ name, quantity, unit })
+    const target = latest.current.find(it => it.isManual && !it.id.includes('/') && groceryIdentity(it) === noun)
+    const path = ['pantry', 'root', 'groceryItems']
+    if (target) {
+      const merged = mergeQuantities(target, { quantity, unit })
+      // A formerly unitless bare name can change form when it acquires a unit.
+      // Prefer the typed wording that still describes the merged purchase.
+      const changesForm = groceryIdentity({ name: target.name, ...merged }) !== noun
+      await updateDoc(doc(db, 'users', user.uid, ...path, target.id), {
+        ...merged,
+        ...(changesForm ? { name } : {}),
+        ...(target.isChecked ? { isChecked: false } : {}),
+        ...(manualSection ? { manualSection } : {}),
+        ...(target.needThisTrip ? { needThisTrip: true } : {}),
+        updatedAt: serverTimestamp(),
+      })
+      return
+    }
+    const id = name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 80) + '-' + Date.now()
+    await setDoc(doc(db, 'users', user.uid, ...path, id), {
+      id, name, quantity, unit, isChecked: false, isManual: true,
+      ...(manualSection ? { manualSection } : {}),
+      sourceRecipeIDs: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    })
   }
 
   async function remember(name: string, category: GroceryCategory) {
@@ -724,13 +719,10 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
         setSavedItems(previous => previous.filter(s => s.id !== saved.id))
         return
       }
-      const id = saved.name.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 80) + '-' + Date.now()
-      await setDoc(doc(db, 'users', user.uid, 'pantry', 'root', 'groceryItems', id), {
-        id, name: saved.name, quantity: '', unit: '', isChecked: false, isManual: true,
-        manualSection: saved.defaultCategory, sourceRecipeIDs: [],
-        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-      })
-      if (live.current) void remember(saved.name, saved.defaultCategory)
+      const category = shortcutCategory(saved)
+      const manual = category === 'Auto' ? undefined : category
+      await writeManualItem({ name: saved.name, quantity: '', unit: '' }, manual)
+      if (live.current) void remember(saved.name, manual ?? categorizeIngredient(saved.name))
     } catch {
       if (live.current) setGroceryError(remove ? `Couldn’t remove “${saved.name}” from saved items — try again.` :
         `Couldn’t quick-add “${saved.name}” — try again.`)
@@ -879,7 +871,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     setNewItemName('')
     setNewItemQty('')
     setNewItemUnit('')
-    setNewItemCategory('Other')
+    setNewItemCategory('Auto')
     addInput.current?.focus()
   }
 
@@ -1016,10 +1008,10 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
                 {suggestions.map(s => <button key={s.id} type="button" onMouseDown={e => e.preventDefault()}
                   onClick={() => {
                     setNewItemName(s.name)
-                    setNewItemCategory(s.defaultCategory)
+                    setNewItemCategory(shortcutCategory(s))
                     addInput.current?.focus()
                     setShowAutocomplete(false)
-                  }}>{s.name} · {s.defaultCategory}</button>)}
+                  }}>{s.name} · {shortcutCategory(s)}</button>)}
               </div>}
             </div>
             <button className="grocery-primary" type="submit" disabled={bulk || addingItem || !newItemName.trim()}>
@@ -1028,14 +1020,15 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
           </div>
           <button className="grocery-details" type="button" aria-expanded={showAddItem}
             onClick={() => setShowAddItem(!showAddItem)}>Quantity, unit, category & saved items <ChevronDown size={15} /></button>
-          {!showAddItem && (newItemQty || newItemUnit || newItemCategory !== 'Other') &&
+          {!showAddItem && (newItemQty || newItemUnit || newItemCategory !== 'Auto') &&
             <p className="grocery-hint">{newItemQty} {newItemUnit} · {newItemCategory}</p>}
           {showAddItem && <div className="grocery-fields">
             <div className="grocery-line">
               <input aria-label="Quantity" value={newItemQty} onChange={e => setNewItemQty(e.target.value)} placeholder="Qty" />
               <input aria-label="Unit" value={newItemUnit} onChange={e => setNewItemUnit(e.target.value)} placeholder="Unit" />
             </div>
-            <select aria-label="Item category" value={newItemCategory} onChange={e => setNewItemCategory(e.target.value as GroceryCategory)}>
+            <select aria-label="Item category" value={newItemCategory} onChange={e => setNewItemCategory(e.target.value as AddCategory)}>
+              <option value="Auto">Auto</option>
               {MANUAL_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
             <button type="button" onClick={dismissAdd}>Cancel</button>

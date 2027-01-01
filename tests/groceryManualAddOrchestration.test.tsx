@@ -89,11 +89,13 @@ afterEach(() => {
 describe('manual add — normal item preparation', () => {
   it('parses inline quantity/unit from the typed name with default category', async () => {
     await openAddForm()
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('Auto')
     fillAndSubmit({ name: '2 cups rice' })
 
     await waitFor(() => expect(mocks.setDoc).toHaveBeenCalled())
     const [, written] = mocks.setDoc.mock.calls[0]
-    expect(written).toMatchObject({ name: 'rice', quantity: '2', unit: 'cups', isManual: true, manualSection: 'Other' })
+    expect(written).toMatchObject({ name: 'rice', quantity: '2', unit: 'cups', isManual: true })
+    expect(written).not.toHaveProperty('manualSection')
   })
 })
 
@@ -188,4 +190,30 @@ describe('manual add — manual/recipe pool separation', () => {
     const [, written] = mocks.setDoc.mock.calls[0]
     expect(written).toMatchObject({ name: 'garlic', isManual: true })
   })
+})
+
+it('keeps a deliberately chosen Other for a recognized item', async () => {
+  await openAddForm()
+  fillAndSubmit({ name: 'milk', category: 'Other' })
+  await waitFor(() => expect(mocks.setDoc).toHaveBeenCalled())
+  expect(mocks.setDoc.mock.calls[0][1]).toMatchObject({ name: 'milk', manualSection: 'Other' })
+})
+
+it('uses the final unit to distinguish forms and keeps the manually typed noun', async () => {
+  mocks.items = [{ id: 'dry', name: 'parsley', quantity: '2', unit: 'tsp', isManual: true, isChecked: false, sourceRecipeIDs: [] }]
+  await openAddForm()
+  fillAndSubmit({ name: '1 tsp Parsley', unit: 'cup' })
+  await waitFor(() => expect(mocks.setDoc).toHaveBeenCalled())
+  expect(mocks.setDoc.mock.calls[0][1]).toMatchObject({ name: 'Parsley', unit: 'cup', quantity: '1' })
+  expect(mocks.updateDoc).not.toHaveBeenCalled()
+})
+
+it('reopens a checked manual purchase in the same update as the total and keeps the section', async () => {
+  mocks.items = [{ id: 'fresh', name: 'Basil leaves', quantity: '2', unit: 'cups', isManual: true,
+    isChecked: true, manualSection: 'Other', sourceRecipeIDs: [] }]
+  await openAddForm()
+  fillAndSubmit({ name: '1 cup fresh basil' })
+  await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalledOnce())
+  expect(mocks.updateDoc.mock.calls[0][1]).toEqual({ quantity: '3', unit: 'cups', isChecked: false, updatedAt: 'timestamp' })
+  expect(mocks.setDoc).not.toHaveBeenCalled()
 })
