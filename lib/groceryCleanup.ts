@@ -6,6 +6,7 @@ import {
   type GroceryCategory,
 } from './groceryCategories'
 import { groceryForm } from './groceryForms'
+import { garlicCloves } from './groceryPurchaseIdentity'
 import { combinedPurchaseName, splitPurchaseWeight } from './groceryPurchaseNotes'
 import { parseGroceryIngredient } from './groceryAmounts'
 import { mergeQuantities, normalizeNoun, groceryMeasurement } from './ingredientParser'
@@ -121,8 +122,13 @@ export function areLikelySameGroceryItem(a: string, b: string): boolean {
   return sameIdentity(itemIdentity(a), itemIdentity(b))
 }
 
+function cleanupIdentity(item: GroceryCleanupItem, source = cleanupSource(item)): GroceryIdentity {
+  if (source.cloves) return { tokens: new Set(['garlic']), sensitive: new Set(['garlic clove']) }
+  return itemIdentity(item.name, item)
+}
+
 function sameCleanupPurchase(left: GroceryCleanupItem, right: GroceryCleanupItem) {
-  return sameIdentity(itemIdentity(left.name, left), itemIdentity(right.name, right)) &&
+  return sameIdentity(cleanupIdentity(left), cleanupIdentity(right)) &&
     normalizePersistedGroceryCategory(left.manualSection, left.name, left) ===
     normalizePersistedGroceryCategory(right.manualSection, right.name, right)
 }
@@ -162,18 +168,25 @@ function cleanupSource(item: GroceryCleanupItem) {
   const parsed = parseGroceryIngredient(item.name)
   const safe = parsed.confidence === 'high' &&
     !(!parsed.quantity && /^\s*[-*•·]?\s*[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/.test(item.name))
-  return {
-    safe,
+  const source = {
     name: safe && parsed.quantity ? parsed.name : item.name,
     quantity: item.quantity || (safe ? parsed.quantity : '') || '',
     unit: item.unit || (safe ? parsed.unit : '') || '',
   }
+  const cloves = safe && garlicCloves(source)
+  return { safe, cloves: !!cloves, ...(cloves || source) }
+}
+
+function mergeCleanupAmount(total: { quantity: string; unit: string }, source: ReturnType<typeof cleanupSource>) {
+  const merged = mergeQuantities(total, source)
+  if (source.cloves) merged.unit = garlicCloves({ name: source.name, ...merged })?.unit ?? merged.unit
+  return merged
 }
 
 function cleanupName(item: GroceryCleanupItem, proposed?: string): string {
   const source = cleanupSource(item)
   if (!source.safe) return item.name
-  if (groceryForm(item)) return source.name
+  if (source.cloves || groceryForm(item)) return source.name
   const candidate = (proposed || source.name).trim()
   if (annotations(candidate) !== annotations(item.name)) return source.name
   const parsed = parseGroceryIngredient(candidate)
@@ -321,7 +334,7 @@ export function sanitizeGroceryCleanupChanges(
       change.mergedWith = members.filter(index => index !== survivor).sort((a, b) => a - b)
       const source = cleanupSource(items[survivor])
       Object.assign(change, change.mergedWith.reduce((quantity, index) =>
-        mergeQuantities(quantity, cleanupSource(items[index])), { quantity: source.quantity, unit: source.unit }))
+        mergeCleanupAmount(quantity, cleanupSource(items[index])), { quantity: source.quantity, unit: source.unit }))
       change.name = mergedName([items[survivor], ...change.mergedWith.map(index => items[index])], change, raw.name)
       result.push(change)
       members.forEach(index => mergedMembers.add(index))
@@ -426,13 +439,16 @@ interface CleanupFacts {
 function cleanupFacts(items: readonly GroceryItem[]): Map<GroceryItem, CleanupFacts> {
   // The cache belongs to one captured request or application check. Nothing is
   // retained across calls, so later item edits cannot reuse stale facts.
-  return new Map(items.map(item => [item, {
-    identity: itemIdentity(item.name, item),
-    source: cleanupSource(item),
-    annotations: annotations(splitPurchaseWeight(item.name).name),
-    category: normalizePersistedGroceryCategory(item.manualSection, item.name, item),
-    metadata: metadataSignature(item),
-  }]))
+  return new Map(items.map(item => {
+    const source = cleanupSource(item)
+    return [item, {
+      identity: cleanupIdentity(item, source),
+      source,
+      annotations: source.cloves ? '' : annotations(splitPurchaseWeight(item.name).name),
+      category: normalizePersistedGroceryCategory(item.manualSection, item.name, item),
+      metadata: metadataSignature(item),
+    }]
+  }))
 }
 
 function compatibleItems(
@@ -468,7 +484,7 @@ function mergedChange(
   const original = items[survivor]
   const source = facts.get(original)!.source
   const quantity = indices.slice(1).reduce((combined, index) =>
-    mergeQuantities(combined, facts.get(items[index])!.source), { quantity: source.quantity, unit: source.unit })
+    mergeCleanupAmount(combined, facts.get(items[index])!.source), { quantity: source.quantity, unit: source.unit })
   return {
     originalIndex: survivor,
     name: mergedName(indices.map(index => items[index]), quantity, proposal?.name),
@@ -541,7 +557,7 @@ export async function requestGroceryCleanup(
         !group.members.every(peer => compatibleItems(item, snapshot[peer], facts))) continue
       // This is the same ordered left fold used to construct the final change,
       // cached at its current prefix instead of recomputing every earlier term.
-      const quantity = mergeQuantities(group.quantity, source)
+      const quantity = mergeCleanupAmount(group.quantity, source)
       if (quantity.quantity.length > MAX_GROCERY_CLEANUP_QUANTITY_LENGTH) continue
       group.members.push(index)
       group.quantity = quantity
@@ -602,8 +618,8 @@ export function buildGroceryCleanupGroups(
       const expected = change.action === 'merge'
         ? mergedChange(plan.items, [change.originalIndex, ...change.mergedWith], facts, change)
         : normalizedChange(plan.items, change)
-      const verifyName = groceryForm(members[0]) || members.some(item => splitPurchaseWeight(item.name).weight) ||
-        splitPurchaseWeight(change.name).weight
+      const verifyName = facts.get(members[0])!.source.cloves || groceryForm(members[0]) ||
+        members.some(item => splitPurchaseWeight(item.name).weight) || splitPurchaseWeight(change.name).weight
       if (change.quantity !== expected.quantity || change.unit !== expected.unit ||
         change.category !== expected.category || (verifyName && change.name !== expected.name)) invalidCleanup()
     }

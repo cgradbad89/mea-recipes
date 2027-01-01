@@ -1017,7 +1017,11 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     the original notation for a single line. When combining contributions within a recipe,
     on the list, during Rebuild or in cleanup, sum the weights with the grocery measurement
     rules only when every contribution has a weight. Otherwise omit the note from the total.
-    Garlic counted in cloves ignores approximate weights too.
+    Plain garlic counted in cloves ignores approximate weights too. Match either word order
+    and ignore small, medium or large and recognized preparation steps, including “pressed
+    or minced” in either order. Both sides of a preparation choice must be preparation steps.
+    Keep heads, black or elephant garlic, garlic powder and paste, and product alternatives
+    separate from plain cloves. Recompute clove or cloves from the total.
     Preserve brand, variety, alternative and package-size qualifiers,
     including bare measures such as “(14 ounce)”. Herb form selection still uses preparation cues.
     A recipe already recorded against a bare historical product cannot contribute it again

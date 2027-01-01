@@ -274,6 +274,37 @@ describe('recipe purchase identities', () => {
   })
 })
 
+describe('garlic counted in cloves', () => {
+  it.each([
+    [['3 cloves garlic', '1 medium clove garlic, finely minced (about 1 teaspoon)'], '4 cloves garlic'],
+    [['3 cloves garlic', '2 large cloves garlic, (minced)'], '5 cloves garlic'],
+    [['3 cloves garlic', '5 cloves garlic, pressed or minced (about 1 tablespoon)'], '8 cloves garlic'],
+    [['2 large garlic cloves'], '2 cloves garlic'],
+    [['1 head garlic'], '1 head garlic'],
+    [['3 cloves black garlic'], '3 cloves black garlic'],
+    [['1 small clove of garlic', '3 small cloves garlic, minced or pressed'], '4 cloves garlic'],
+    [['1 large garlic clove, pressed (about 5 grams)', '1 clove garlic (about 1 oz)'], '2 cloves garlic'],
+    [['1 clove minced garlic', '2 garlic cloves (pressed or minced)'], '3 cloves garlic'],
+    [['2 cloves garlic, grated on a Microplane or minced'], '2 cloves garlic'],
+    [['1 clove garlic (large), minced'], '1 clove garlic'],
+  ])('displays %j as %s', (lines, expected) => {
+    const items = prepareRecipeGroceryItems(lines)
+    expect(items).toHaveLength(1)
+    expect(formatGroceryAmount(items[0]) + ' ' + items[0].name).toBe(expected)
+  })
+
+  it.each([
+    '1 head garlic', '3 cloves black garlic', '2 large elephant garlic cloves',
+    '1 teaspoon garlic powder', '1 tablespoon garlic paste', '2 cloves garlic paste',
+    '1 medium clove garlic or shallot', '2 large garlic cloves (or shallot)',
+    '1 clove garlic, pressed or 1 teaspoon garlic paste', '2 cloves garlic, minced or onion',
+    '1 cup minced garlic', '1 large garlic',
+  ])('keeps %s separate from plain cloves', line => {
+    const items = prepareRecipeGroceryItems(['1 clove garlic', line])
+    expect(items.map(item => formatGroceryAmount(item) + ' ' + item.name)).toEqual(['1 clove garlic', line])
+  })
+})
+
 describe('approximate shopping weights', () => {
   const chicken = '2 chicken breasts (about 1 pound)'
   it.each([

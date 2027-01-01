@@ -175,6 +175,20 @@ describe('addRecipeIngredientsToGrocery — new item creation', () => {
   })
 })
 
+it.each([
+  ['medium clove garlic, finely minced (about 1 teaspoon)', '1', '', '4'],
+  ['large cloves garlic, (minced)', '2', '', '5'],
+  ['garlic, pressed or minced (about 1 tablespoon)', '5', 'cloves', '8'],
+])('adds fresh cloves to an existing %s row', async (name, quantity, unit, expected) => {
+  mockExisting([{ id: 'legacy', data: { name, quantity, unit, isManual: false, sourceRecipeIDs: ['first'] } }])
+  await addRecipeIngredientsToGrocery('user-1', 'second', ['3 cloves garlic'])
+  expect(firestore.transaction.set).not.toHaveBeenCalled()
+  expect(firestore.transaction.update).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'legacy' }),
+    expect.objectContaining({ name: 'garlic', quantity: expected, unit: 'cloves', sourceRecipeIDs: ['first', 'second'] }),
+  )
+})
+
 it('merges new garlic into a legacy recipe row, correcting the name and unit', async () => {
   mockExisting([{
     id: 'legacy', data: { name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, sourceRecipeIDs: ['first'] },

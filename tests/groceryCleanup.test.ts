@@ -127,6 +127,18 @@ const grocery = (index: number, overrides: Partial<GroceryItem> = {}): GroceryIt
 })
 
 describe('bounded grocery cleanup plans', () => {
+  it('combines clove counts without absorbing garlic heads or product alternatives', async () => {
+    const items = [
+      grocery(0, { name: 'medium garlic clove, pressed or minced (about 3 g)' }),
+      grocery(1, { name: 'garlic', unit: 'cloves', quantity: '3' }),
+      grocery(2, { name: 'garlic', unit: 'head' }),
+      grocery(3, { name: 'garlic, minced or shallot', unit: 'clove' }),
+    ]
+    const plan = await requestGroceryCleanup(items, async () => [])
+    expect(plan.changes).toMatchObject([{ name: 'garlic', unit: 'cloves', quantity: '4', mergedWith: [1] }])
+    expect(buildGroceryCleanupGroups(plan)).toHaveLength(1)
+  })
+
   it.each([
     ['chicken breasts (about 8 ounces)', 'chicken breasts (about 1 1/2 pounds)'],
     ['chicken breasts', 'chicken breasts'],

@@ -8,6 +8,26 @@ const PURCHASE_CLAUSE = new RegExp(
   `^(.+?)[,;]\\s*${PURCHASE_STEP}(?:(?:\\s+and\\s+|[,;]\\s*)${PURCHASE_STEP})*\\.?$`, 'i',
 )
 
+const GARLIC_STEP = new RegExp(
+  '^(?:(?:finely|roughly|rough|lightly|coarsely|thinly) )?' +
+  '(?:pressed|minced|chopped|crushed|smashed|grated|sliced|diced|peeled|unpeeled|halved|pur[eé]ed|cut in half)' +
+  '(?: on a microplane(?: grater)?| with (?:the flat side of )?a knife| into a paste)?$', 'i',
+)
+
+// Require a clove count and account for every word around "garlic". An
+// "or" can join two preparation steps, never a second product.
+function isGarlicClove(name: string, unit: string) {
+  if (!/\bgarlic\b/i.test(name)) return false
+  if (unit ? unitCanonical(unit) !== 'C:clove' : !/\bcloves?\b/i.test(name)) return false
+  const parts = name.replace(/\bcloves?\b(?:\s+of\b)?/i, ' ')
+    .replace(/\b(?:small|medium|large)\b/i, ' ')
+    .replace(/[()]/g, ' ').replace(/\s+/g, ' ').split(/\bgarlic\b/i)
+  return parts.length === 2 && parts.every(part => {
+    const steps = part.replace(/^[\s,;–—-]+|[\s,;.]+$/g, '')
+    return !steps || steps.split(/\s+(?:and|or|then)\s+|\s*[,;]\s*(?:and\s+)?/i).every(step => GARLIC_STEP.test(step))
+  })
+}
+
 /** Clean a recipe purchase name (or historical saved name), preserving product qualifiers. */
 export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun, raw?: string) {
   const original = (name || '').trim()
@@ -37,26 +57,36 @@ export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun
       ? 'crushed red pepper'
       : base
   }
-  if ((!unit || unitCanonical(unit) === 'C:clove') && /^(?:garlic cloves?|cloves? garlic)$/i.test(name)) {
+  const cloves = isGarlicClove(name, unit)
+  if (cloves) {
     name = 'garlic'
     if (quantity) unit = 'cloves'
   }
   const count = parseQuantityNumber(quantity)
   if (count !== null) {
-    if (/^garlic$/i.test(name) && unitCanonical(unit) === 'C:clove') {
+    if (cloves) {
       unit = count === 1 ? 'clove' : 'cloves'
     } else if (/^tablespoons?$/i.test(unit)) {
       unit = count === 1 ? 'tablespoon' : 'tablespoons'
     }
   }
-  const normalizedName = normalizeNoun(name)
-  if (split.weight && !(normalizedName === 'garlic' && unitCanonical(unit) === 'C:clove')) {
+  // A head has its own purchase key even though the parser also calls it "garlic".
+  const normalizedName = /^garlic$/i.test(name) && unitCanonical(unit) === 'C:head' ? 'head garlic' : normalizeNoun(name)
+  if (split.weight && !cloves) {
     name = name === split.name ? original : `${name} ${split.note}`
   }
   return { name, normalizedName, quantity, unit }
 }
 
 type Purchase = QtyUnit & { name: string }
+
+/** Only clove-counted garlic needs a canonical amount on paths that normally
+ * retain the shopper's own wording. */
+export function garlicCloves(item: Purchase) {
+  if (!item.quantity || !/\bgarlic\b/i.test(item.name)) return
+  const { name, quantity, unit } = purchaseIdentity(item)
+  if (name === 'garlic' && unitCanonical(unit) === 'C:clove') return { name, quantity, unit }
+}
 
 /** Merge two already resolved purchases, then refresh count-unit spelling. */
 export function mergePurchases(left: Purchase, right: Purchase) {

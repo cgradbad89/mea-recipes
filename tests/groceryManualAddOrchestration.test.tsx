@@ -221,6 +221,15 @@ it.each([
   expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({ name: expected, quantity: '4', unit: '' })
 })
 
+it('combines a typed garlic clove with the clove count in an existing manual name', async () => {
+  mocks.items = [{ id: 'manual', name: 'medium garlic clove, minced', quantity: '1', unit: '',
+    isManual: true, isChecked: false, sourceRecipeIDs: [] }]
+  await openAddForm()
+  fillAndSubmit({ name: '2 large cloves garlic, pressed or minced (about 5 g)' })
+  await waitFor(() => expect(mocks.updateDoc).toHaveBeenCalledOnce())
+  expect(mocks.updateDoc.mock.calls[0][1]).toMatchObject({ name: 'garlic', quantity: '3', unit: 'cloves' })
+})
+
 it('keeps the count in a typed manual noun exactly once', async () => {
   await openAddForm()
   fillAndSubmit({ name: '1 large bunch parsley' })

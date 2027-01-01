@@ -28,6 +28,7 @@ import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
 import { formatGroceryAmount, quantityForEdit } from '@/lib/groceryAmounts'
 import { parseIngredient, stepGroceryQuantity, groceryQuantity, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
 import { groceryForm } from '@/lib/groceryForms'
+import { garlicCloves } from '@/lib/groceryPurchaseIdentity'
 import { combinedPurchaseName } from '@/lib/groceryPurchaseNotes'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
@@ -681,21 +682,24 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   }
 
   async function writeManualItem(
-    { name, quantity, unit }: Pick<GroceryItem, 'name' | 'quantity' | 'unit'>,
+    item: Pick<GroceryItem, 'name' | 'quantity' | 'unit'>,
     manualSection?: GroceryCategory,
   ) {
+    const { name, quantity, unit } = garlicCloves(item) ?? item
     // A rebuild owns recipe quantities. Only manual rows can absorb a manual add.
     const noun = groceryIdentity({ name, quantity, unit })
     const target = latest.current.find(it => it.isManual && !it.id.includes('/') && groceryIdentity(it) === noun)
     const path = ['pantry', 'root', 'groceryItems']
     if (target) {
-      const merged = mergeQuantities(target, { quantity, unit })
+      const existing = garlicCloves(target) ?? target
+      const merged = mergeQuantities(existing, { quantity, unit })
       // A formerly unitless bare name can change form when it acquires a unit.
       // Prefer the typed wording that still describes the merged purchase.
-      const changesForm = groceryIdentity({ name: target.name, ...merged }) !== noun
-      const mergedName = combinedPurchaseName(changesForm ? [name, target.name] : [target.name, name])
+      const changesForm = groceryIdentity({ name: existing.name, ...merged }) !== noun
+      const mergedName = combinedPurchaseName(changesForm ? [name, existing.name] : [existing.name, name])
+      const cloves = garlicCloves({ name: mergedName, ...merged })
       await updateDoc(doc(db, 'users', user.uid, ...path, target.id), {
-        ...merged,
+        ...(cloves ?? merged),
         ...(mergedName !== target.name ? { name: mergedName } : {}),
         ...(target.isChecked ? { isChecked: false } : {}),
         ...(manualSection ? { manualSection } : {}),
