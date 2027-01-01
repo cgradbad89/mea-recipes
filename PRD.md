@@ -1001,6 +1001,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     fresh root regardless of measure. Recipes store explicit fresh or dried names (ground for
     ginger). A fresh-or-dried choice keeps both options, follows the first section and stays
     separate from either product. Multiple products remain one line.
+    When a recipe purchase replaces an herb or ginger name with a resolved form, keep
+    the counting word (sprig, bunch, stem, leaf, piece or handful) as the unit if there
+    is a quantity and no unit. Ignore size notes, variety names and preparation text
+    when identifying counts. Manual rows keep the typed noun without duplicating its count.
     Add, Rebuild, manual matching, saved shortcuts, display, pantry preferences and cleanup use
     the resolved form. AI suggestions cannot combine forms or override a manual section.
     Other purchases retain verified trailing preparation cleanup and garlic clove normalization.

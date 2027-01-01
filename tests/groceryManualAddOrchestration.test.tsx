@@ -209,6 +209,13 @@ it('keeps a deliberately chosen Other for a recognized item', async () => {
   expect(mocks.setDoc.mock.calls[0][1]).toMatchObject({ name: 'milk', manualSection: 'Other' })
 })
 
+it('keeps the count in a typed manual noun exactly once', async () => {
+  await openAddForm()
+  fillAndSubmit({ name: '1 large bunch parsley' })
+  await waitFor(() => expect(mocks.setDoc).toHaveBeenCalledOnce())
+  expect(mocks.setDoc.mock.calls[0][1]).toMatchObject({ name: 'large bunch parsley', unit: '', quantity: '1' })
+})
+
 it('uses the final unit to distinguish forms and keeps the manually typed noun', async () => {
   mocks.items = [{ id: 'dry', name: 'parsley', quantity: '2', unit: 'tsp', isManual: true, isChecked: false, sourceRecipeIDs: [] }]
   await openAddForm()

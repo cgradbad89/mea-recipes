@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { formatGroceryAmount } from '@/lib/groceryAmounts'
 import { prepareGroceryItem, prepareRecipeGroceryItems } from '@/lib/groceryItemPreparation'
 
 // ─── Phase 16 — shared helper unit tests ─────────────────────────────────────
@@ -273,6 +274,37 @@ describe('recipe purchase identities', () => {
   })
 })
 
+describe('herb and ginger purchase counts', () => {
+  it.each([
+    [['4 (4-inch) sprigs fresh rosemary'], '4 sprigs fresh rosemary'],
+    [['4 (4-inch) sprigs fresh rosemary', '1 teaspoon fresh rosemary'], '4 sprigs + 1 teaspoon fresh rosemary'],
+    [['2 large sprigs thyme'], '2 sprigs fresh thyme'],
+    [['1 large bunch parsley'], '1 bunch fresh parsley'],
+    [['1 (1-inch) piece fresh ginger'], '1 piece fresh ginger'],
+    [['8 fresh sage leaves'], '8 leaves fresh sage'],
+    [['10 large basil leaves'], '10 leaves fresh basil'],
+    [['4 sprigs rosemary', '1 sprig rosemary'], '5 sprigs fresh rosemary'],
+    [['2 stems mint', '1 stem mint'], '3 stems fresh mint'],
+    [['1 small handful of mint leaves'], '1 handful fresh mint'],
+    [['2 sage leaves', '1 sage leaf'], '3 leaves fresh sage'],
+  ])('keeps the count for %j in Produce', (lines, display) => {
+    const items = prepareRecipeGroceryItems(lines)
+    expect(items).toMatchObject([{ category: 'Produce' }])
+    expect(formatGroceryAmount(items[0]) + ' ' + items[0].name).toBe(display)
+  })
+
+  it.each([
+    ['large bunch parsley', 'fresh parsley', ''],
+    ['1 cup basil leaves', 'fresh basil', 'cup'],
+    ['1 flat-leaf parsley', 'fresh flat-leaf parsley', ''],
+    ['1 fresh sage, stems discarded', 'fresh sage', ''],
+    ['2-inch piece of fresh ginger', 'fresh ginger', ''],
+    ['2 fresh thyme sprigs or 1 teaspoon dried thyme', 'fresh thyme sprigs or 1 teaspoon dried thyme', ''],
+  ])('does not invent a count for %s', (raw, name, unit) => {
+    expect(prepareRecipeGroceryItems([raw])).toMatchObject([{ name, unit }])
+  })
+})
+
 describe('grocery forms before aggregation', () => {
   it.each([
     ['1 teaspoon parsley', 'dried parsley', 'Spices & Seasonings'],
@@ -311,7 +343,7 @@ describe('grocery forms before aggregation', () => {
   it('folds equivalent wording while preserving alternatives and distinct products', () => {
     expect(prepareRecipeGroceryItems(['1 basil', '1 basil leaves', '1 fresh basil', '1 dried basil',
       '1 fresh or dried basil', 'basil pesto', 'basil paste', 'basil sauce', 'pickled ginger', 'ginger powder']))
-      .toMatchObject([{ name: 'fresh basil', quantity: '3' }, { name: 'dried basil' },
+      .toMatchObject([{ name: 'fresh basil', quantity: '1 + 1 leaves + 1' }, { name: 'dried basil' },
         { name: 'fresh or dried basil' }, { name: 'basil pesto' }, { name: 'basil paste' },
         { name: 'basil sauce' }, { name: 'pickled ginger' }, { name: 'ginger powder' }])
   })

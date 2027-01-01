@@ -1,5 +1,5 @@
 import { parseGroceryIngredient } from './groceryAmounts'
-import { unitCanonical } from './ingredientParser'
+import { HERB_COUNTS, unitCanonical } from './ingredientParser'
 
 export interface GroceryNoun {
   name: string
@@ -44,6 +44,18 @@ function inferForm(product: string, text: string, amount: string): 'Produce' | '
   return DRIED_DEFAULTS.has(product) ? 'Spices & Seasonings' : 'Produce'
 }
 
+// Count the purchase, not its size, variety or preparation. In "a handful
+// of mint leaves" the first measure owns the quantity.
+function purchaseCount(noun: string) {
+  const product = noun.replace(/\([^)]*\)/g, ' ').split(/[,;]|\binto\b/)[0]
+    .replace(/\bflat[- ]leaf\b/g, ' ')
+  if (/^\s*-?\s*inch\b/.test(product)) return
+  for (const word of product.split(/[^a-z]+/)) {
+    if (HERB_COUNTS.some(pair => pair.includes(word))) return word
+    if (unitCanonical(word)) return
+  }
+}
+
 /**
  * Resolve only a single purchase. Keep the original noun (including alternatives)
  * available until after form selection. A final UI unit supersedes the inline unit.
@@ -51,6 +63,7 @@ function inferForm(product: string, text: string, amount: string): 'Produce' | '
 export function groceryForm(item: GroceryNoun, raw = item.name): {
   name: string
   category: 'Produce' | 'Spices & Seasonings'
+  unit?: string
 } | undefined {
   // In "ginger ground or grated", ground describes preparation of the root.
   const words = (raw || '').toLowerCase().replace(NEGATED, '').replace(/\bground or grated\b/g, 'grated')
@@ -72,7 +85,9 @@ export function groceryForm(item: GroceryNoun, raw = item.name): {
   // Unknown product words (including other ingredients in a list) are a reason
   // to leave the entire purchase alone. Preserve varieties such as Thai basil.
   if (/\([^)]*\b(?:or|and)\b/.test(noun) && !/\b(?:grated|minced|sliced|chopped)\b/.test(noun)) return
+  const unit = item.quantity && !item.unit ? purchaseCount(noun) : undefined
   const base = noun.replace(/\([^)]*\)/g, ' ')
+    .replace(/\bleaf\b/g, word => unit === 'leaf' ? ' ' : word)
     .replace(/\b(?:with a knife|by hand|if large|cut into ribbons|cut in slivers|into small pieces|into little pieces|halved lengthwise|thumb-sized|in a mortar and pestle)\b/g, ' ')
     .replace(/\b(?:fresh|dried|ground|powdered|rubbed|freshly|finely|thinly|roughly|coarsely|lightly|loosely|firmly|packed|chopped|minced|grated|sliced|torn|peeled|crushed|shredded|diced|julienned|whole|divided|optional|plus|more|additional|extra|for garnishing|for garnish|to garnish|for serving|for topping|to taste)\b/g, ' ')
     .replace(/\b(?:sprigs?|bunch(?:es)?|stems?|leaves|handfuls?|tender|removed|discarded|root|knob|piece|inch|small|large|big|huge|one|two|fine|gently|of|a|and|or)\b/g, ' ')
@@ -84,5 +99,5 @@ export function groceryForm(item: GroceryNoun, raw = item.name): {
   const category = inferForm(product, noun, amount)
   const qualified = variety ? `${variety.replace('flat leaf', 'flat-leaf')} ${product}` : product
   const name = category === 'Produce' ? `fresh ${qualified}` : spiceName(qualified)
-  return { name, category }
+  return { name, category, ...(unit && name !== item.name ? { unit } : {}) }
 }

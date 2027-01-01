@@ -14,6 +14,7 @@ export function purchaseIdentity({ name, quantity = '', unit = '' }: GroceryNoun
   name = (name || '').trim()
   const form = groceryForm({ name, quantity, unit }, raw)
   if (form) {
+    unit = form.unit ?? unit
     // A trailing measure was part of the old noun. Preserve it when replacing
     // the noun, using the same parser and quantity rules as leading measures.
     const trailing = !quantity && !unit && name.match(/^([a-z ]+?)\s+([\d¼½¾⅓⅔][^,]*?\s+[a-z]+\.?)$/i)

@@ -114,6 +114,13 @@ const COUNTABLE_UNIT_GROUPS: Record<string, string[]> = {
   loaf:    ['loaf', 'loaves'],
 }
 
+// Purchase-only counts. Keep the extra pairs out of the shared parser's
+// leading-unit vocabulary so recipe text still splits exactly as before.
+export const HERB_COUNTS = [
+  COUNTABLE_UNIT_GROUPS.sprig, COUNTABLE_UNIT_GROUPS.bunch, COUNTABLE_UNIT_GROUPS.piece,
+  ['stem', 'stems'], ['leaf', 'leaves'], ['handful', 'handfuls'],
+]
+
 // All recognised unit surface spellings (measurement + countable).
 export const ALL_UNIT_WORDS: string[] = [
   ...Object.values(MEASUREMENT_UNIT_GROUPS).flat(),
@@ -435,7 +442,8 @@ export function mergeQuantities(existing: QtyUnit, incoming: QtyUnit): QtyUnit {
   const iNum = parseQuantityNumber(iQ)
   const eCanon = unitCanonical(eU)
   const iCanon = unitCanonical(iU)
-  const sameUnit = (eCanon !== null && eCanon === iCanon) || (eU === '' && iU === '')
+  const sameUnit = (eCanon !== null && eCanon === iCanon) || (eU === '' && iU === '') ||
+    (!eCanon && !iCanon && HERB_COUNTS.some(pair => pair.includes(eU.toLowerCase()) && pair.includes(iU.toLowerCase())))
 
   if (eNum !== null && iNum !== null) {
     if (sameUnit) {
