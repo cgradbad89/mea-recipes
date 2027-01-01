@@ -1008,8 +1008,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     candidates in a Firestore transaction before all writes. Missing destination reads protect
     concurrent creates; changed destination reads cause retries that recompute quantity/source
     merges. Manual documents and unrelated colliding identities are never recipe destinations.
-    Existing checked state, category, and Need This Trip fields survive quantity-only merge patches;
-    no new collection, schema, or migration is required.
+    Direct Add prefers an unchecked recipe row when legacy duplicates share one purchase identity.
+    A newly contributed recipe reopens the destination row atomically with its merged quantity.
+    Repeated contributions and rename-only cleanup preserve checked state. Category and Need This Trip
+    fields survive recipe-add patches; no new collection, schema, or migration is required.
 20. **Day-based meal plan + main/side role** (Batch 5) — planned recipes carry a `day` (ISO date in
     the week, or `null` = Unscheduled) and a `role` (`main`/`side`). **Role defaulting** is auto-derived
     from the recipe's category via `deriveRoleFromCategory` (`lib/userdata.ts`), after read-time

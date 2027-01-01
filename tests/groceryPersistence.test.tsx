@@ -292,7 +292,7 @@ describe('direct grocery writer → real persisted state', () => {
     expect((await automatic())[0].id).toBe(id === 'flour' ? 'flour-recipe' : 'flour')
   })
 
-  it('skips occupied fallback IDs deterministically and preserves checked/trip state during subsequent merges', async () => {
+  it('skips occupied fallback IDs deterministically, reopens checked rows and preserves trip state during subsequent merges', async () => {
     await seedItem(item('flour'))
     await seedItem(item('flour-recipe', { name: 'unrelated manual item' }))
     await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', ['1 cup flour'])
@@ -301,9 +301,23 @@ describe('direct grocery writer → real persisted state', () => {
     await seedItem({ ...created, needThisTrip: true, isChecked: true })
     await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-b', ['2 cups flour'])
     expect(await automatic()).toMatchObject([{
-      quantity: '3', unit: 'cup', isChecked: true, needThisTrip: true, sourceRecipeIDs: ['recipe-a', 'recipe-b'],
+      quantity: '3', unit: 'cup', isChecked: false, needThisTrip: true, sourceRecipeIDs: ['recipe-a', 'recipe-b'],
     }])
     expect((await list()).filter(item => item.isManual)).toEqual([item('flour'), item('flour-recipe', { name: 'unrelated manual item' })])
+  })
+
+  it('preserves checked quantities when replaying a source or cleaning its legacy name', async () => {
+    const counted = item('old-garlic', {
+      name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, sourceRecipeIDs: ['recipe-a'],
+    })
+    await seedItem(counted)
+    await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', ['3 garlic cloves, minced'])
+    expect(await automatic()).toMatchObject([{
+      name: 'garlic', quantity: '3', unit: 'cloves', isChecked: true, sourceRecipeIDs: ['recipe-a'],
+    }])
+    const cleaned = await automatic()
+    await writers.addRecipeIngredientsToGrocery(sdk.user.uid, 'recipe-a', ['3 garlic cloves, minced'])
+    expect(await automatic()).toEqual(cleaned)
   })
 
   it('retains a collision suffix for identities longer than the ID limit in both writers', async () => {
@@ -382,6 +396,7 @@ describe('controlled overlap across independent Firestore clients', () => {
       const [stored] = await automatic()
       expect((await automatic()).length).toBe(1)
       expect(stored.quantity).toBe(mode === 'same request' ? '1' : mode === 'existing' || mode === 'legacy' ? '7' : '3')
+      expect(stored.isChecked).toBe(false)
       // Either caller may commit first; the established surface unit stays stable.
       expect(['cup', 'cups']).toContain(stored.unit)
       expect([...stored.sourceRecipeIDs].sort()).toEqual(mode === 'same request' ? ['recipe-a'] :

@@ -132,7 +132,7 @@ describe('addRecipeIngredientsToGrocery — idempotency', () => {
   it('skips a recipe that already contributed to this grocery identity', async () => {
     mockExisting([{
       id: 'flour',
-      data: { id: 'flour', name: 'flour', quantity: '2', unit: 'cups', isManual: false, sourceRecipeIDs: ['recipe-1'] },
+      data: { id: 'flour', name: 'flour', quantity: '2', unit: 'cups', isManual: false, isChecked: true, sourceRecipeIDs: ['recipe-1'] },
     }])
 
     await addRecipeIngredientsToGrocery('user-1', 'recipe-1', ['1 cup flour'])
@@ -146,7 +146,7 @@ describe('addRecipeIngredientsToGrocery — manual/recipe pool separation', () =
   it('never merges a recipe-add into a manual item of the same identity', async () => {
     mockExisting([{
       id: 'garlic-manual',
-      data: { id: 'garlic-manual', name: 'garlic', quantity: '3', unit: 'cloves', isManual: true, sourceRecipeIDs: [] },
+      data: { id: 'garlic-manual', name: 'garlic', quantity: '3', unit: 'cloves', isManual: true, isChecked: true, sourceRecipeIDs: [] },
     }])
 
     await addRecipeIngredientsToGrocery('user-1', 'recipe-1', ['garlic'])
@@ -167,7 +167,7 @@ describe('addRecipeIngredientsToGrocery — new item creation', () => {
     expect(firestore.transaction.set).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        name: 'rice', quantity: '2', unit: 'cups', isManual: false, sourceRecipeIDs: ['recipe-1'],
+        name: 'rice', quantity: '2', unit: 'cups', isManual: false, isChecked: false, sourceRecipeIDs: ['recipe-1'],
       }),
     )
     const [, written] = firestore.transaction.set.mock.calls[0]
@@ -188,8 +188,8 @@ it('merges new garlic into a legacy recipe row, correcting the name and unit', a
 
 it('checks all legacy purchase matches before adding a recipe quantity again', async () => {
   mockExisting([
-    { id: 'legacy-one', data: { name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, sourceRecipeIDs: ['first'] } },
-    { id: 'legacy-two', data: { name: 'garlic, peeled and chopped', quantity: '4', unit: 'cloves', isManual: false, sourceRecipeIDs: ['second'] } },
+    { id: 'legacy-one', data: { name: 'garlic cloves, minced', quantity: '3', unit: '', isManual: false, isChecked: true, sourceRecipeIDs: ['first'] } },
+    { id: 'legacy-two', data: { name: 'garlic, peeled and chopped', quantity: '4', unit: 'cloves', isManual: false, isChecked: true, sourceRecipeIDs: ['second'] } },
     { id: 'manual', data: { name: 'garlic cloves, minced', quantity: '9', unit: '', isManual: true, sourceRecipeIDs: [] } },
   ])
   await addRecipeIngredientsToGrocery('user-1', 'second', ['4 cloves garlic, peeled and chopped'])
@@ -203,5 +203,39 @@ it('checks all legacy purchase matches before adding a recipe quantity again', a
     expect.objectContaining({ id: 'legacy-two' }),
     expect.objectContaining({ name: 'garlic', quantity: '4', unit: 'cloves' }),
   )
-  for (const [, patch] of firestore.transaction.update.mock.calls) expect(patch).not.toHaveProperty('sourceRecipeIDs')
+  for (const [, patch] of firestore.transaction.update.mock.calls) {
+    expect(patch).not.toHaveProperty('sourceRecipeIDs')
+    expect(patch).not.toHaveProperty('isChecked')
+  }
+})
+
+describe('new recipe contributions and checked state', () => {
+  it('reopens a checked recipe line in the same quantity/source update', async () => {
+    mockExisting([{
+      id: 'garlic', data: { name: 'garlic', quantity: '3', unit: 'cloves', isManual: false, isChecked: true, sourceRecipeIDs: ['first'] },
+    }])
+    await addRecipeIngredientsToGrocery('user-1', 'second', ['1 garlic clove'])
+    expect(firestore.transaction.update).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'garlic' }),
+      expect.objectContaining({ name: 'garlic', quantity: '4', unit: 'cloves', isChecked: false, sourceRecipeIDs: ['first', 'second'] }),
+    )
+  })
+
+  it('prefers an unchecked legacy row even when a checked row appears first', async () => {
+    mockExisting([
+      { id: 'checked-first', data: { name: 'garlic, minced', quantity: '3', unit: 'cloves', isManual: false, isChecked: true, sourceRecipeIDs: ['first'] } },
+      { id: 'unchecked-second', data: { name: 'garlic', quantity: '2', unit: 'cloves', isManual: false, isChecked: false, sourceRecipeIDs: ['second'] } },
+      { id: 'manual', data: { name: 'garlic', quantity: '8', unit: 'cloves', isManual: true, isChecked: false, sourceRecipeIDs: [] } },
+    ])
+    await addRecipeIngredientsToGrocery('user-1', 'third', ['1 garlic clove'])
+    expect(firestore.transaction.update).toHaveBeenCalledTimes(2)
+    const byID = new Map(firestore.transaction.update.mock.calls.map(([ref, patch]) => [ref.id, patch]))
+    expect(byID.get('checked-first')).toMatchObject({ name: 'garlic', quantity: '3', unit: 'cloves' })
+    expect(byID.get('checked-first')).not.toHaveProperty('isChecked')
+    expect(byID.get('checked-first')).not.toHaveProperty('sourceRecipeIDs')
+    expect(byID.get('unchecked-second')).toMatchObject({
+      name: 'garlic', quantity: '3', unit: 'cloves', isChecked: false, sourceRecipeIDs: ['second', 'third'],
+    })
+    expect(byID.has('manual')).toBe(false)
+  })
 })

@@ -1109,7 +1109,7 @@ export async function addRecipeIngredientsToGrocery(
     const writes: Array<{ id: string; data: DocumentData; isNew: boolean }> = []
     for (const { quantity, unit, name, normalizedName: noun } of preparedItems) {
       const matches = byNoun.get(noun) ?? []
-      let id = matches[0]
+      let id = matches.find(match => byID.get(match)?.isChecked !== true) ?? matches[0]
       let data = id ? byID.get(id) : null
       if (!id) {
         const identity = noun || `${recipeID}-${name.toLowerCase().slice(0, 40)}`
@@ -1140,7 +1140,7 @@ export async function addRecipeIngredientsToGrocery(
           if (!add && merged.name === row.name && merged.unit === row.unit) continue
           const patch = {
             name: merged.name, quantity: merged.quantity, unit: merged.unit,
-            ...(add ? { sourceRecipeIDs: [...(row.sourceRecipeIDs || []), recipeID] } : {}),
+            ...(add ? { sourceRecipeIDs: [...(row.sourceRecipeIDs || []), recipeID], isChecked: false } : {}),
             updatedAt: serverTimestamp(),
           }
           writes.push({ id: match, data: patch, isNew: false })
