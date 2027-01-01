@@ -372,3 +372,19 @@ describe('grocery display controls', () => {
     expect(document.activeElement).toBe(trigger)
   })
 })
+
+it.each([['cup', 'fresh parsley', 'Produce'], ['tsp', 'dried parsley', 'Spices & Seasonings']])(
+  'toggles a manual %s of parsley on and off under its resolved name', async (unit, name, category) => {
+    mocks.items = [activeItem({ name: 'parsley', unit, isManual: true })]
+    render(<GroceryPage />)
+    await showAll()
+    await openMore('parsley')
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark parsley as Usually On Hand' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Usually On Hand (1)' }))
+    expect(mocks.setPreference).toHaveBeenCalledWith('user-1', name, category, true)
+    if (!screen.queryByRole('button', { name: 'Remove parsley from Usually On Hand' })) await openMore('parsley')
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove parsley from Usually On Hand' }))
+    await screen.findByText(category)
+    expect(mocks.setPreference).toHaveBeenLastCalledWith('user-1', name, category, false)
+  },
+)

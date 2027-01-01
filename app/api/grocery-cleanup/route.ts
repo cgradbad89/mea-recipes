@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { verifyAuthToken } from '@/lib/firebaseAdmin'
 import {
   GROCERY_CATEGORIES,
-  categorizeIngredient,
   normalizePersistedGroceryCategory,
 } from '@/lib/groceryCategories'
 import { ALL_UNIT_WORDS, isKnownUnit } from '@/lib/ingredientParser'
@@ -104,10 +103,10 @@ export async function POST(req: NextRequest) {
     const prompt = `You are a grocery list organizer. Clean up this grocery list and return improved data.
 
 GROCERY ITEMS:
-${items.map((item: any, i: number) => `${i}: "${item.name}" (qty: ${item.quantity || ''} ${item.unit || ''}) [category: ${item.manualSection ? normalizePersistedGroceryCategory(item.manualSection, item.name) : categorizeIngredient(item.name)}]`).join('\n')}
+${items.map((item: any, i: number) => `${i}: "${item.name}" (qty: ${item.quantity || ''} ${item.unit || ''}) [category: ${normalizePersistedGroceryCategory(item.manualSection, item.name, item)}]`).join('\n')}
 
 TASKS:
-1. Deduplicate similar items (e.g. "garlic cloves grated" + "4 cloves garlic" = "garlic")
+1. Keep fresh, dried, ground and alternative forms separate. Deduplicate similar items (e.g. "garlic cloves grated" + "4 cloves garlic" = "garlic")
 2. Normalize names (e.g. "CRUSH and mince the garlic" → "garlic", remove instruction text)
 3. Assign the best category from this exact list: ${CATEGORIES.join(', ')}
 4. Shopping guidance: "Pantry & Dry Goods" = grains, pasta, dry legumes, broth/stock, baking goods, and sweeteners. "Canned & Jarred" = explicitly canned/jarred foods plus tomato paste and coconut milk. "Sauces & Condiments" = sauces, condiments, oils, vinegars, dressings, and pastes. "Spices & Seasonings" = salt, pepper, dried herbs, spices, and seasoning blends. "Nuts, Seeds & Nut Butters" includes tahini. Fresh herbs and peppers stay in Produce.

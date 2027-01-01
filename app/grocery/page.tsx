@@ -24,7 +24,8 @@ import {
 import { Check, Trash2, Sparkles, ChevronDown, ChevronUp, X, Plus, Minus, RefreshCw, Tag, Pencil, House, ListChecks, Ellipsis } from 'lucide-react'
 import { getWeekPlan, readRebuildItems, rebuildGroceryFromPlan, getSavedGroceryItems, upsertSavedGroceryItem, deleteSavedGroceryItem, setGroceryItemNeedThisTrip, setSavedGroceryItemUsuallyOnHand, subscribeGroceryItems, applyGroceryCleanup, GroceryCleanupApplyError, type GroceryItem, type SavedGroceryItem } from '@/lib/userdata'
 import { getRecipeById, invalidateRecipeCache } from '@/lib/recipes'
-import { parseIngredient, parseQuantityNumber, normalizeNoun, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
+import { parseIngredient, parseQuantityNumber, mergeQuantities, MEASUREMENT_WORDS_RE } from '@/lib/ingredientParser'
+import { groceryForm } from '@/lib/groceryForms'
 import { prepareGroceryItem } from '@/lib/groceryItemPreparation'
 import {
   USUALLY_ON_HAND_SECTION,
@@ -32,6 +33,7 @@ import {
   deriveGrocerySections,
   effectiveGroceryCategory,
   groceryIdentity,
+  savedPreferenceIdentity,
   isUsuallyOnHand,
 } from '@/lib/groceryUsuallyOnHand'
 import { commitFirestoreBatches, type FirestoreBatchOperation } from '@/lib/firestoreBatch'
@@ -367,7 +369,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   }
 
   const updateUsuallyOnHandPreference = async (item: GroceryItem) => {
-    const identity = groceryIdentity(item.name)
+    const identity = groceryIdentity(item)
     if (!identity || !preferencesReady) return
     const nextValue = !isUsuallyOnHand(item, savedIdentityLookup)
     savedVersion.current++
@@ -384,13 +386,13 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
           candidate.id === item.id ? { ...candidate, needThisTrip: false } : candidate,
         ))
       }
-      if (!latest.current.some(i => i.id === item.id && groceryIdentity(i.name) === identity)) {
+      if (!latest.current.some(i => i.id === item.id && groceryIdentity(i) === identity)) {
         setGroceryError('This item changed. Review it before updating your preference.')
         return
       }
       const savedItem = await setSavedGroceryItemUsuallyOnHand(
         user.uid,
-        item.name,
+        groceryForm(item)?.name ?? item.name,
         getCategory(item),
         nextValue,
       )
@@ -399,7 +401,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       setSavedItems(previous => {
         let found = false
         const updated = previous.map(candidate => {
-          if (groceryIdentity(candidate.name) !== identity) return candidate
+          if (savedPreferenceIdentity(candidate.name) !== identity) return candidate
           found = true
           return { ...candidate, usuallyOnHand: nextValue }
         })
@@ -643,7 +645,8 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     const finalQuantity = prepared?.quantity ?? ''
     const finalUnit = prepared?.unit ?? ''
     const finalName = prepared?.name ?? typedName
-    const noun = prepared?.normalizedName ?? normalizeNoun(finalName)
+    const purchase = { name: finalName, quantity: finalQuantity, unit: finalUnit }
+    const noun = groceryIdentity(purchase)
 
     try {
       // Conservative exact-noun merge into an existing MANUAL item only. Recipe
@@ -651,7 +654,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
       // never merge across that boundary (a near-duplicate is safer than a lost
       // quantity). No exact match → add a new line.
       const target = latest.current.find(
-        it => it.isManual && !it.id.includes('/') && normalizeNoun(it.name) === noun,
+        it => it.isManual && !it.id.includes('/') && groceryIdentity(it) === noun,
       )
       if (target) {
         const merged = mergeQuantities(
@@ -700,7 +703,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
     }
     if (!live.current) return
     addInput.current?.focus({ preventScroll: true })
-    void remember(finalName, category)
+    void remember(groceryForm(purchase)?.name ?? finalName, category)
   }
 
   async function remember(name: string, category: GroceryCategory) {
@@ -908,7 +911,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
 
   function preferenceActions(item: GroceryItem) {
     const preferred = isUsuallyOnHand(item, savedIdentityLookup)
-    const key = 'preference:' + groceryIdentity(item.name)
+    const key = 'preference:' + groceryIdentity(item)
     const disabled = !preferencesReady || bulk || pending.has(key) || pending.has('item:' + item.id)
     return <>
       <button disabled={disabled} aria-pressed={preferred}
@@ -928,7 +931,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
   function renderRow(item: GroceryItem) {
     const open = actionsFor === item.id
     const key = 'item:' + item.id
-    const saving = pending.has(key) || pending.has('preference:' + groceryIdentity(item.name))
+    const saving = pending.has(key) || pending.has('preference:' + groceryIdentity(item))
     const disabled = saving || bulk
     const recent = item.isChecked && !showCheckedItems
     const source = recipeSources.get(item.id)!
@@ -1038,7 +1041,7 @@ function ShoppingList({ user, fail }: { user: Shopper; fail: (message: string) =
             <button type="button" onClick={dismissAdd}>Cancel</button>
             {!!savedItems.length && <><h3>Previously added · most used first</h3>
               <div className="grocery-saved">{savedItems.map(s => {
-                const key = 'preference:' + groceryIdentity(s.name)
+                const key = 'preference:' + savedPreferenceIdentity(s.name)
                 return <div key={s.id} className="grocery-line">
                   <span>{s.name}</span>
                   <button type="button" disabled={bulk || pending.has(key)} aria-label={`Add ${s.name} to list`}

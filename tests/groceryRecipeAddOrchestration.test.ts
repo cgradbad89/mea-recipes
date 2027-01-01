@@ -239,3 +239,22 @@ describe('new recipe contributions and checked state', () => {
     expect(byID.has('manual')).toBe(false)
   })
 })
+
+it('adds two distinct forms and folds equivalent fresh lines within one recipe', async () => {
+  await addRecipeIngredientsToGrocery('user-1', 'new', ['1 tsp parsley', '1 cup parsley', '1 cup parsley leaves'])
+  expect(firestore.transaction.set.mock.calls.map(call => call[1])).toMatchObject([
+    { name: 'dried parsley', quantity: '1', sourceRecipeIDs: ['new'] },
+    { name: 'fresh parsley', quantity: '2', sourceRecipeIDs: ['new'] },
+  ])
+})
+
+it('skips an already-counted bare herb even when the old row lost its fresh cue', async () => {
+  mockExisting([{ id: 'old', data: { name: 'oregano', quantity: '1', unit: 'tsp',
+    isManual: false, sourceRecipeIDs: ['old'], isChecked: true } }])
+  await addRecipeIngredientsToGrocery('user-1', 'old', ['1 tsp oregano, chopped', 'milk'])
+  expect(firestore.transaction.set).toHaveBeenCalledOnce()
+  expect(firestore.transaction.set.mock.calls[0][1].name).toBe('milk')
+  expect(firestore.transaction.update).not.toHaveBeenCalled()
+  await addRecipeIngredientsToGrocery('user-1', 'new', ['1 tsp oregano, chopped'])
+  expect(firestore.transaction.set.mock.calls[1][1].name).toBe('fresh oregano')
+})

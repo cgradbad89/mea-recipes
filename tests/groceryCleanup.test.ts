@@ -322,3 +322,28 @@ describe('bounded grocery cleanup plans', () => {
     expect(() => buildGroceryCleanupGroups({ ...plan, items: [items[0], { ...items[1], isChecked: true }] })).toThrow('Cleanup could not be completed safely.')
   })
 })
+
+it('uses amounts before AI normalization, even under matching manual overrides and forged proposals', async () => {
+  const items = ['parsley', 'parsley', 'fresh parsley', 'fresh or dried parsley'].map((name, index) =>
+    grocery(index, { name, unit: index === 0 ? 'tsp' : 'cup', manualSection: 'Other' }))
+  const proposal = change(0, 'merge', [1, 2, 3], 'fresh parsley')
+  expect(sanitizeGroceryCleanupChanges(items, [proposal])).toEqual([])
+  const plan = await requestGroceryCleanup(items, async () => [proposal])
+  expect(plan.changes).toMatchObject([{ originalIndex: 1, mergedWith: [2], quantity: '2', category: 'Other' }])
+  expect(() => buildGroceryCleanupGroups({ items, changes: [{ ...proposal, quantity: '2', unit: 'tsp' }] })).toThrow()
+})
+
+it('keeps a dried purchase in spices when cleanup suggests produce', async () => {
+  const items = [grocery(0, { name: 'parsley', unit: 'tsp' }), grocery(1, { name: 'dried parsley', unit: 'tsp' })]
+  const plan = await requestGroceryCleanup(items, async () => [change(0, 'merge', [1], 'fresh parsley')])
+  expect(plan.changes).toMatchObject([{ name: 'parsley', category: 'Spices & Seasonings', quantity: '2' }])
+})
+
+it('retains explicit manual wording when an inherited teaspoon could change the resolved form', async () => {
+  const items = [
+    grocery(0, { name: 'parsley', quantity: '', unit: '', isManual: true }),
+    grocery(1, { name: 'Fresh Parsley', unit: 'tsp', isManual: true }),
+  ]
+  const plan = await requestGroceryCleanup(items, async () => [])
+  expect(plan.changes).toMatchObject([{ name: 'Fresh Parsley', quantity: '1', unit: 'tsp', category: 'Produce' }])
+})

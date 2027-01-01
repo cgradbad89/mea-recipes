@@ -4,6 +4,7 @@ import {
   normalizePersistedGroceryCategory,
   type GroceryCategory,
 } from './groceryCategories'
+import { groceryForm } from './groceryForms'
 import { mergeQuantities, normalizeNoun, parseIngredient } from './ingredientParser'
 import { FIRESTORE_SAFE_BATCH_SIZE } from './chunkItems'
 import type { GroceryItem } from './userdata'
@@ -73,7 +74,12 @@ interface GroceryIdentity {
   sensitive: Set<string>
 }
 
-function itemIdentity(name: string): GroceryIdentity {
+function itemIdentity(name: string, amount?: GroceryCleanupItem): GroceryIdentity {
+  const form = groceryForm({ ...amount, name })
+  if (form) {
+    const key = normalizeNoun(form.name)
+    return { tokens: new Set([key]), sensitive: new Set([key]) }
+  }
   // Ratios such as 80/20 are purchase qualifiers, even inside parentheses.
   const ratios = (name || '').match(/\b\d{2,3}\s*\/\s*\d{1,3}\b/g) || []
   const beforeDirections = (name || '')
@@ -103,6 +109,12 @@ function setsEqual(left: Set<string>, right: Set<string>): boolean {
 /** Conservative lexical guard used before an AI suggestion may delete a peer. */
 export function areLikelySameGroceryItem(a: string, b: string): boolean {
   return sameIdentity(itemIdentity(a), itemIdentity(b))
+}
+
+function sameCleanupPurchase(left: GroceryCleanupItem, right: GroceryCleanupItem) {
+  return sameIdentity(itemIdentity(left.name, left), itemIdentity(right.name, right)) &&
+    normalizePersistedGroceryCategory(left.manualSection, left.name, left) ===
+    normalizePersistedGroceryCategory(right.manualSection, right.name, right)
 }
 
 function sameIdentity(left: GroceryIdentity, right: GroceryIdentity): boolean {
@@ -151,6 +163,7 @@ function cleanupSource(item: GroceryCleanupItem) {
 function cleanupName(item: GroceryCleanupItem, proposed?: string): string {
   const source = cleanupSource(item)
   if (!source.safe) return item.name
+  if (groceryForm(item)) return source.name
   const candidate = (proposed || source.name).trim()
   if (annotations(candidate) !== annotations(item.name)) return source.name
   const parsed = parseIngredient(candidate)
@@ -161,15 +174,32 @@ function cleanupName(item: GroceryCleanupItem, proposed?: string): string {
   return name
 }
 
+// A formerly unitless row can inherit a teaspoon measure from an explicitly
+// fresh peer. Keep a name supplied by the shopper that still resolves correctly.
+function mergedName(items: GroceryCleanupItem[], total: { quantity: string; unit: string }, proposed?: string) {
+  const original = items[0]
+  const form = groceryForm(original)
+  if (!form) return cleanupName(original, proposed)
+  for (const item of items) {
+    const name = cleanupSource(item).name
+    if (groceryForm({ name, ...total })?.name === form.name) return name
+  }
+  return form.name
+}
+
+function cleanupCategory(item: GroceryCleanupItem, proposed?: GroceryCategory, name?: string) {
+  if (isGroceryCategory(item.manualSection)) return item.manualSection
+  return groceryForm(item)?.category ??
+    (isGroceryCategory(proposed) ? proposed : categorizeIngredient(name || item.name, item))
+}
+
 function normalizedChange(
   items: GroceryCleanupItem[],
   change: GroceryCleanupChange,
 ): GroceryCleanupChange {
   const item = items[change.originalIndex]
   const source = cleanupSource(item)
-  const category = isGroceryCategory(change.category)
-    ? change.category
-    : categorizeIngredient(change.name || item.name)
+  const category = cleanupCategory(item, change.category, change.name)
 
   return {
     ...change,
@@ -186,9 +216,7 @@ function isActualNormalization(item: GroceryCleanupItem, change: GroceryCleanupC
   return change.name !== item.name ||
     change.quantity !== (item.quantity || '') ||
     change.unit !== (item.unit || '') ||
-    change.category !== (item.manualSection
-      ? normalizePersistedGroceryCategory(item.manualSection, item.name)
-      : categorizeIngredient(item.name))
+    change.category !== normalizePersistedGroceryCategory(item.manualSection, item.name, item)
 }
 
 /**
@@ -220,7 +248,7 @@ export function sanitizeGroceryCleanupChanges(
         !!items[index] &&
         items[raw.originalIndex].isManual === items[index].isManual &&
         cleanupSource(items[raw.originalIndex]).safe && cleanupSource(items[index]).safe &&
-        areLikelySameGroceryItem(items[raw.originalIndex].name, items[index].name),
+        sameCleanupPurchase(items[raw.originalIndex], items[index]),
       ),
     )
     if (peers.size) edges.set(raw.originalIndex, peers)
@@ -261,7 +289,7 @@ export function sanitizeGroceryCleanupChanges(
     for (const index of component.sort((a, b) => a - b)) {
       const group = safeGroups.find(members => members.every(peer =>
         items[index].isManual === items[peer].isManual &&
-        areLikelySameGroceryItem(items[index].name, items[peer].name)))
+        sameCleanupPurchase(items[index], items[peer])))
       if (group) group.push(index)
       else safeGroups.push([index])
     }
@@ -281,6 +309,7 @@ export function sanitizeGroceryCleanupChanges(
       const source = cleanupSource(items[survivor])
       Object.assign(change, change.mergedWith.reduce((quantity, index) =>
         mergeQuantities(quantity, cleanupSource(items[index])), { quantity: source.quantity, unit: source.unit }))
+      change.name = mergedName([items[survivor], ...change.mergedWith.map(index => items[index])], change, raw.name)
       result.push(change)
       members.forEach(index => mergedMembers.add(index))
     }
@@ -385,10 +414,10 @@ function cleanupFacts(items: readonly GroceryItem[]): Map<GroceryItem, CleanupFa
   // The cache belongs to one captured request or application check. Nothing is
   // retained across calls, so later item edits cannot reuse stale facts.
   return new Map(items.map(item => [item, {
-    identity: itemIdentity(item.name),
+    identity: itemIdentity(item.name, item),
     source: cleanupSource(item),
     annotations: annotations(item.name),
-    category: normalizePersistedGroceryCategory(item.manualSection, item.name),
+    category: normalizePersistedGroceryCategory(item.manualSection, item.name, item),
     metadata: metadataSignature(item),
   }]))
 }
@@ -429,10 +458,10 @@ function mergedChange(
     mergeQuantities(combined, facts.get(items[index])!.source), { quantity: source.quantity, unit: source.unit })
   return {
     originalIndex: survivor,
-    name: cleanupName(original, proposal?.name),
+    name: mergedName(indices.map(index => items[index]), quantity, proposal?.name),
     quantity: quantity.quantity,
     unit: quantity.unit,
-    category: proposal?.category || facts.get(original)!.category,
+    category: cleanupCategory(original, proposal?.category),
     action: 'merge',
     mergedWith: indices.slice(1),
   }
@@ -560,7 +589,8 @@ export function buildGroceryCleanupGroups(
       const expected = change.action === 'merge'
         ? mergedChange(plan.items, [change.originalIndex, ...change.mergedWith], facts, change)
         : normalizedChange(plan.items, change)
-      if (change.quantity !== expected.quantity || change.unit !== expected.unit) invalidCleanup()
+      if (change.quantity !== expected.quantity || change.unit !== expected.unit ||
+        change.category !== expected.category || (groceryForm(members[0]) && change.name !== expected.name)) invalidCleanup()
     }
     if (!rejectedIndices.has(index)) groups.push({ items: members, change })
   })

@@ -1,23 +1,27 @@
 import {
   GROCERY_CATEGORIES,
-  categorizeIngredient,
   normalizePersistedGroceryCategory,
   type GroceryCategory,
 } from './groceryCategories'
+import { bareProduct, spiceName, type GroceryNoun } from './groceryForms'
 import { purchaseIdentity } from './groceryPurchaseIdentity'
 import type { SavedGroceryItem } from './userdata'
 
 export const USUALLY_ON_HAND_SECTION = 'Usually On Hand' as const
 
-export interface GroceryDisplayItem {
-  name: string
+export interface GroceryDisplayItem extends GroceryNoun {
   isChecked?: boolean
   manualSection?: GroceryCategory
   needThisTrip?: boolean
 }
 
-export function groceryIdentity(name: string): string {
-  return purchaseIdentity({ name }).normalizedName
+export function groceryIdentity(item: GroceryNoun | string): string {
+  return purchaseIdentity(typeof item === 'string' ? { name: item } : item).normalizedName
+}
+
+export function savedPreferenceIdentity(name: string) {
+  const legacy = bareProduct(name)
+  return groceryIdentity(legacy ? spiceName(legacy) : name)
 }
 
 export function buildSavedGroceryIdentityLookup(
@@ -26,7 +30,7 @@ export function buildSavedGroceryIdentityLookup(
   const lookup = new Map<string, SavedGroceryItem>()
 
   for (const savedItem of savedItems) {
-    const identity = groceryIdentity(savedItem.name)
+    const identity = savedPreferenceIdentity(savedItem.name)
     if (!identity) continue
 
     const existing = lookup.get(identity)
@@ -44,17 +48,14 @@ export function buildSavedGroceryIdentityLookup(
 }
 
 export function isUsuallyOnHand(
-  item: Pick<GroceryDisplayItem, 'name'>,
+  item: GroceryNoun,
   savedLookup: ReadonlyMap<string, SavedGroceryItem>,
 ): boolean {
-  return savedLookup.get(groceryIdentity(item.name))?.usuallyOnHand === true
+  return savedLookup.get(groceryIdentity(item))?.usuallyOnHand === true
 }
 
 export function effectiveGroceryCategory(item: GroceryDisplayItem): GroceryCategory {
-  if (item.manualSection) {
-    return normalizePersistedGroceryCategory(item.manualSection, item.name)
-  }
-  return categorizeIngredient(item.name)
+  return normalizePersistedGroceryCategory(item.manualSection, item.name, item)
 }
 
 export interface DerivedGrocerySections<T extends GroceryDisplayItem> {

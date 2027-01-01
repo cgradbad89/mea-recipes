@@ -406,8 +406,8 @@ phrase, not the whole line. Auto-added (recipe) items normally use `sanitize(nor
 same ingredient across recipes lands on one doc (legacy `sanitize(recipeID-ingredient)` ids are
 still read/merged). Occupied manual or different-identity IDs use deterministic `-recipe`,
 `-recipe-2`, etc. suffixes retained within the ID length limit; recipe writes cannot overwrite
-manual documents. Manual items are keyed `sanitize(name)-<timestamp>`. Existing items are never
-re-parsed — parsing is additive, on the add path only. New `manualSection` writes use only the
+manual documents. Manual items are keyed `sanitize(name)-<timestamp>`. Reading a row can infer a purchase
+form from its original name, quantity and unit without rewriting the document. New `manualSection` writes use only the
 current 11-category grocery contract. Historical `Staples` and `Canned / Jarred / Sauces` values
 may remain in stored documents; they are deterministically reclassified from `name` at read time
 without writing the normalized category back.
@@ -784,7 +784,7 @@ TTL migration or composite index. This repository does not deploy Firestore rule
    from store location; a future staple-status feature must model that separately. The single
    `normalizePersistedGroceryCategory` boundary preserves valid current values and reclassifies
    either retired value (`Staples`, `Canned / Jarred / Sauces`) or an invalid stored string from
-   the item name. Grocery-item and saved-default readers use that boundary without a Firestore
+   the item name and any available amount. Grocery-item and saved-default readers use that boundary without a Firestore
    write or background migration. The deprecated iOS client is not a compatibility constraint.
 10. **AI grocery cleanup** — The existing review/reject/apply interaction captures only items
     with `isChecked === false`. Checked documents are excluded from AI input, duplicate matching,
@@ -894,8 +894,8 @@ TTL migration or composite index. This repository does not deploy Firestore rule
 
     Parse and aggregate all usable ingredient lines, excluding subsection headings.
     Merge by normalized noun and union source IDs. Preserve manual documents, allocating
-    distinct automatic IDs on collision. Reapply true automatic Need This Trip only for
-    exact recreated identities. Reset purchased automatic rows and leave saved preferences
+    distinct automatic IDs on collision. Carry forward a chosen section and true Need This Trip
+    only for the matching recreated purchase form. Reset purchased automatic rows and leave saved preferences
     alone. Missing or unusable recipes, parse failures and proposals over 450 writes abort
     before mutation. Delete stale reviewed automatic rows and set desired rows atomically.
     Repeating from source never doubles quantities. Independent clear operations can still
@@ -986,17 +986,22 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     line, which must stay outside a pure function, is never re-parsed) plus the typed
     quantity/unit/category fields as overrides — `rejectContentArtifacts` stays unset, preserving
     manual add's historic behavior of never rejecting a typed line on subheader/URL/empty-name
-    grounds (a manually typed line is not scraped recipe content). Saved-item defaults
-    (`SavedGroceryItem`) become an active grocery item through this same `handleAddItem` call —
-    no separate preparation path. Verified behavior-preserving via a corpus equivalence audit
-    (0 differences across 3,071 grocery-eligible occurrences in 216 recipes) and manual-fixture/
-    component regression tests; see `docs/audits/shared-grocery-preparation-pipeline-2026-08-23.md`.
-    **Recipe purchase identity:** recipe-derived grocery names strip only verified trailing preparation or
-    serving clauses. Garlic clove counts normalize in either word order; product qualifiers and alternatives
-    remain distinct. Direct Add and Rebuild share the purchase identity, including old-name Need This Trip
-    overrides and Usually On Hand preferences. Direct Add checks all matching legacy recipe rows before adding
-    a source contribution; Rebuild replaces legacy duplicates from current recipe content. Manual entry and
-    recommendation parsing retain their existing identity rules.
+    grounds (a manually typed line is not scraped recipe content).
+    **Purchase form and identity.** `lib/groceryForms.ts` resolves herbs and ginger before
+    preparation text is removed or amounts are combined. Distinct products retain their names.
+    Bay leaves stay in spices. Explicit fresh, dried, ground, powdered or rubbed language wins
+    after negation. Chopped, minced, grated, torn, sliced, sprig, bunch, stem, leaves or handful
+    indicate fresh. For the twelve herbs, cups indicate fresh and teaspoons indicate dried.
+    Tablespoons are neutral. Oregano, thyme, rosemary, sage, tarragon and marjoram default to
+    dried. Parsley, cilantro, basil, mint, dill and chives default to fresh. Ginger defaults to
+    fresh root regardless of measure. Recipes store explicit fresh or dried names (ground for
+    ginger). A fresh-or-dried choice keeps both options, follows the first section and stays
+    separate from either product. Multiple products remain one line.
+    Add, Rebuild, manual matching, saved shortcuts, display, pantry preferences and cleanup use
+    the resolved form. AI suggestions cannot combine forms or override a manual section.
+    Other purchases retain verified trailing preparation cleanup and garlic clove normalization.
+    A recipe already recorded against a bare historical product cannot contribute it again
+    under a new form. Rebuild can separate historical contributions from source ingredients.
     **Recipe-request accounting:** `prepareRecipeGroceryItems` composes this preparation boundary
     with `mergeQuantities`, folding every legitimate same-identity ingredient line within a recipe
     in source order. Both direct Add and rebuild use that aggregate before checking recipe source
@@ -1094,7 +1099,10 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     provider work. Day/role/cooked semantics, and groceries are
     untouched. Requires the Calendar API enabled + the scope on the OAuth consent screen (see §6).
 23. **Usually On Hand grocery preference (Phase 1)** — `SavedGroceryItem.usuallyOnHand?` is a
-    durable, owner-scoped preference for one exact `normalizeNoun` grocery identity. It is
+    durable, owner-scoped preference for one resolved purchase identity. Historical bare herb
+    preferences apply only to dried herbs, and bare ginger applies only to ground ginger.
+    New preferences use explicit purchase names. A toggle updates matching duplicates together.
+    The preference is
     independent of category: an active preferred item renders in the separate derived
     `Usually On Hand` section while retaining its effective shopping category and any authoritative
     `manualSection` override. The section is after the 11 normal shopping sections, hidden when
@@ -1115,7 +1123,7 @@ TTL migration or composite index. This repository does not deploy Firestore rule
     authoritative `manualSection`). Preferred items expose **Need This Trip**; overridden items expose
     **Usually Have This** to clear the exception. The toggle changes no category, identity, quantity,
     unit, sources, persistent preference, or checked state. Recipe and manual quantity merges retain a
-    true override. Plan rebuild preserves it only for recreated exact `normalizeNoun` identities as
+    true override. Plan rebuild preserves it only for matching recreated purchase forms as
     described in §5.11; clearing/deleting the active item expires it naturally. Marking an ordinary
     item Usually On Hand explicitly clears trip intent before enabling the preference. Removing the
     durable preference clears the now-inert trip marker after the preference write, so partial cleanup

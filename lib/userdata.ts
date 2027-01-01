@@ -29,6 +29,8 @@ import {
 } from './groceryCategories'
 import { normalizeNoun, mergeQuantities } from './ingredientParser'
 import { prepareRecipeGroceryItems } from './groceryItemPreparation'
+import { bareProduct, groceryForm } from './groceryForms'
+import { savedPreferenceIdentity } from './groceryUsuallyOnHand'
 import { purchaseIdentity } from './groceryPurchaseIdentity'
 import {
   commitFirestoreBatches,
@@ -560,7 +562,7 @@ function readGroceryItem(id: string, raw: DocumentData): GroceryItem {
     ...data,
     id,
     ...(data.manualSection == null ? {} : {
-      manualSection: normalizePersistedGroceryCategory(data.manualSection, data.name),
+      manualSection: normalizePersistedGroceryCategory(data.manualSection, data.name, data),
     }),
   } as GroceryItem
 }
@@ -820,6 +822,7 @@ export async function upsertSavedGroceryItem(
   name: string,
   category: GroceryCategory
 ): Promise<void> {
+  name = groceryForm({ name })?.name ?? name
   const existingMatches = await savedGroceryDocumentsForIdentity(uid, name)
   const existing = existingMatches.sort((a, b) => a.id.localeCompare(b.id))[0]
   if (existing) {
@@ -857,7 +860,8 @@ export async function setSavedGroceryItemUsuallyOnHand(
   category: GroceryCategory,
   usuallyOnHand: boolean,
 ): Promise<SavedGroceryItem> {
-  const existingMatches = await savedGroceryDocumentsForIdentity(uid, name, value => purchaseIdentity({ name: value }).normalizedName)
+  name = groceryForm({ name })?.name ?? name
+  const existingMatches = await savedGroceryDocumentsForIdentity(uid, name, savedPreferenceIdentity)
 
   if (existingMatches.length > 0) {
     await Promise.all(existingMatches.map(savedDocument =>
@@ -906,16 +910,16 @@ function prepareReplacement(
   items: readonly GroceryItem[], recipes: readonly ReviewedRecipe[], parseContent: typeof parseRecipeContent,
 ) {
   const overriddenRecipeIdentities = new Set<string>()
+  const sections = new Map<string, GroceryCategory>()
   const manualDocumentIDs = new Set<string>()
   const existingAutoDocuments = items.filter(data => {
     if (data.isManual) {
       manualDocumentIDs.add(data.id)
       return false
     }
-    if (data.needThisTrip === true) {
-      const identity = purchaseIdentity(data).normalizedName
-      if (identity) overriddenRecipeIdentities.add(identity)
-    }
+    const identity = purchaseIdentity(data).normalizedName
+    if (identity && data.needThisTrip) overriddenRecipeIdentities.add(identity)
+    if (identity && data.manualSection && !sections.has(identity)) sections.set(identity, data.manualSection)
     return true
   })
 
@@ -955,6 +959,7 @@ function prepareReplacement(
           isChecked: false,
           isManual: false,
           sourceRecipeIDs: [recipeID],
+          ...(sections.has(identity) ? { manualSection: sections.get(identity) } : {}),
           ...(overriddenRecipeIdentities.has(identity) ? { needThisTrip: true } : {}),
         })
       }
@@ -1081,10 +1086,16 @@ export async function addRecipeIngredientsToGrocery(
   // here, then re-read their values inside the transaction. Missing deterministic
   // destinations are also read there so overlapping creates conflict and retry.
   const snap = await getDocs(groceryPath(uid))
+  // A legacy bare row may have lost a preparation cue (e.g. chopped oregano)
+  // or combined both forms. Do not count those recipe sources a second time.
+  const countedBare = new Set<string>()
   const legacyIDs = snap.docs
     .filter(item => {
       const data = item.data() as GroceryItem
-      return !data.isManual && identities.has(purchaseIdentity(data).normalizedName)
+      if (data.isManual) return false
+      const product = bareProduct(data.name)
+      if (product && data.sourceRecipeIDs?.includes(recipeID)) countedBare.add(product)
+      return identities.has(purchaseIdentity(data).normalizedName)
     })
     .map(item => item.id)
 
@@ -1108,6 +1119,7 @@ export async function addRecipeIngredientsToGrocery(
 
     const writes: Array<{ id: string; data: DocumentData; isNew: boolean }> = []
     for (const { quantity, unit, name, normalizedName: noun } of preparedItems) {
+      if (countedBare.size && countedBare.has(name.replace(/^(fresh|dried|ground) /, ''))) continue
       const matches = byNoun.get(noun) ?? []
       let id = matches.find(match => byID.get(match)?.isChecked !== true) ?? matches[0]
       let data = id ? byID.get(id) : null
@@ -1137,6 +1149,10 @@ export async function addRecipeIngredientsToGrocery(
           const merged = add
             ? purchaseIdentity({ ...purchase, ...mergeQuantities(purchase, { quantity, unit }) })
             : purchase
+          // Retain ambiguous historical source evidence until a rebuild can split it.
+          if (bareProduct(row.name) && purchaseIdentity({ ...merged, name: row.name }).normalizedName === noun) {
+            merged.name = row.name
+          }
           if (!add && merged.name === row.name && merged.unit === row.unit) continue
           const patch = {
             name: merged.name, quantity: merged.quantity, unit: merged.unit,

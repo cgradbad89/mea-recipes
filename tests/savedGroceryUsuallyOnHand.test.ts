@@ -133,3 +133,19 @@ describe('saved grocery preference writes', () => {
     expect(firestore.updateDoc.mock.calls.every(([, value]) => value.usuallyOnHand === false)).toBe(true)
   })
 })
+
+it('stores resolved fresh names independently and toggles only matching legacy and explicit preferences', async () => {
+  const old = document('old', { name: 'parsley', usuallyOnHand: true })
+  firestore.getDocs.mockResolvedValue({ docs: [old] })
+  const fresh = await setSavedGroceryItemUsuallyOnHand('u', 'parsley', 'Produce', true)
+  expect(fresh.name).toBe('fresh parsley')
+  expect(firestore.updateDoc).not.toHaveBeenCalled()
+  firestore.getDocs.mockResolvedValue({ docs: [old, document('dried', { name: 'dried parsley' }),
+    document(fresh.id, { ...fresh })] })
+  await setSavedGroceryItemUsuallyOnHand('u', 'fresh parsley', 'Produce', false)
+  expect(firestore.updateDoc).toHaveBeenCalledOnce()
+  expect(firestore.updateDoc.mock.calls[0][0].parts.at(-1)).toBe(fresh.id)
+  await setSavedGroceryItemUsuallyOnHand('u', 'dried parsley', 'Spices & Seasonings', false)
+  expect(firestore.updateDoc.mock.calls.slice(1).map(([ref]) => ref.parts.at(-1))).toEqual(['old', 'dried'])
+  expect(firestore.updateDoc.mock.calls.every(([, patch]) => patch.usuallyOnHand === false)).toBe(true)
+})

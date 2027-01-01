@@ -161,3 +161,26 @@ it('matches the extended cooking clauses while keeping crushed pepper spice dist
   expect(isUsuallyOnHand({ name: 'crushed red pepper' }, spices)).toBe(true)
   expect(isUsuallyOnHand({ name: 'red pepper' }, spices)).toBe(false)
 })
+
+describe('historical grocery forms', () => {
+  it.each(['oregano', 'thyme', 'rosemary', 'sage', 'tarragon', 'marjoram', 'parsley',
+    'cilantro', 'basil', 'mint', 'dill', 'chives', 'ginger'])('limits old %s preferences to spices', name => {
+    const fresh = { name: 'fresh ' + name }
+    const spice = { name: name === 'ginger' ? 'ground ginger' : 'dried ' + name }
+    const sections = deriveGrocerySections([fresh, spice], [saved(name, true)], true)
+    expect(sections.usuallyOnHand).toEqual([spice])
+    expect(sections.categories.Produce).toEqual([fresh])
+  })
+
+  it('uses the original amount for old rows, and honors trip and section overrides without mutation', () => {
+    const fresh = Object.freeze({ name: 'parsley', quantity: '1', unit: 'cup' })
+    const dried = Object.freeze({ name: 'parsley', quantity: '1', unit: 'tsp' })
+    const needed = Object.freeze({ ...dried, needThisTrip: true, manualSection: 'Other' as const })
+    const result = deriveGrocerySections([fresh, dried, needed], [saved('parsley', true)], true)
+    expect(result.categories.Produce).toEqual([fresh])
+    expect(result.usuallyOnHand).toEqual([dried])
+    expect(result.categories.Other).toEqual([needed])
+    expect(effectiveGroceryCategory(dried)).toBe('Spices & Seasonings')
+    expect(groceryIdentity({ name: 'oregano', quantity: '1 cup + 1 bunch' })).toBe('fresh oregano')
+  })
+})

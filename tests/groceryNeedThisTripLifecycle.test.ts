@@ -333,3 +333,19 @@ it('rebuilds garlic variants into one purchase and carries forward an old-name t
     expect.objectContaining({ name: 'garlic', quantity: '7', unit: 'cloves', needThisTrip: true }),
   )
 })
+
+it('rebuilds fresh and dried separately with section and trip intent on the matching recreated form', async () => {
+  firestore.getDocs.mockResolvedValueOnce({ docs: [document('old', {
+    id: 'old', name: 'parsley', quantity: '1', unit: 'tsp', isManual: false,
+    manualSection: 'Other', needThisTrip: true,
+  })] })
+  await runFixtureRebuild('user-1', ['recipe-1'], async () => ({
+    content: 'INGREDIENTS\n1 tbsp olive oil\nINSTRUCTIONS\nCook',
+  }), () => ({ ingredients: ['1 cup parsley', '1 tsp parsley'], description: '', instructions: [] }))
+  const rows = firestore.batch.set.mock.calls.map(call => call[1])
+  expect(rows).toHaveLength(2)
+  expect(rows.find(row => row.name === 'dried parsley')).toMatchObject({ manualSection: 'Other', needThisTrip: true })
+  const fresh = rows.find(row => row.name === 'fresh parsley')
+  expect(fresh).not.toHaveProperty('manualSection')
+  expect(fresh).not.toHaveProperty('needThisTrip')
+})
